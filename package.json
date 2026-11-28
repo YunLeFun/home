@@ -18,7 +18,7 @@
     "build": "nuxt build",
     "audit:prod": "pnpm audit --prod",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm audit:prod",
-    "deploy": "pnpm build && wrangler deploy",
+    "deploy": "NITRO_PRESET=cloudflare-module pnpm build && wrangler deploy",
     "dev": "nuxt dev",
     "dev:pwa": "VITE_PLUGIN_PWA=true nuxt dev",
     "preview": "nuxt preview",

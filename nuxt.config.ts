@@ -8,6 +8,7 @@ const cloudbasePackage = new URL('../package.json', import.meta.resolve('@cloudb
 const cloudbaseVersion: string = JSON.parse(readFileSync(cloudbasePackage, 'utf8')).version
 
 const siteOrigin = (process.env.NUXT_PUBLIC_SITE_ORIGIN || 'https://home.yunle.fun').replace(/\/+$/, '')
+const ssoOrigin = (process.env.NUXT_PUBLIC_SSO_ORIGIN || 'https://www.yunle.fun').replace(/\/+$/, '')
 // Pages override the title and description with useShareMeta; the card is shared.
 const shareDescription = `${appTagline}。${appDescription}，空调、风扇、电视、扫地机器人、暖手宝与床头小夜灯都在云上。`
 
@@ -57,18 +58,18 @@ export default defineNuxtConfig({
   runtimeConfig: {
     public: {
       siteOrigin,
-      deviceSyncEnabled: true,
-      homeSyncEnabled: true,
-      ssoClientId: 'home-web',
-      ssoOrigin: 'https://www.yunle.fun',
-      ssoExchangeUrl: 'https://api.yunle.fun/sso-ticket',
-      ssoRedirectUri: 'https://home.yunle.fun/',
-      cloudbaseEnvId: '',
-      cloudbaseRegion: 'ap-shanghai',
-      cloudbaseAccessKey: '',
-      cloudbaseDeviceStatesCollection: 'home_device_states',
-      cloudbaseDeviceBindingsCollection: 'home_device_bindings',
-      cloudbaseHomeLayoutsCollection: 'home_layouts',
+      deviceSyncEnabled: process.env.NUXT_PUBLIC_DEVICE_SYNC_ENABLED !== 'false',
+      homeSyncEnabled: process.env.NUXT_PUBLIC_HOME_SYNC_ENABLED !== 'false',
+      ssoClientId: process.env.NUXT_PUBLIC_SSO_CLIENT_ID || 'home-web',
+      ssoOrigin,
+      ssoExchangeUrl: process.env.NUXT_PUBLIC_SSO_EXCHANGE_URL || 'https://api.yunle.fun/sso-ticket',
+      ssoRedirectUri: process.env.NUXT_PUBLIC_SSO_REDIRECT_URI || `${siteOrigin}/`,
+      cloudbaseEnvId: process.env.NUXT_PUBLIC_CLOUDBASE_ENV_ID || '',
+      cloudbaseRegion: process.env.NUXT_PUBLIC_CLOUDBASE_REGION || 'ap-shanghai',
+      cloudbaseAccessKey: process.env.NUXT_PUBLIC_CLOUDBASE_ACCESS_KEY || '',
+      cloudbaseDeviceStatesCollection: process.env.NUXT_PUBLIC_CLOUDBASE_DEVICE_STATES_COLLECTION || 'home_device_states',
+      cloudbaseDeviceBindingsCollection: process.env.NUXT_PUBLIC_CLOUDBASE_DEVICE_BINDINGS_COLLECTION || 'home_device_bindings',
+      cloudbaseHomeLayoutsCollection: process.env.NUXT_PUBLIC_CLOUDBASE_HOME_LAYOUTS_COLLECTION || 'home_layouts',
     },
   },
 
@@ -77,24 +78,26 @@ export default defineNuxtConfig({
   },
 
   nitro: {
-    preset: 'cloudflare-module',
+    preset: process.env.NITRO_PRESET || 'static',
     esbuild: {
       options: {
         target: 'esnext',
       },
     },
     prerender: {
+      failOnError: true,
       crawlLinks: false,
-      routes: ['/'],
+      routes: [
+        '/',
+        '/market',
+        '/items/air-conditioner',
+        '/items/fan',
+        '/items/robot-vacuum',
+        '/items/hand-warmer',
+        '/items/television',
+        '/items/night-light',
+      ],
       ignore: ['/hi'],
-    },
-  },
-
-  routeRules: {
-    '/api/**': {
-      headers: {
-        'cache-control': 'no-store',
-      },
     },
   },
 

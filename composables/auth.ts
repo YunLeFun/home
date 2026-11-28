@@ -2,30 +2,22 @@ import { computed, shallowRef } from 'vue'
 import { startSsoRedirect } from '@yunlefun/sso'
 import { useCloudBaseClient } from './cloudbase'
 import type { CloudBaseSharedSession, YunleSession } from '~/types'
-import { createYunleSessionFromCloudBase } from '~/utils/cloudbase-session'
+import { createGuestYunleSession, createYunleSessionFromCloudBase } from '~/utils/cloudbase-session'
 
 export function useYunleSession() {
+  const config = useRuntimeConfig()
   const session = useState<YunleSession | null>('yunle-session', () => null)
   const pending = shallowRef(false)
   const error = shallowRef<string | null>(null)
   const isAuthenticated = computed(() => session.value?.authenticated === true)
   const cloudbase = useCloudBaseClient()
 
-  async function fetchServerSession() {
-    const redirect = typeof window === 'undefined' ? undefined : window.location.href
-
-    return await $fetch<YunleSession>('/api/auth/session', {
-      credentials: 'include',
-      query: redirect ? { redirect } : undefined,
-    })
-  }
-
-  function createSession(serverSession: YunleSession, cloudbaseSession: CloudBaseSharedSession) {
+  function createSession(guestSession: YunleSession, cloudbaseSession: CloudBaseSharedSession) {
     return createYunleSessionFromCloudBase({
       session: cloudbaseSession,
-      cloudbase: serverSession.cloudbase,
-      logoutUrl: serverSession.logoutUrl,
-      authOrigin: serverSession.authOrigin,
+      cloudbase: guestSession.cloudbase,
+      logoutUrl: guestSession.logoutUrl,
+      authOrigin: guestSession.authOrigin,
     })
   }
 
@@ -34,14 +26,17 @@ export function useYunleSession() {
     error.value = null
 
     try {
-      const serverSession = await fetchServerSession()
+      const guestSession = createGuestYunleSession({
+        authOrigin: String(config.public.ssoOrigin),
+        cloudbase: cloudbase.config.value,
+      })
       const localSession = await cloudbase.getSharedSession()
       if (localSession.session) {
-        session.value = createSession(serverSession, localSession.session)
+        session.value = createSession(guestSession, localSession.session)
         return
       }
 
-      session.value = serverSession
+      session.value = guestSession
     }
     catch (err) {
       const hasMessage = err && typeof err === 'object' && 'message' in err

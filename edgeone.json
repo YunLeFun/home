@@ -1,9 +1,40 @@
 {
-  "name": "yun-home",
+  "name": "yunlefun-home",
   "nodeVersion": "24.18.0",
   "installCommand": "npm i -g pnpm@12.21.0 --force && pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm build",
-  "cloudFunctions": {
-    "mainlandRegions": ["ap-shanghai"]
-  }
+  "buildCommand": "pnpm generate",
+  "outputDirectory": ".output/public",
+  "headers": [
+    {
+      "source": "/_nuxt/*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    }
+  ]
 }

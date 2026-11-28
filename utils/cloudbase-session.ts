@@ -77,6 +77,37 @@ export function toCloudBaseSharedSession(value: unknown): CloudBaseSharedSession
   }
 }
 
+function trimTrailingSlash(value: string) {
+  return value.replace(/\/+$/, '')
+}
+
+function buildAuthUrl(origin: string, path: string, redirectTo: string) {
+  const url = new URL(path, origin)
+  url.searchParams.set('redirect', redirectTo)
+  return url.toString()
+}
+
+export function createGuestYunleSession(options: {
+  authOrigin: string
+  cloudbase: CloudBasePublicConfig
+}): YunleSession {
+  const authOrigin = trimTrailingSlash(options.authOrigin)
+  const siteOrigin = trimTrailingSlash(options.cloudbase.siteOrigin)
+
+  return {
+    authenticated: false,
+    provider: 'cloudbase',
+    user: null,
+    reason: options.cloudbase.configured ? 'missing_cloudbase_session' : 'cloudbase_not_configured',
+    logoutUrl: buildAuthUrl(authOrigin, '/logout', siteOrigin),
+    authOrigin,
+    cloudbase: {
+      ...options.cloudbase,
+      siteOrigin,
+    },
+  }
+}
+
 export function createYunleSessionFromCloudBase(options: {
   session: CloudBaseSharedSession
   cloudbase: CloudBasePublicConfig
