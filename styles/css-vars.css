@@ -68,8 +68,11 @@ html.dark {
   color-scheme: dark;
   --brand-warm: #f7b955;
   --brand-focus-rgb: 96, 165, 250;
-  --brand-glass: rgba(20, 29, 43, 0.72);
-  --brand-line-strong: rgba(185, 198, 217, 0.24);
+  --brand-glass: rgba(30, 42, 62, 0.78);
+  --brand-line: rgba(148, 179, 224, 0.16);
+  --brand-line-strong: rgba(168, 197, 238, 0.3);
+  --brand-outline: var(--ylf-c-border-strong);
+  --brand-highlight: rgba(196, 220, 255, 0.13);
   --tone-warm: #f7b955;
 
   /* Moonlit night, as in the YunLeFun Design theme */

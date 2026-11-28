@@ -283,9 +283,32 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
     }
   }
 
+  function resolveToken(normalizedUrl: string, providedToken?: string) {
+    const trimmed = providedToken?.trim()
+    if (trimmed)
+      return trimmed
+    const saved = ownerId ? options.storage.getItem(haTokenStorageKey(ownerId, normalizedUrl))?.trim() : ''
+    if (saved)
+      return saved
+    throw new Error('请输入 HA 长期访问令牌')
+  }
+
+  function hasSavedToken(baseUrl: string) {
+    if (!ownerId)
+      return false
+    try {
+      const normalized = normalizeHaBaseUrl(baseUrl, false)
+      return Boolean(options.storage.getItem(haTokenStorageKey(ownerId, normalized))?.trim())
+    }
+    catch {
+      return false
+    }
+  }
+
   return {
     get,
     refresh,
+    hasSavedToken,
     setOwner(owner: string | null) {
       if (owner === ownerId)
         return
@@ -308,11 +331,10 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
       }
       entry.controller?.request(target, fields, temperatureOnly)
     },
-    async testConnection(baseUrl: string, token: string) {
+    async testConnection(baseUrl: string, token = '') {
       const url = normalizeHaBaseUrl(baseUrl, options.securePage)
-      if (!token.trim())
-        throw new Error('请输入 HA 长期访问令牌')
-      const lease = await pool.acquire(url, token.trim()).catch((error: unknown) => { throw new Error(haErrorMessage(error)) })
+      const effectiveToken = resolveToken(url, token)
+      const lease = await pool.acquire(url, effectiveToken).catch((error: unknown) => { throw new Error(haErrorMessage(error)) })
       try {
         return (await lease.list()).filter(entity => entity.entity_id.startsWith('climate.')).map(entity => ({ entityId: entity.entity_id, snapshot: climateToAcState(entity) }))
       }
@@ -320,7 +342,7 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
         lease.release()
       }
     },
-    async bind(deviceId: string, value: unknown, token: string) {
+    async bind(deviceId: string, value: unknown, token = '') {
       const owner = ownerId
       const generation = ownerGeneration
       if (!owner)
@@ -328,13 +350,14 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
       const binding = normalizeDeviceBinding(value)
       if (!binding)
         throw new Error('设备绑定信息无效')
-      const entities = await this.testConnection(binding.baseUrl, token)
+      const effectiveToken = resolveToken(binding.baseUrl, token)
+      const entities = await this.testConnection(binding.baseUrl, effectiveToken)
       const entity = entities.find(entity => entity.entityId === binding.entityId)
       if (!entity || entity.snapshot.capabilities.unsupportedReason)
         throw new Error(entity?.snapshot.capabilities.unsupportedReason ?? '请选择有效的空调实体')
       if (ownerId !== owner || generation !== ownerGeneration)
         throw new Error('登录账号已变化，请重试')
-      await setBinding(deviceId, binding, token)
+      await setBinding(deviceId, binding, effectiveToken)
     },
     unbind: (deviceId: string) => setBinding(deviceId, null),
     forgetToken(baseUrl: string) {

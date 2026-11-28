@@ -7,7 +7,7 @@ import type {
   AirConditionerAction,
   AirConditionerState,
 } from '~/types'
-import { acModeLabel, DEFAULT_AC_CAPABILITIES } from '~/utils/home-assistant'
+import { acHvacActionLabel, acModeLabel, DEFAULT_AC_CAPABILITIES } from '~/utils/home-assistant'
 import {
   CLOUD_SYNC_EPOCH,
   createLocalSyncSnapshot,
@@ -89,12 +89,15 @@ export function useDeviceState<K extends DeviceKind>(kind: K, deviceId: string =
     if (!syncEnabled.value || !hydrated.value || link?.bindingLoaded === false)
       return
 
+    const previousStatus = syncStatus.value
     syncStatus.value = 'syncing'
     syncError.value = null
     try {
       const remote = await cloudSync.readRecord<DeviceStateByKind<K>>(getRecordOptions())
-      if (link && !link.bindingLoaded)
+      if (link && !link.bindingLoaded) {
+        syncStatus.value = previousStatus === 'syncing' ? (lastSyncedAt.value ? 'synced' : 'local') : previousStatus
         return
+      }
       // Bound devices publish confirmed snapshots through the singleton runtime only.
       if (bound.value) {
         if (remote && !link?.state) {
@@ -218,6 +221,17 @@ export function useDeviceState<K extends DeviceKind>(kind: K, deviceId: string =
     }
   }, { deep: true })
 
+  if (link) {
+    watch(() => link.bindingLoaded, (loaded) => {
+      if (loaded && hydrated.value)
+        void reconcileCloudState()
+    })
+    watch(() => link.binding?.entityId ?? null, () => {
+      if (link.bindingLoaded && hydrated.value)
+        void reconcileCloudState()
+    })
+  }
+
   return {
     state: displayState,
     binding: computed(() => link?.binding ?? null),
@@ -243,6 +257,10 @@ export function useDeviceState<K extends DeviceKind>(kind: K, deviceId: string =
       const temperature = (displayState.value as AirConditionerState).temperature
       return bound.value && link?.snapshot?.targetTemperature === null && temperature === link.snapshot.state.temperature && !link.pending ? null : temperature
     }),
+    currentTemperature: computed(() => link?.snapshot?.currentTemperature ?? null),
+    currentHumidity: computed(() => link?.snapshot?.currentHumidity ?? null),
+    hvacAction: computed(() => link?.snapshot?.hvacAction ?? null),
+    hvacActionLabel: computed(() => acHvacActionLabel(link?.snapshot?.hvacAction ?? null)),
     capabilities,
     temperatureAvailable: computed(() => capabilities.value.supportsTemperature && (!bound.value || link?.snapshot?.targetTemperature !== null)),
     acMode,

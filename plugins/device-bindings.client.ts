@@ -8,7 +8,7 @@ export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDevice
   async setup() {
     const config = useRuntimeConfig()
     const cloudSync = useCloudSync()
-    const { session } = useYunleSession()
+    const { session, refresh: refreshSession } = useYunleSession()
     const runtime = createDeviceBindingRuntime({
       storage: localStorage,
       securePage: location.protocol === 'https:',
@@ -24,17 +24,21 @@ export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDevice
     let restoring: Promise<void> | null = null
     async function restoreSession() {
       const auth = await cloudbase.getAuth()
-      if (!auth)
+      if (!auth) {
+        await refreshSession()
         return
+      }
       if (!unsubscribe) {
         const { data } = auth.onAuthStateChange((_event: unknown, nextSession: unknown) => {
           const next = toCloudBaseSharedSession(nextSession)
           runtime.setOwner(next?.user?.is_anonymous ? null : next?.user?.id ?? null)
+          void refreshSession()
         })
         unsubscribe = () => data.subscription.unsubscribe()
       }
       const active = await cloudbase.getSharedSession()
       runtime.setOwner(active.session?.user?.id ?? null)
+      await refreshSession()
     }
     function restore() {
       restoring ??= restoreSession().catch(() => {

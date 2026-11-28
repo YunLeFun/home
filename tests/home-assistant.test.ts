@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { reduceDeviceState } from '~/utils/device'
-import { clampAcTemperature, climateToAcState, DEFAULT_AC_CAPABILITIES, haTokenStorageKey, nextSnapshotTimestamp, normalizeDeviceBinding, normalizeHaBaseUrl, planAcCommands } from '~/utils/home-assistant'
+import { acHvacActionLabel, clampAcTemperature, climateToAcState, DEFAULT_AC_CAPABILITIES, haTokenStorageKey, nextSnapshotTimestamp, normalizeDeviceBinding, normalizeHaBaseUrl, planAcCommands } from '~/utils/home-assistant'
 import { climate } from './helpers/ha-fixture'
 
 describe('HA climate mapping and capability-aware actions', () => {
@@ -25,6 +25,17 @@ describe('HA climate mapping and capability-aware actions', () => {
     expect(next.temperature).toBe(32)
     expect(clampAcTemperature(99, snapshot.capabilities)).toBe(32)
     expect(clampAcTemperature(24.3, snapshot.capabilities)).toBe(24.5)
+  })
+
+  it('extracts ambient telemetry and hvac_action labels when present', () => {
+    const entity = climate('cool', 25)
+    Object.assign(entity.attributes, { current_temperature: 27.5, current_humidity: 54, hvac_action: 'cooling' })
+    const snapshot = climateToAcState(entity)
+    expect(snapshot.currentTemperature).toBe(27.5)
+    expect(snapshot.currentHumidity).toBe(54)
+    expect(snapshot.hvacAction).toBe('cooling')
+    expect(acHvacActionLabel(snapshot.hvacAction)).toBe('压缩机制冷中')
+    expect(acHvacActionLabel(null)).toBeNull()
   })
 })
 

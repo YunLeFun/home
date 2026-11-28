@@ -141,6 +141,7 @@
   grid-template-columns: repeat(var(--count), minmax(0, 1fr));
   gap: var(--gap);
   padding: 4px;
+  border: 1px solid var(--brand-line);
   border-radius: 15px;
   background: var(--brand-glass-sunken);
   isolation: isolate;
@@ -152,6 +153,7 @@
     bottom: 4px;
     left: 4px;
     width: calc((100% - 8px - (var(--count) - 1) * var(--gap)) / var(--count));
+    border: 1px solid var(--brand-line);
     border-radius: 11px;
     background: var(--brand-glass-strong);
     box-shadow: var(--shadow-sm), inset 0 1px 0 var(--brand-highlight);

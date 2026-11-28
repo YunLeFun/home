@@ -82,6 +82,15 @@ export function climateToAcState(entity: HomeAssistantEntity, previous?: AirCond
   const temperature = typeof a.temperature === 'number' && Number.isFinite(a.temperature)
     ? Math.min(max, Math.max(min, a.temperature))
     : null
+  const currentTemperature = typeof a.current_temperature === 'number' && Number.isFinite(a.current_temperature)
+    ? a.current_temperature
+    : null
+  const currentHumidity = typeof a.current_humidity === 'number' && Number.isFinite(a.current_humidity)
+    ? a.current_humidity
+    : null
+  const hvacAction = typeof a.hvac_action === 'string' && a.hvac_action.trim()
+    ? a.hvac_action.trim()
+    : null
   const available = !['unknown', 'unavailable'].includes(entity.state)
   return {
     state: {
@@ -94,12 +103,28 @@ export function climateToAcState(entity: HomeAssistantEntity, previous?: AirCond
     name: typeof a.friendly_name === 'string' ? a.friendly_name : entity.entity_id,
     available,
     targetTemperature: temperature,
+    currentTemperature,
+    currentHumidity,
+    hvacAction,
     capabilities,
   }
 }
 
 export function acModeLabel(rawMode: string) {
   return ({ cool: '制冷', heat: '制热', dry: '除湿', fan_only: '送风', auto: '自动', heat_cool: '自动冷暖', off: '待机', unknown: '状态未知', unavailable: '设备不可用' } as Record<string, string>)[rawMode] ?? rawMode
+}
+
+export function acHvacActionLabel(action: string | null | undefined): string | null {
+  if (!action)
+    return null
+  return ({
+    cooling: '压缩机制冷中',
+    heating: '压缩机制热中',
+    drying: '除湿运转中',
+    fan: '送风循环中',
+    idle: '已达目标温度',
+    off: '待机',
+  } as Record<string, string>)[action] ?? action
 }
 
 export function planAcCommands(previous: AcDeviceSnapshot, next: AirConditionerState, fields: Partial<AirConditionerState>): AcCommand[] {

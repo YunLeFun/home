@@ -29,6 +29,9 @@ export interface AcDeviceSnapshot {
   name: string
   available: boolean
   targetTemperature: number | null
+  currentTemperature?: number | null
+  currentHumidity?: number | null
+  hvacAction?: string | null
   capabilities: AcCapabilities
 }
 

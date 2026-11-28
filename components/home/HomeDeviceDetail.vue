@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { DeviceKind } from '~/types'
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import HomeDeviceGlyph from './HomeDeviceGlyph.vue'
 import { HOME_DEVICES } from '~/constants/home'
 import { getDevicePlugin, resolveDevicePluginComponent } from '~/devices/registry'
@@ -10,23 +10,61 @@ const props = defineProps<{ deviceId: DeviceKind }>()
 const definition = computed(() => HOME_DEVICES[props.deviceId])
 const plugin = computed(() => getDevicePlugin(props.deviceId))
 const pluginPanel = computed(() => resolveDevicePluginComponent(props.deviceId, 'panel'))
+const isStudio = computed(() => plugin.value?.manifest.detailLayout === 'studio')
 const device = useDeviceState(props.deviceId)
+const { refresh: refreshSession } = useYunleSession()
+const colorMode = useColorMode()
 const running = computed(() => isDeviceRunning(props.deviceId, device.state.value))
 const tone = computed(() => getDeviceTone(props.deviceId, device.state.value))
 const motionSpeed = computed(() => getDeviceMotionSpeed(props.deviceId, device.state.value))
+
+function toggleTheme() {
+  colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark'
+}
+const topbarStatus = computed(() => {
+  if (props.deviceId === 'air-conditioner' && device.binding.value)
+    return device.linkReady.value ? 'synced' : device.linkStatus.value
+  return running.value ? 'synced' : 'local'
+})
+const topbarLabel = computed(() => {
+  if (props.deviceId === 'air-conditioner' && device.binding.value)
+    return device.linkLabel.value || '正在连接真实设备'
+  return running.value ? '运行中' : '待机'
+})
+
+onMounted(() => {
+  void refreshSession()
+})
 
 useHead({ title: () => definition.value.name })
 </script>
 
 <template>
-  <div class="device-detail" :data-tone="tone">
+  <div class="device-detail" :class="{ 'is-studio': isStudio }" :data-tone="tone">
     <header class="device-detail__topbar">
       <NuxtLink class="ui-chip device-detail__back" to="/">
         <span class="i-carbon-arrow-left" />返回云之彼端
       </NuxtLink>
-      <span class="ui-chip" :data-status="running ? 'synced' : 'local'"><i />{{ running ? '运行中' : '待机' }}</span>
+      <div class="device-detail__topbar-right">
+        <span class="ui-chip" :data-status="topbarStatus"><i />{{ topbarLabel }}</span>
+        <button
+          class="ui-chip device-detail__theme"
+          type="button"
+          aria-label="切换浅色或深色模式"
+          title="切换浅色或深色模式"
+          @click="toggleTheme"
+        >
+          <span class="i-carbon-sun dark:i-carbon-moon" />
+        </button>
+      </div>
     </header>
-    <main class="device-detail__main">
+    <div v-if="isStudio" class="device-detail__studio">
+      <slot>
+        <component :is="pluginPanel" v-if="pluginPanel" />
+        <HomeDeviceQuickControl v-else :device-id="deviceId" standalone />
+      </slot>
+    </div>
+    <main v-else class="device-detail__main">
       <section class="device-detail__intro">
         <span class="device-detail__eyebrow">{{ plugin ? '设备插件' : '云之彼端设备' }}</span>
         <h1>{{ definition.name }}</h1>
@@ -66,6 +104,11 @@ useHead({ title: () => definition.value.name })
 .device-detail[data-tone="warm"] { --detail-tone: var(--tone-warm); }
 
 .device-detail__topbar { display: flex; align-items: center; justify-content: space-between; min-height: 76px; max-width: 1100px; margin: 0 auto; animation: rise-in var(--dur-3) var(--ease-out) backwards; }
+.device-detail__topbar-right { display: flex; align-items: center; gap: 8px; }
+.device-detail__theme { justify-content: center; width: 30px; min-height: 30px; padding: 0; color: var(--brand-ink); font-size: 14px; cursor: pointer; transition: transform var(--dur-2) var(--ease-spring), border-color var(--dur-2) ease; }
+.device-detail__theme:hover { transform: translateY(-1px); border-color: var(--brand-line-strong); }
+.device-detail.is-studio .device-detail__topbar { max-width: 1160px; }
+.device-detail__studio { max-width: 1160px; margin: 0 auto; padding-top: 4px; animation: rise-in var(--dur-3) var(--ease-out) 60ms backwards; }
 .device-detail__back { color: var(--brand-ink); text-decoration: none; transition: transform var(--dur-2) var(--ease-spring); }
 .device-detail__back:hover { transform: translateX(-3px); }
 .device-detail__main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 560px); align-items: center; gap: clamp(32px, 7vw, 96px); min-height: calc(100dvh - 120px); max-width: 1100px; margin: 0 auto; }

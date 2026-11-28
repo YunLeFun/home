@@ -134,4 +134,24 @@ describe('account-scoped device binding runtime', () => {
     expect(view.state?.temperature).toBe(24)
     expect(repo.writes).toEqual([{ binding }])
   })
+
+  it('reuses a saved browser token for re-testing and re-binding until forgotten', async () => {
+    const { runtime } = setup()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runtime.hasSavedToken(binding.baseUrl)).toBe(false)
+    await runtime.bind('air-conditioner', binding, 'saved-secret')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runtime.hasSavedToken(binding.baseUrl)).toBe(true)
+
+    const discovered = await runtime.testConnection(binding.baseUrl)
+    expect(discovered).toHaveLength(1)
+    expect(discovered[0]?.entityId).toBe(binding.entityId)
+
+    await runtime.bind('air-conditioner', binding)
+    expect(runtime.hasSavedToken(binding.baseUrl)).toBe(true)
+
+    runtime.forgetToken(binding.baseUrl)
+    expect(runtime.hasSavedToken(binding.baseUrl)).toBe(false)
+    await expect(runtime.testConnection(binding.baseUrl)).rejects.toThrow('令牌')
+  })
 })

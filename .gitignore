@@ -12,3 +12,4 @@ dist
 .swiftpm/
 .edgeone
 .edgeone-nitro-config.mjs
+.claude/

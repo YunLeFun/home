@@ -13,6 +13,7 @@ export const airConditionerManifest: DevicePluginManifest<'air-conditioner'> = {
   appIcon: airConditionerIcon,
   icon: 'i-carbon-snowflake',
   route: '/items/air-conditioner',
+  detailLayout: 'studio',
   size: { width: 190, height: 88 },
   surfaces: ['wall'],
   accent: { cool: '#06b6d4', heat: '#ff6b4a' },
