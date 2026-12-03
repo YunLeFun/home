@@ -133,7 +133,7 @@ export class Kit {
   }
 
   torus(radius: number, tube: number, arc = Math.PI * 2, radialSegments = 12, tubularSegments = 40) {
-    return this.geometry(`tor:${round(radius)}:${round(tube)}:${round(arc)}`, () => new THREE.TorusGeometry(radius, tube, radialSegments, tubularSegments, arc))
+    return this.geometry(`tor:${round(radius)}:${round(tube)}:${round(arc)}:${radialSegments}:${tubularSegments}`, () => new THREE.TorusGeometry(radius, tube, radialSegments, tubularSegments, arc))
   }
 
   plane(width: number, height: number) {
