@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, readonly, shallowRef, watch } from 'vue'
-import { HOME_TEMPLATES, createDefaultHomeState } from '~/constants/home'
+import { createHomeStateForTemplate, getHomeTemplate, hydrateCustomFloorplans } from '~/utils/floorplan-registry'
 import type { DeviceKind, DevicePlacement, FurnitureEdit, FurnitureKind, HomeSyncStatus, HomeTemplateId, SavedHomeLayout, SurfaceTarget, VirtualHomeState } from '~/types'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
 import { selectCloudSyncDirection } from '~/utils/cloud-sync'
@@ -52,7 +52,7 @@ export function useHomeEditor() {
   const config = useRuntimeConfig()
   const cloudbase = useCloudBaseClient()
   const cloudSync = useCloudSync()
-  const state = useState<VirtualHomeState>('virtual-home-state', () => createDefaultHomeState())
+  const state = useState<VirtualHomeState>('virtual-home-state', () => createHomeStateForTemplate())
   const hydrated = useState('virtual-home-hydrated', () => false)
   const selectedDeviceId = useState<DeviceKind | null>('virtual-home-selected-device', () => null)
   const activeRoomId = useState<string | null>('virtual-home-active-room', () => state.value.placements.find(item => item.roomId)?.roomId ?? null)
@@ -236,7 +236,7 @@ export function useHomeEditor() {
     if (scope !== 'devices')
       next.furniture = []
     if (scope !== 'furniture')
-      next.placements = createDefaultHomeState(next.templateId).placements
+      next.placements = createHomeStateForTemplate(next.templateId).placements
     next.placements = settlePlacements(resolveHomeLayout(next.templateId, next.furniture).template, next.placements)
     selectedFurnitureId.value = null
     selectedDeviceId.value = null
@@ -298,19 +298,19 @@ export function useHomeEditor() {
     setState(next)
     selectedDeviceId.value = null
     selectedFurnitureId.value = null
-    if (templateChanged || !HOME_TEMPLATES[next.templateId].rooms.some(room => room.id === activeRoomId.value))
-      activeRoomId.value = defaultRoomId(HOME_TEMPLATES[next.templateId])
+    if (templateChanged || !getHomeTemplate(next.templateId).rooms.some(room => room.id === activeRoomId.value))
+      activeRoomId.value = defaultRoomId(getHomeTemplate(next.templateId))
     return true
   }
 
-  function changeTemplate(templateId: HomeTemplateId) {
-    if (templateId === state.value.templateId)
+  function changeTemplate(templateId: HomeTemplateId, force = false) {
+    if (!force && templateId === state.value.templateId)
       return
-    const next = createDefaultHomeState(templateId)
+    const next = createHomeStateForTemplate(templateId)
     next.revision = state.value.revision
     next.layouts = cloneState(state.value).layouts
     setState(next)
-    activeRoomId.value = defaultRoomId(HOME_TEMPLATES[templateId])
+    activeRoomId.value = defaultRoomId(getHomeTemplate(next.templateId))
     selectedDeviceId.value = null
     selectedFurnitureId.value = null
   }
@@ -382,6 +382,7 @@ export function useHomeEditor() {
   }
 
   onMounted(() => {
+    hydrateCustomFloorplans()
     if (!hydrated.value) {
       const stored = localStorage.getItem(STORAGE_KEY)
       if (stored) {

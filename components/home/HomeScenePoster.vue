@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { ScenePhase } from '~/composables/scene-time'
 import type { HomeTemplate } from '~/types'
+import { isBuiltInHomeTemplateId } from '~/utils/floorplan-registry'
 
 const props = defineProps<{
   template: HomeTemplate
@@ -14,7 +15,8 @@ const props = defineProps<{
 
 // Posters are exported from the 3D diorama by `pnpm scene:posters`.
 const variant = computed(() => props.phase === 'night' ? 'night' : 'day')
-const source = (width: number) => `/scene/${props.template.id}-${variant.value}-${width}.webp`
+const posterTemplateId = computed(() => isBuiltInHomeTemplateId(props.template.id) ? props.template.id : 'my-home')
+const source = (width: number) => `/scene/${posterTemplateId.value}-${variant.value}-${width}.webp`
 const focus = computed(() => {
   const room = props.template.rooms.find(item => item.id === props.activeRoomId)
   return room ? (room.x + room.width / 2) / props.template.width : 0.5

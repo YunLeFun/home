@@ -1,5 +1,6 @@
 import { FURNITURE_KINDS, isFurnitureKind } from '~/constants/furniture'
-import { HOME_DEVICES, HOME_DEVICE_ORDER, HOME_TEMPLATES, createDefaultHomeState } from '~/constants/home'
+import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
+import { createHomeStateForTemplate, getHomeTemplate, hasHomeTemplate } from '~/utils/floorplan-registry'
 import type {
   DeviceKind,
   DevicePlacement,
@@ -18,7 +19,13 @@ export function clamp(value: number, min = 0, max = 1) {
 }
 
 export function isHomeTemplateId(value: unknown): value is HomeTemplateId {
-  return value === 'cloud-apartment' || value === 'studio' || value === 'comfort-suite' || value === 'my-home'
+  return hasHomeTemplate(value)
+}
+
+function mapLegacyTemplateId(value: unknown): HomeTemplateId | null {
+  if (value === 'comfort-suite')
+    return 'cloud-apartment'
+  return hasHomeTemplate(value) ? value : null
 }
 
 /**
@@ -399,8 +406,8 @@ function placementSurfaces(template: HomeTemplate, furniture: FurnitureEdit[]): 
 }
 
 function normalizePlacements(value: unknown, templateId: HomeTemplateId, furniture: FurnitureEdit[]): DevicePlacement[] {
-  const surfaces = placementSurfaces(HOME_TEMPLATES[templateId], furniture)
-  const fallback = createDefaultHomeState(templateId)
+  const surfaces = placementSurfaces(getHomeTemplate(templateId), furniture)
+  const fallback = createHomeStateForTemplate(templateId)
   const rawPlacements = Array.isArray(value) ? value : []
   return HOME_DEVICE_ORDER.map((deviceId) => {
     const raw = rawPlacements.find((item) => {
@@ -459,14 +466,15 @@ export function normalizeSavedLayouts(value: unknown): SavedHomeLayout[] {
       continue
     const record = raw as Record<string, unknown>
     const name = normalizeLayoutName(record.name)
-    if (typeof record.id !== 'string' || !record.id || record.id.length > 80 || !name || !isHomeTemplateId(record.templateId) || layouts.some(layout => layout.id === record.id))
+    const templateId = mapLegacyTemplateId(record.templateId)
+    if (typeof record.id !== 'string' || !record.id || record.id.length > 80 || !name || !templateId || layouts.some(layout => layout.id === record.id))
       continue
-    const furniture = normalizeFurnitureEdits(record.furniture, HOME_TEMPLATES[record.templateId])
+    const furniture = normalizeFurnitureEdits(record.furniture, getHomeTemplate(templateId))
     layouts.push({
       id: record.id,
       name,
-      templateId: record.templateId,
-      placements: normalizePlacements(record.placements, record.templateId, furniture),
+      templateId,
+      placements: normalizePlacements(record.placements, templateId, furniture),
       furniture,
       savedAt: readTimestamp(record.savedAt, '1970-01-01T00:00:00.000Z'),
     })
@@ -480,12 +488,12 @@ export function normalizeSavedLayouts(value: unknown): SavedHomeLayout[] {
  */
 export function normalizeHomeState(value: unknown): VirtualHomeState {
   if (!value || typeof value !== 'object')
-    return createDefaultHomeState()
+    return createHomeStateForTemplate()
 
   const record = value as Record<string, unknown>
-  const templateId = isHomeTemplateId(record.templateId) ? record.templateId : 'cloud-apartment'
-  const fallback = createDefaultHomeState(templateId)
-  const furniture = normalizeFurnitureEdits(record.furniture, HOME_TEMPLATES[templateId])
+  const templateId = mapLegacyTemplateId(record.templateId) ?? 'cloud-apartment'
+  const fallback = createHomeStateForTemplate(templateId)
+  const furniture = normalizeFurnitureEdits(record.furniture, getHomeTemplate(templateId))
 
   return {
     version: 2,

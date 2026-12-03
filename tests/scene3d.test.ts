@@ -2,13 +2,13 @@ import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { createDefaultHomeState, HOME_TEMPLATES } from '~/constants/home'
 import { SCENE3D_TEMPLATES } from '~/constants/scene3d'
-import type { HomeTemplateId } from '~/types'
+import type { BuiltInHomeTemplateId } from '~/types'
 import type { Ray3, Vec3 } from '~/utils/scene3d/projection'
 import { createPlacementAtPoint, hasPlacementCollision, placementToWorld, worldPointToSurface } from '~/utils/home'
 import { apartmentWallKeys, surfaceIsVisible, wallBlocksView, wallIsVisible } from '~/utils/scene3d/apartment-walls'
 import { findSurfaceAlongRay, floorDepth, isPlan, PLAN3D, planX, planZ, projectFloorPoint, projectPlacement, projectSurfacePoint, roomAt, roomBounds, SCENE3D, surfaceFrame, unprojectSurfacePoint, wallHeight, worldX } from '~/utils/scene3d/projection'
 
-const templateIds = Object.keys(HOME_TEMPLATES) as HomeTemplateId[]
+const templateIds = Object.keys(HOME_TEMPLATES) as BuiltInHomeTemplateId[]
 
 describe('3D scene projection', () => {
   it('centres the scene and keeps walls and floor within the diorama', () => {

@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://home.yunle.fun/schemas/floorplan.v1.schema.json",
+  "title": "YunHome Floorplan JSON v1",
+  "description": "Declarative centimetre-scale 3D floorplan document for home.yunle.fun.",
+  "type": "object",
+  "required": ["schemaVersion", "id", "name", "width", "height", "rooms"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URI for editor autocompletion and validation."
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "Schema version, fixed to 1."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,47}$",
+      "not": {
+        "enum": ["cloud-apartment", "studio", "my-home", "comfort-suite"]
+      },
+      "description": "Unique template identifier (2-48 lowercase letters, digits, or hyphens; reserved built-in IDs are disallowed)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30,
+      "description": "Display name of the home."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 80,
+      "description": "Optional short description of the floorplan."
+    },
+    "width": {
+      "type": "number",
+      "minimum": 160,
+      "maximum": 3000,
+      "description": "Total west-to-east width of the floorplan in centimetres."
+    },
+    "height": {
+      "type": "number",
+      "minimum": 160,
+      "maximum": 3000,
+      "description": "Total north-to-south depth of the floorplan in centimetres."
+    },
+    "defaultRoomId": {
+      "type": "string",
+      "description": "Initial room focused on load. Must match one of rooms[].id."
+    },
+    "rooms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/room"
+      },
+      "description": "Rooms arranged in centimetres from the top-left (north-west) corner (0, 0)."
+    },
+    "walls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/wall"
+      },
+      "description": "Optional explicit wall polylines. Omitting walls auto-generates exterior, cut, balcony rail, and doorway partitions."
+    },
+    "furniture": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/furniture"
+      },
+      "description": "Optional furniture pieces placed by centimetre planX/planY or 3D metre x/z coordinates."
+    },
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/surface"
+      },
+      "description": "Optional explicit device placement surfaces. Omitting surfaces auto-generates wall, floor, and furniture tabletop surfaces."
+    },
+    "robotRoutes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/robotRoute"
+      },
+      "description": "Optional robot vacuum cleaning paths per room. Omitting robotRoutes auto-generates boustrophedon paths."
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "roomAccent": {
+      "type": "string",
+      "enum": ["warm", "sky", "clay"],
+      "description": "Wall tint palette: warm white (#fbf7f0), sky blue (#e8f1fb), or warm clay (#fcefe2)."
+    },
+    "furnitureKind": {
+      "type": "string",
+      "enum": [
+        "sofa",
+        "coffee-table",
+        "console",
+        "table-lamp",
+        "floor-lamp",
+        "pendant",
+        "plant",
+        "rug",
+        "bed",
+        "nightstand",
+        "shelf",
+        "laundry",
+        "basket",
+        "desk",
+        "clock",
+        "window",
+        "moon-gate",
+        "counter",
+        "fridge",
+        "dining-table",
+        "vanity",
+        "toilet",
+        "bay-seat"
+      ]
+    },
+    "deviceKind": {
+      "type": "string",
+      "enum": [
+        "air-conditioner",
+        "fan",
+        "robot-vacuum",
+        "hand-warmer",
+        "television",
+        "night-light"
+      ]
+    },
+    "room": {
+      "type": "object",
+      "required": ["id", "name", "x", "y", "width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "shortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "x": { "type": "number", "minimum": 0 },
+        "y": { "type": "number", "minimum": 0 },
+        "width": { "type": "number", "minimum": 60 },
+        "height": { "type": "number", "minimum": 60 },
+        "accent": { "$ref": "#/$defs/roomAccent" },
+        "tiled": {
+          "type": "boolean",
+          "description": "Use ceramic floor tiles instead of wood planks (typical for kitchens, bathrooms, balconies)."
+        },
+        "outline": {
+          "type": "array",
+          "minItems": 3,
+          "items": { "$ref": "#/$defs/point" },
+          "description": "Optional non-rectangular floor polygon in plan centimetres."
+        }
+      }
+    },
+    "wall": {
+      "type": "object",
+      "required": ["points"],
+      "additionalProperties": false,
+      "properties": {
+        "points": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/point" },
+          "description": "Wall centerline vertices in plan centimetres."
+        },
+        "height": {
+          "type": "string",
+          "enum": ["full", "cut", "rail"],
+          "description": "full = 260 cm ceiling wall (default); cut = 90 cm cutaway wall; rail = 97 cm glass balcony railing."
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["at", "width"],
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Distance in centimetres along the wall polyline where the door opening starts."
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Width of the door opening in centimetres."
+              }
+            }
+          }
+        }
+      }
+    },
+    "furniture": {
+      "type": "object",
+      "required": ["id", "kind", "roomId"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "kind": { "$ref": "#/$defs/furnitureKind" },
+        "roomId": { "type": "string", "minLength": 1 },
+        "planX": {
+          "type": "number",
+          "description": "Centre X in plan centimetres from west edge (used when x is omitted)."
+        },
+        "planY": {
+          "type": "number",
+          "description": "Centre Y in plan centimetres from north edge (used when z is omitted)."
+        },
+        "x": {
+          "type": "number",
+          "description": "3D world X in metres, centred on the floorplan."
+        },
+        "y": {
+          "type": "number",
+          "description": "3D vertical elevation above the floor in metres (for wall pieces, lamps, or pendants)."
+        },
+        "z": {
+          "type": "number",
+          "description": "3D world Z in metres, centred on the floorplan (grows south towards the viewer)."
+        },
+        "w": { "type": "number", "exclusiveMinimum": 0, "description": "Width override in metres." },
+        "d": { "type": "number", "exclusiveMinimum": 0, "description": "Depth override in metres." },
+        "h": { "type": "number", "exclusiveMinimum": 0, "description": "Height override in metres." },
+        "variant": {
+          "type": "string",
+          "enum": ["arch", "bush", "tall"],
+          "description": "Optional visual variant (arch for window; bush/tall for plant)."
+        },
+        "rotation": {
+          "type": "integer",
+          "enum": [0, 90, 180, 270],
+          "description": "Clockwise yaw in degrees: 0 faces south/viewer, 90 east, 180 north, 270 west."
+        },
+        "light": {
+          "type": "boolean",
+          "description": "Enable warm evening/night light emission on lamp kinds."
+        },
+        "tabletop": {
+          "type": "string",
+          "description": "Optional explicit tabletop surface ID attached to this piece."
+        },
+        "on": {
+          "type": "string",
+          "description": "Optional parent furniture ID that this piece stands on or hangs over."
+        }
+      }
+    },
+    "surface": {
+      "type": "object",
+      "required": ["id", "roomId", "name", "kind", "polygon", "accepts"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "roomId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["wall", "floor", "tabletop"] },
+        "polygon": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/point" },
+          "description": "4-point quad in plan cm (floor/tabletop) or wall-sheet cm (wall: x along run, y down from 260 cm ceiling)."
+        },
+        "run": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "$ref": "#/$defs/point" },
+          "description": "Required for wall surfaces: [from, to] endpoints in plan centimetres."
+        },
+        "accepts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/deviceKind" }
+        }
+      }
+    },
+    "robotRoute": {
+      "type": "object",
+      "required": ["roomId", "points"],
+      "additionalProperties": false,
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1 },
+        "points": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/point" },
+          "description": "Ordered floor waypoints in plan centimetres."
+        }
+      }
+    }
+  }
+}

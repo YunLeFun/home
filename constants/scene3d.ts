@@ -1,4 +1,4 @@
-import type { FurnitureKind, HomePoint, HomeTemplateId } from '~/types'
+import type { BuiltInHomeTemplateId, FurnitureKind, HomePoint } from '~/types'
 import type { TabletopSpec } from '~/utils/scene3d/projection'
 import { floorDepth, planX, planZ, wallHeight, worldX } from '~/utils/scene3d/projection'
 
@@ -85,7 +85,7 @@ function arc(cx: number, cy: number, r: number, from: number, to: number, steps:
 }
 
 // Positions follow the template plans, so furniture lines up with the placement surfaces.
-export const SCENE3D_TEMPLATES: Record<HomeTemplateId, Scene3DTemplate> = {
+export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> = {
   'cloud-apartment': {
     rooms: { 'living-room': 'warm', 'bedroom': 'sky', 'utility-room': 'clay' },
     tabletops: {
@@ -129,29 +129,6 @@ export const SCENE3D_TEMPLATES: Record<HomeTemplateId, Scene3DTemplate> = {
       { id: 'studio-desk', kind: 'desk', roomId: 'studio-room', x: worldX(1192), z: 0.42, w: 3.1, d: 0.8, h: 0.76, tabletop: 'studio-table' },
       { id: 'studio-desk-lamp', kind: 'table-lamp', roomId: 'studio-room', x: worldX(1322), y: 0.76, z: 0.24, light: true, on: 'studio-desk' },
       { id: 'studio-plant', kind: 'plant', roomId: 'studio-room', x: worldX(1460), z: 0.46, variant: 'tall' },
-    ],
-  },
-  'comfort-suite': {
-    rooms: { 'suite-living': 'warm', 'suite-bedroom': 'sky' },
-    tabletops: {
-      'suite-living-table': { height: 0.44, z0: 1.58, z1: 2.42 },
-      'suite-bedroom-table': { height: 0.66, z0: 0.12, z1: 0.64 },
-    },
-    furniture: [
-      { id: 'suite-window', kind: 'window', roomId: 'suite-living', x: worldX(142), y: wallHeight(395), w: 1.65, h: 1.71, variant: 'arch' },
-      { id: 'suite-media-unit', kind: 'console', roomId: 'suite-living', x: worldX(610), z: 0.26, w: 2.1, d: 0.48, h: 0.5 },
-      { id: 'suite-plant', kind: 'plant', roomId: 'suite-living', x: worldX(96), z: 0.44 },
-      { id: 'suite-floor-lamp', kind: 'floor-lamp', roomId: 'suite-living', x: worldX(742), z: 0.44, light: true },
-      { id: 'suite-rug', kind: 'rug', roomId: 'suite-living', x: worldX(465), z: floorDepth(700), w: 4.7, d: 2.3 },
-      { id: 'suite-sofa', kind: 'sofa', roomId: 'suite-living', x: worldX(472), z: 0.98, w: 4.2, d: 1 },
-      { id: 'suite-coffee-table', kind: 'coffee-table', roomId: 'suite-living', x: worldX(395), z: 2, w: 2.5, d: 0.96, h: 0.44, tabletop: 'suite-living-table' },
-      { id: 'suite-moon-gate', kind: 'moon-gate', roomId: 'suite-bedroom', x: worldX(1010), y: wallHeight(210), w: 1.28 },
-      { id: 'suite-bedroom-window', kind: 'window', roomId: 'suite-bedroom', x: worldX(1334), y: wallHeight(315), w: 3.08, h: 1.32 },
-      { id: 'suite-pendant', kind: 'pendant', roomId: 'suite-bedroom', x: worldX(1308), y: 1.74, z: 0.65, light: true },
-      { id: 'suite-bedroom-rug', kind: 'rug', roomId: 'suite-bedroom', x: worldX(1180), z: floorDepth(753), w: 6.2, d: 1.04 },
-      { id: 'suite-bed', kind: 'bed', roomId: 'suite-bedroom', x: worldX(1155), z: 1.38, w: 3.8, d: 2.72 },
-      { id: 'suite-side-table', kind: 'nightstand', roomId: 'suite-bedroom', x: worldX(905), z: 0.38, w: 1, d: 0.64, h: 0.66, tabletop: 'suite-bedroom-table' },
-      { id: 'suite-bedroom-plant', kind: 'plant', roomId: 'suite-bedroom', x: worldX(1540), z: 0.5, variant: 'bush' },
     ],
   },
   'my-home': {

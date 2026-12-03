@@ -1,6 +1,7 @@
 import type { DeviceKind } from './device'
 
-export type HomeTemplateId = 'cloud-apartment' | 'studio' | 'comfort-suite' | 'my-home'
+export type BuiltInHomeTemplateId = 'cloud-apartment' | 'studio' | 'my-home'
+export type HomeTemplateId = BuiltInHomeTemplateId | (string & {})
 export type HomeSurfaceKind = 'wall' | 'floor' | 'tabletop'
 export type DeviceRotation = 0 | 90 | 180 | 270
 

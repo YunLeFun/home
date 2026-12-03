@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { FURNITURE_KINDS } from '~/constants/furniture'
 import { createDefaultHomeState, HOME_TEMPLATES } from '~/constants/home'
 import { SCENE3D_TEMPLATES } from '~/constants/scene3d'
-import type { DevicePlacement, FurnitureEdit, HomeTemplateId } from '~/types'
+import type { BuiltInHomeTemplateId, DevicePlacement, FurnitureEdit, HomeTemplateId } from '~/types'
 import { createPlacementAtPoint, MAX_SAVED_LAYOUTS, normalizeHomeState, normalizeSavedLayouts, pointInPolygon, settlePlacements, surfacePointToWorld } from '~/utils/home'
 import { addFurnitureInRoom, furnitureFootprint, furnitureProblem, moveFurnitureEdit, nearestFurniturePose, poseOf, removeFurnitureEdit, resolveHomeLayout } from '~/utils/scene3d/layout'
 import { planX, planZ, projectFloorPoint, projectPlacement, roomAt, unprojectSurfacePoint } from '~/utils/scene3d/projection'
 
-const templateIds = Object.keys(HOME_TEMPLATES) as HomeTemplateId[]
+const templateIds = Object.keys(HOME_TEMPLATES) as BuiltInHomeTemplateId[]
 
 function piece(templateId: HomeTemplateId, id: string, edits: FurnitureEdit[] = []) {
   const spec = resolveHomeLayout(templateId, edits).furniture.find(item => item.id === id)
@@ -16,7 +16,7 @@ function piece(templateId: HomeTemplateId, id: string, edits: FurnitureEdit[] = 
   return spec
 }
 
-const warmer = (templateId: HomeTemplateId) => createDefaultHomeState(templateId).placements.find(item => item.deviceId === 'hand-warmer')!
+const warmer = (templateId: BuiltInHomeTemplateId) => createDefaultHomeState(templateId).placements.find(item => item.deviceId === 'hand-warmer')!
 
 describe('furniture persistence', () => {
   it('migrates version 1 state to version 2 with the template furniture', () => {
@@ -302,7 +302,7 @@ describe('arranging furniture', () => {
     expect(nearestFurniturePose(home, placements, sofa, { ...poseOf(sofa), rotation: 0 })).toBeNull()
   })
 
-  it.each([['my-home', 'home-bedroom-b'], ['comfort-suite', 'suite-bedroom']] as const)('adds a table with a tabletop to %s', (templateId, roomId) => {
+  it.each([['my-home', 'home-bedroom-b'], ['cloud-apartment', 'bedroom']] as const)('adds a table with a tabletop to %s', (templateId, roomId) => {
     const state = createDefaultHomeState(templateId)
     const added = addFurnitureInRoom(templateId, [], state.placements, 'coffee-table', roomId)!
     expect(added.id).toBe('added-coffee-table-1')

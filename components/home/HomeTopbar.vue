@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { appName } from '~/constants'
-import { HOME_TEMPLATES } from '~/constants/home'
+import { listHomeTemplates } from '~/utils/floorplan-registry'
 import HomeLayoutMenu from './HomeLayoutMenu.vue'
 import type { HomeSyncStatus, HomeTemplateId, SavedHomeLayout } from '~/types'
 
@@ -18,6 +18,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   changeTemplate: [templateId: HomeTemplateId]
+  openFloorplan: []
   toggleEdit: []
   undo: []
   redo: []
@@ -29,7 +30,7 @@ const emit = defineEmits<{
 }>()
 
 const { session, pending, login, refresh } = useYunleSession()
-const templateOptions = Object.values(HOME_TEMPLATES)
+const templateOptions = computed(() => listHomeTemplates())
 const syncLabel = computed(() => {
   if (!props.syncEnabled)
     return '本地家园'
@@ -59,19 +60,24 @@ onMounted(refresh)
       <span><strong>{{ appName }}</strong><small>可编辑智能家园</small></span>
     </NuxtLink>
 
-    <label class="home-template-select">
-      <span class="i-carbon-home-services" />
-      <span class="sr-only">选择家园模板</span>
-      <select :value="templateId" @change="emit('changeTemplate', ($event.target as HTMLSelectElement).value as HomeTemplateId)">
-        <option v-for="template in templateOptions" :key="template.id" :value="template.id">
-          {{ template.name }}
-        </option>
-      </select>
-      <span class="i-carbon-chevron-down" />
-    </label>
+    <div class="home-topbar__templates">
+      <label class="home-template-select">
+        <span class="i-carbon-home-services" />
+        <span class="sr-only">选择家园模板</span>
+        <select :value="templateId" @change="emit('changeTemplate', ($event.target as HTMLSelectElement).value as HomeTemplateId)">
+          <option v-for="template in templateOptions" :key="template.id" :value="template.id">
+            {{ template.name }}
+          </option>
+        </select>
+        <span class="i-carbon-chevron-down" />
+      </label>
+      <button class="ui-btn home-floorplan-btn" type="button" title="导入或用 AI 生成定制户型" @click="emit('openFloorplan')">
+        <span class="i-carbon-magic-wand" /><span class="home-floorplan-btn__label">AI 定制户型</span>
+      </button>
+    </div>
 
     <div class="home-topbar__actions">
-      <NuxtLink class="home-market-link" to="/market" title="家电市场">
+      <NuxtLink class="ui-btn home-market-link" to="/market" title="家电市场">
         <span class="i-carbon-store" /><span class="home-market-link__text">市场</span>
       </NuxtLink>
       <span class="home-sync" :data-status="syncStatus" role="status" aria-live="polite" aria-atomic="true">
@@ -94,7 +100,7 @@ onMounted(refresh)
           <span class="i-carbon-redo" />
         </button>
       </div>
-      <button class="home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
+      <button class="ui-btn home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
         <span v-if="editMode" class="i-carbon-checkmark" />
         <span v-else class="i-carbon-edit" />
         {{ editMode ? '完成摆放' : '编辑家园' }}
@@ -122,27 +128,23 @@ onMounted(refresh)
 .home-brand > span:last-child { display: grid; gap: 1px; }
 .home-brand strong { font-size: 17px; letter-spacing: -0.02em; }
 .home-brand small { color: var(--brand-muted); font-size: 10px; }
+.home-topbar__templates { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .home-template-select { position: relative; display: flex; align-items: center; gap: 8px; min-width: 178px; padding: 9px 12px; border: 1px solid var(--brand-outline); border-radius: 14px; background: var(--brand-glass); box-shadow: var(--shadow-sm), inset 0 1px 0 var(--brand-highlight); color: var(--brand-muted); backdrop-filter: blur(14px); transition: box-shadow var(--dur-2) ease, transform var(--dur-3) var(--ease-spring); }
 .home-template-select:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .home-template-select select { width: 100%; border: 0; outline: 0; appearance: none; background: transparent; color: var(--brand-ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .home-template-select > span:last-child { font-size: 12px; pointer-events: none; }
+.home-floorplan-btn:hover { border-color: var(--brand-primary); }
 .home-topbar__actions { display: flex; align-items: center; justify-self: end; gap: 10px; }
 .home-sync { display: inline-flex; align-items: center; gap: 7px; color: var(--brand-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .home-sync__dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca49f; box-shadow: 0 0 0 4px rgba(105, 113, 109, 0.12); }
 .home-sync[data-status="synced"] .home-sync__dot { background: var(--tone-active); box-shadow: 0 0 0 4px var(--tone-active-soft); }
 .home-sync[data-status="syncing"] .home-sync__dot { background: var(--brand-warm); animation: sync-pulse 1s ease-in-out infinite; }
 .home-sync[data-status="error"] .home-sync__dot { background: var(--tone-danger); }
-.home-market-link { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid var(--brand-outline); border-radius: 12px; background: var(--brand-glass); color: var(--brand-ink); font-size: 12px; font-weight: 700; text-decoration: none; transition: transform var(--dur-3) var(--ease-spring); }
-.home-market-link:hover { transform: translateY(-1px); }
-.home-market-link:active { transform: scale(0.96); }
 .home-history { display: flex; overflow: hidden; border: 1px solid var(--brand-outline); border-radius: 11px; background: var(--brand-glass); animation: rise-in var(--dur-2) var(--ease-out); }
 .home-history button { display: grid; place-items: center; width: 34px; height: 34px; border: 0; background: transparent; color: var(--brand-muted); cursor: pointer; }
 .home-history button + button { border-left: 1px solid var(--brand-outline); }
 .home-history button:disabled { cursor: default; opacity: 0.32; }
-.home-edit-button { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 14px; border: 1px solid var(--brand-outline); border-radius: 12px; background: var(--brand-glass); color: var(--brand-ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; transition: transform var(--dur-3) var(--ease-spring), background var(--dur-2) ease, color var(--dur-2) ease, box-shadow var(--dur-2) ease; }
-.home-edit-button:hover { transform: translateY(-1px); }
-.home-edit-button:active { transform: scale(0.96); }
-.home-edit-button.is-active { border-color: var(--brand-primary); background: var(--brand-primary); color: var(--ylf-c-text-on-accent); box-shadow: 0 8px 20px rgba(var(--brand-focus-rgb), 0.28); }
+.home-edit-button { gap: 7px; padding: 0 14px; }
 .home-avatar { display: grid; place-items: center; width: 38px; height: 38px; border: 2px solid var(--brand-surface); border-radius: 50%; background: linear-gradient(145deg, var(--ylf-c-brand-hover), var(--brand-primary)); box-shadow: var(--ylf-glow-brand); color: var(--ylf-c-text-on-accent); font-size: 12px; font-weight: 800; text-decoration: none; cursor: pointer; transition: transform var(--dur-3) var(--ease-spring); }
 .home-avatar:hover { transform: scale(1.06); }
 .home-avatar.is-pending { opacity: 0.65; }
@@ -157,6 +159,8 @@ onMounted(refresh)
   .home-edit-button { padding: 0 11px; }
   .home-market-link__text { display: none; }
   .home-market-link { width: 38px; padding: 0; justify-content: center; }
+  .home-floorplan-btn__label { display: none; }
+  .home-floorplan-btn { width: 36px; min-height: 36px; padding: 0; justify-content: center; }
 }
 @media (max-width: 480px) {
   .home-topbar { gap: 6px; padding-inline: 8px; }

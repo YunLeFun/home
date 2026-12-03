@@ -1,13 +1,13 @@
 import * as THREE from 'three'
 import type { ScenePhase } from '~/composables/scene-time'
-import type { FurnitureSpec, PlanShell, PlanWall } from '~/constants/scene3d'
+import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/constants/scene3d'
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
 import type { DeviceModel, DeviceVisual } from './devices'
 import type { PhaseTargets, SceneLamp } from './furniture'
 import type { FurniturePose, FurnitureProblem, ResolvedHome } from './layout'
 import type { FloorBounds, Ray3, TabletopSpec, Vec3 } from './projection'
-import { SCENE3D_TEMPLATES } from '~/constants/scene3d'
+import { getScene3DTemplate } from '~/utils/floorplan-registry'
 import { createPlacementAtPoint, getPointAlongRoute, getRobotRoute } from '~/utils/home'
 import { apartmentWallKeys, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
 import { buildDevice, buildRobotDock } from './devices'
@@ -227,6 +227,7 @@ export class HomeScene3D {
 
   private home: ResolvedHome | null = null
   private template: HomeTemplate | null = null
+  private templateSpec: Scene3DTemplate | null = null
   private placements: DevicePlacement[] = []
   private focusRoomId: string | null = null
   private overview = true
@@ -412,14 +413,16 @@ export class HomeScene3D {
     this.home = home
     this.template = home.template
     const template = home.template
-    if (previous?.template.id !== template.id) {
+    const spec = getScene3DTemplate(template.id)
+    const templateChanged = previous?.template.id !== template.id || this.templateSpec !== spec
+    if (templateChanged) {
+      this.templateSpec = spec
       this.drag = null
       this.templateRoot.clear()
       this.wallObjects.clear()
       this.wallVisibility = {}
       this.templateKit.dispose()
       this.templateKit = new Kit()
-      const spec = SCENE3D_TEMPLATES[template.id]
       if (spec.plan)
         this.buildPlanShell(template, spec.plan)
       else
@@ -427,7 +430,7 @@ export class HomeScene3D {
       this.updateWallSightlines()
       this.sun.target.position.set(0, 0, isPlan(template) ? 0 : 1.6)
     }
-    if (previous?.furniture !== home.furniture)
+    if (previous?.furniture !== home.furniture || templateChanged)
       this.buildFurniture(template, home.furniture)
     this.updateWallVisibility(true)
     this.furnitureDrag = null
@@ -437,7 +440,7 @@ export class HomeScene3D {
     this.buildSurfaceOverlays(template)
     this.updateRoute()
     this.setPlacements(this.placements)
-    if (previous?.template.id !== template.id)
+    if (templateChanged)
       this.reframe(true)
   }
 
@@ -534,7 +537,7 @@ export class HomeScene3D {
 
   private buildShell(template: HomeTemplate) {
     const kit = this.templateKit
-    const accents = SCENE3D_TEMPLATES[template.id].rooms
+    const accents = getScene3DTemplate(template.id).rooms
     const { depth, height, outerWallInset } = SCENE3D
     const left = worldX(outerWallInset, template.width)
     const right = worldX(template.width - outerWallInset, template.width)
@@ -605,7 +608,7 @@ export class HomeScene3D {
    */
   private buildPlanShell(template: HomeTemplate, plan: PlanShell) {
     const kit = this.templateKit
-    const accents = SCENE3D_TEMPLATES[template.id].rooms
+    const accents = getScene3DTemplate(template.id).rooms
     const width = template.width * PLAN3D.scale
     const depth = template.height * PLAN3D.scale
     const toWorld = (point: HomePoint) => new THREE.Vector2(planX(point.x, template.width), planZ(point.y, template.height))

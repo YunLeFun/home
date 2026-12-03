@@ -2,8 +2,7 @@ import type { FurnitureSpec } from '~/constants/scene3d'
 import type { DevicePlacement, FurnitureEdit, FurnitureKind, FurnitureRotation, HomeObstacle, HomePoint, HomeRobotRoute, HomeSurface, HomeTemplate, HomeTemplateId } from '~/types'
 import type { FloorBounds, TabletopSpec, Vec3 } from './projection'
 import { FURNITURE_KINDS } from '~/constants/furniture'
-import { HOME_TEMPLATES } from '~/constants/home'
-import { SCENE3D_TEMPLATES } from '~/constants/scene3d'
+import { getHomeTemplate, getScene3DTemplate } from '~/utils/floorplan-registry'
 import { getPolygonBounds, pointInPolygon, surfacePointToWorld } from '~/utils/home'
 import { isPlan, PLAN3D, planX, planZ, projectPlacement, projectSurfacePoint, roomBounds, SCENE3D, unprojectSurfacePoint, worldX } from './projection'
 
@@ -257,7 +256,7 @@ export function sweepRoute(template: HomeTemplate, roomId: string, furniture: Fu
 // Resolving ------------------------------------------------------------------
 
 function piecesOf(templateId: HomeTemplateId) {
-  return SCENE3D_TEMPLATES[templateId].furniture
+  return getScene3DTemplate(templateId).furniture
 }
 
 /**
@@ -293,7 +292,7 @@ function insideRoom(template: HomeTemplate, roomId: string, bounds: FloorBounds)
   const room = template.rooms.find(item => item.id === roomId)
   if (!room)
     return false
-  const outline = SCENE3D_TEMPLATES[template.id].plan?.outlines?.[roomId]
+  const outline = getScene3DTemplate(template.id).plan?.outlines?.[roomId]
     ?? rectangle(room.x, room.y, room.x + room.width, room.y + room.height)
   // A centimetre in from each edge, so a piece may stand against the wall.
   const inset = 0.01
@@ -321,8 +320,8 @@ function insideRoom(template: HomeTemplate, roomId: string, bounds: FloorBounds)
  * @returns The arranged home
  */
 export function resolveHomeLayout(templateId: HomeTemplateId, edits: readonly FurnitureEdit[] = []): ResolvedHome {
-  const base = HOME_TEMPLATES[templateId]
-  const scene = SCENE3D_TEMPLATES[templateId]
+  const base = getHomeTemplate(templateId)
+  const scene = getScene3DTemplate(templateId)
   const byId = new Map(edits.map(edit => [edit.id, edit]))
   const changedRooms = new Set<string>()
   const moves = new Map<string, { from: FurniturePose, to: FurniturePose }>()

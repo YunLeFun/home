@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 
 const { values } = parseArgs({ options: { url: { type: 'string', default: 'http://localhost:3000/' }, chrome: { type: 'string' }, template: { type: 'string', multiple: true } } })
-const TEMPLATES = values.template ?? ['cloud-apartment', 'studio', 'comfort-suite', 'my-home']
+const TEMPLATES = values.template ?? ['cloud-apartment', 'studio', 'my-home']
 // Night stands in for dark mode and late hours; day covers the rest.
 const VARIANTS = { day: 'light', night: 'dark' }
 const WIDTHS = [1600, 800]

@@ -296,6 +296,83 @@
   &:hover > span:last-child { transform: translateX(3px); }
 }
 
+// Glass action button shared by the topbar, layout menu, and dialogs.
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--brand-outline);
+  border-radius: 12px;
+  background: var(--brand-glass);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  transition:
+    transform var(--dur-3) var(--ease-spring),
+    border-color var(--dur-2) ease,
+    background var(--dur-2) ease,
+    color var(--dur-2) ease,
+    box-shadow var(--dur-2) ease;
+
+  &:hover:not(:disabled) { transform: translateY(-1px); }
+  &:active:not(:disabled) { transform: scale(0.96); }
+  &:disabled { cursor: not-allowed; opacity: 0.45; }
+
+  &.ui-btn--sm {
+    min-height: 34px;
+    border-radius: 10px;
+  }
+
+  &.ui-btn--ghost {
+    background: transparent;
+    color: var(--brand-muted);
+    backdrop-filter: none;
+  }
+
+  &.ui-btn--primary,
+  &.is-active {
+    border-color: var(--brand-primary);
+    background: var(--brand-primary);
+    box-shadow: 0 8px 20px rgba(var(--brand-focus-rgb), 0.28);
+    color: var(--ylf-c-text-on-accent);
+  }
+}
+
+// Floating pill notice banner shared across pages.
+.ui-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--brand-primary) 92%, transparent);
+  box-shadow: var(--shadow-md);
+  color: var(--ylf-c-text-on-accent);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  backdrop-filter: blur(12px);
+
+  &::before {
+    width: 6px;
+    height: 6px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--brand-warm);
+    content: '';
+    animation: breathe 1.6s ease-in-out infinite;
+  }
+}
+
 // The shared dial overlaps its gauge and step row. Keep the buttons above the SVG.
 .acw-dial__steps {
   position: relative;

@@ -1,6 +1,6 @@
 import type { DevicePluginIcon } from '~/devices/icon'
 import type { DevicePluginManifest } from '~/devices/types'
-import type { DeviceKind, HomeTemplate, HomeTemplateId, VirtualHomeState } from '~/types'
+import type { BuiltInHomeTemplateId, DeviceKind, HomeTemplate, VirtualHomeState } from '~/types'
 import { airConditionerManifest } from '~/devices/air-conditioner/manifest'
 import { fanManifest } from '~/devices/fan/manifest'
 import { handWarmerManifest } from '~/devices/hand-warmer/manifest'
@@ -54,7 +54,7 @@ export const HOME_DEVICES: Record<DeviceKind, HomeDeviceDefinition> = {
   'night-light': fromManifest(nightLightManifest),
 }
 
-export const HOME_TEMPLATES: Record<HomeTemplateId, HomeTemplate> = {
+export const HOME_TEMPLATES: Record<BuiltInHomeTemplateId, HomeTemplate> = {
   'cloud-apartment': {
     id: 'cloud-apartment',
     name: '云端公寓',
@@ -98,28 +98,6 @@ export const HOME_TEMPLATES: Record<HomeTemplateId, HomeTemplate> = {
     ],
     robotRoutes: [
       { roomId: 'studio-room', points: [{ x: 70, y: 745 }, { x: 1515, y: 745 }, { x: 1515, y: 680 }, { x: 80, y: 680 }, { x: 80, y: 625 }, { x: 1515, y: 625 }] },
-    ],
-  },
-  'comfort-suite': {
-    id: 'comfort-suite',
-    name: '舒适套房',
-    description: '更宽敞的客厅与卧室双空间',
-    ...HOME_VIEWBOX,
-    rooms: [
-      { id: 'suite-living', name: '套房客厅', shortName: '客厅', x: 0, y: 0, width: 805, height: 800 },
-      { id: 'suite-bedroom', name: '套房卧室', shortName: '卧室', x: 805, y: 0, width: 795, height: 800 },
-    ],
-    surfaces: [
-      { id: 'suite-living-wall', roomId: 'suite-living', name: '客厅墙面', kind: 'wall', polygon: [{ x: 70, y: 120 }, { x: 760, y: 120 }, { x: 760, y: 420 }, { x: 70, y: 420 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'suite-living-floor', roomId: 'suite-living', name: '客厅地面', kind: 'floor', polygon: [{ x: 30, y: 585 }, { x: 785, y: 585 }, { x: 805, y: 790 }, { x: 0, y: 790 }], accepts: ['fan', 'robot-vacuum'] },
-      { id: 'suite-living-table', roomId: 'suite-living', name: '客厅桌面', kind: 'tabletop', polygon: [{ x: 270, y: 535 }, { x: 520, y: 535 }, { x: 535, y: 600 }, { x: 255, y: 600 }], accepts: ['hand-warmer', 'night-light'] },
-      { id: 'suite-bedroom-wall', roomId: 'suite-bedroom', name: '卧室墙面', kind: 'wall', polygon: [{ x: 850, y: 120 }, { x: 1545, y: 120 }, { x: 1545, y: 420 }, { x: 850, y: 420 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'suite-bedroom-floor', roomId: 'suite-bedroom', name: '卧室地面', kind: 'floor', polygon: [{ x: 825, y: 585 }, { x: 1580, y: 585 }, { x: 1600, y: 790 }, { x: 805, y: 790 }], accepts: ['fan', 'robot-vacuum'] },
-      { id: 'suite-bedroom-table', roomId: 'suite-bedroom', name: '卧室床头柜', kind: 'tabletop', polygon: [{ x: 850, y: 505 }, { x: 960, y: 505 }, { x: 965, y: 570 }, { x: 845, y: 570 }], accepts: ['hand-warmer', 'night-light'] },
-    ],
-    robotRoutes: [
-      { roomId: 'suite-living', points: [{ x: 55, y: 745 }, { x: 760, y: 745 }, { x: 760, y: 675 }, { x: 70, y: 675 }, { x: 70, y: 625 }, { x: 760, y: 625 }] },
-      { roomId: 'suite-bedroom', points: [{ x: 835, y: 748 }, { x: 1565, y: 748 }, { x: 1565, y: 680 }, { x: 835, y: 680 }, { x: 835, y: 620 }, { x: 1565, y: 620 }] },
     ],
   },
   'my-home': {
@@ -170,7 +148,7 @@ export const HOME_TEMPLATES: Record<HomeTemplateId, HomeTemplate> = {
   },
 }
 
-const defaultPlacements: Record<HomeTemplateId, VirtualHomeState['placements']> = {
+export const defaultPlacements: Record<BuiltInHomeTemplateId, VirtualHomeState['placements']> = {
   'cloud-apartment': [
     { deviceId: 'television', roomId: 'living-room', surfaceId: 'living-wall', u: 0.73, v: 0.8, rotation: 0 },
     { deviceId: 'air-conditioner', roomId: 'living-room', surfaceId: 'living-left-wall', u: 0.8, v: 0.12, rotation: 0 },
@@ -187,14 +165,6 @@ const defaultPlacements: Record<HomeTemplateId, VirtualHomeState['placements']> 
     { deviceId: 'hand-warmer', roomId: 'studio-room', surfaceId: 'studio-table', u: 0.54, v: 0.45, rotation: 0 },
     { deviceId: 'night-light', roomId: 'studio-room', surfaceId: 'studio-table', u: 0.19, v: 0.5, rotation: 0 },
   ],
-  'comfort-suite': [
-    { deviceId: 'television', roomId: 'suite-living', surfaceId: 'suite-living-wall', u: 0.79, v: 0.42, rotation: 0 },
-    { deviceId: 'air-conditioner', roomId: 'suite-living', surfaceId: 'suite-living-wall', u: 0.45, v: 0.12, rotation: 0 },
-    { deviceId: 'fan', roomId: 'suite-bedroom', surfaceId: 'suite-bedroom-floor', u: 0.88, v: 0.52, rotation: 0 },
-    { deviceId: 'robot-vacuum', roomId: 'suite-living', surfaceId: 'suite-living-floor', u: 0.12, v: 0.82, rotation: 0 },
-    { deviceId: 'hand-warmer', roomId: 'suite-bedroom', surfaceId: 'suite-bedroom-table', u: 0.52, v: 0.42, rotation: 0 },
-    { deviceId: 'night-light', roomId: 'suite-bedroom', surfaceId: 'suite-bedroom-table', u: 0.14, v: 0.77, rotation: 0 },
-  ],
   'my-home': [
     { deviceId: 'television', roomId: 'home-living', surfaceId: 'home-living-wall', u: 0.5, v: 0.62, rotation: 0 },
     { deviceId: 'air-conditioner', roomId: 'home-living', surfaceId: 'home-living-wall', u: 0.5, v: 0.02, rotation: 0 },
@@ -205,7 +175,7 @@ const defaultPlacements: Record<HomeTemplateId, VirtualHomeState['placements']> 
   ],
 }
 
-export function createDefaultHomeState(templateId: HomeTemplateId = 'cloud-apartment', changedAt = '1970-01-01T00:00:00.000Z'): VirtualHomeState {
+export function createDefaultHomeState(templateId: BuiltInHomeTemplateId = 'cloud-apartment', changedAt = '1970-01-01T00:00:00.000Z'): VirtualHomeState {
   return {
     version: 2,
     templateId,

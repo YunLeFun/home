@@ -66,21 +66,12 @@ const detailKind = shallowRef<DeviceKind | null>(null)
 const detail = computed(() => plugins.value.find(plugin => plugin.kind === detailKind.value) ?? null)
 const previewRunning = shallowRef(true)
 const previewTone = shallowRef<DeviceTone>('active')
-const notice = shallowRef<string | null>(null)
-let noticeTimer: ReturnType<typeof setTimeout> | undefined
+const { notice, showNotice } = useNotice()
 
 watch(detailKind, (kind) => {
   previewRunning.value = true
   previewTone.value = kind ? PREVIEW_TONES[kind][0]! : 'active'
 })
-
-function showNotice(message: string) {
-  notice.value = message
-  clearTimeout(noticeTimer)
-  noticeTimer = setTimeout(() => {
-    notice.value = null
-  }, 2400)
-}
 
 function toggleInstall(kind: DeviceKind) {
   const name = getDevicePlugin(kind)!.manifest.name
@@ -107,7 +98,6 @@ function onKeydown(event: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
-  clearTimeout(noticeTimer)
 })
 
 const ICON_SAMPLE = `export const icon = definePluginIcon({
@@ -318,7 +308,7 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
     </Transition>
 
     <Transition name="market-notice">
-      <div v-if="notice" class="market__notice" role="status">
+      <div v-if="notice" class="ui-notice market__notice" role="status">
         {{ notice }}
       </div>
     </Transition>
@@ -407,7 +397,7 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
 .market-sheet__note { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--brand-muted); font-size: 11px; line-height: 1.6; }
 .market-sheet__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 8px; }
 
-.market__notice { position: fixed; z-index: 70; bottom: 26px; left: 50%; padding: 10px 16px; border-radius: 999px; background: color-mix(in oklab, var(--brand-primary) 92%, transparent); box-shadow: var(--shadow-md); color: var(--ylf-c-text-on-accent); font-size: 12px; font-weight: 650; transform: translateX(-50%); white-space: nowrap; }
+.market__notice { position: fixed; z-index: 70; bottom: 26px; left: 50%; transform: translateX(-50%); }
 
 .market-card-enter-active { transition: opacity var(--dur-3) ease calc(var(--stagger) * 40ms), transform var(--dur-4) var(--ease-spring) calc(var(--stagger) * 40ms); }
 .market-card-leave-active { transition: opacity var(--dur-2) ease, transform var(--dur-2) ease; }

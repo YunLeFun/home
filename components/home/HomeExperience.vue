@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import HomeDeviceGlyph from './HomeDeviceGlyph.vue'
+import HomeFloorplanModal from './HomeFloorplanModal.vue'
 import HomeRoomTabs from './HomeRoomTabs.vue'
 import type { DeviceTone } from '~/devices/types'
 import type { DeviceKind, FurnitureKind, HomeTemplateId, SurfaceTarget } from '~/types'
@@ -30,10 +31,10 @@ const deviceStates = {
 }
 const scene3dRef = shallowRef<Scene3dApi | null>(null)
 const trayDrag = shallowRef<{ deviceId: DeviceKind; x: number; y: number } | null>(null)
-const notice = shallowRef<string | null>(null)
+const { notice, showNotice } = useNotice()
 const ssoNotice = useState<string | null>('sso-notice', () => null)
 const overviewMode = shallowRef(false)
-let noticeTimer: ReturnType<typeof setTimeout> | undefined
+const floorplanOpen = shallowRef(false)
 
 const library = usePluginLibrary()
 // Uninstalled plugins keep their placement and state, but leave the home.
@@ -88,15 +89,6 @@ const deviceVisuals = computed(() => {
   visuals['air-conditioner'] = { ...visuals['air-conditioner'], display: temperature === null ? '' : `${temperature}°` }
   return visuals
 })
-
-function showNotice(message: string) {
-  notice.value = message
-  if (noticeTimer)
-    clearTimeout(noticeTimer)
-  noticeTimer = setTimeout(() => {
-    notice.value = null
-  }, 2400)
-}
 
 function selectDevice(deviceId: DeviceKind) {
   editor.selectedFurnitureId.value = null
@@ -243,6 +235,18 @@ function changeTemplate(templateId: HomeTemplateId) {
   showNotice(`已切换到${editor.template.value.name}`)
 }
 
+function applyCustomFloorplan(templateId: HomeTemplateId, name: string) {
+  editor.changeTemplate(templateId, true)
+  overviewMode.value = window.innerWidth > 720
+  showNotice(`已生成 3D 自定义户型「${name}」`)
+}
+
+function handleRemovedCustomFloorplan(templateId: string) {
+  if (editor.state.value.templateId === templateId)
+    changeTemplate('cloud-apartment')
+  showNotice('已删除自定义户型')
+}
+
 function selectRoom(roomId: string) {
   editor.activeRoomId.value = roomId
   editor.selectedDeviceId.value = null
@@ -330,6 +334,7 @@ onUnmounted(() => {
       :layouts="editor.layouts.value"
       :active-layout-id="editor.activeLayoutId.value"
       @change-template="changeTemplate"
+      @open-floorplan="floorplanOpen = true"
       @toggle-edit="toggleEditMode"
       @undo="editor.undo"
       @redo="editor.redo"
@@ -404,7 +409,7 @@ onUnmounted(() => {
       </Transition>
 
       <Transition name="notice">
-        <div v-if="notice" class="home-notice" role="status">
+        <div v-if="notice" class="ui-notice home-notice" role="status">
           {{ notice }}
         </div>
       </Transition>
@@ -438,6 +443,15 @@ onUnmounted(() => {
     >
       <HomeDeviceGlyph :device-id="trayDrag.deviceId" :tone="deviceTones[trayDrag.deviceId]" :state="deviceStateMap[trayDrag.deviceId]" />
     </div>
+
+    <HomeFloorplanModal
+      :open="floorplanOpen"
+      :active-template-id="editor.state.value.templateId"
+      @close="floorplanOpen = false"
+      @applied="applyCustomFloorplan"
+      @removed="handleRemovedCustomFloorplan"
+      @notice="showNotice"
+    />
   </div>
 </template>
 
@@ -459,8 +473,7 @@ onUnmounted(() => {
 .poster-leave-active { transition: opacity 700ms var(--ease-out); }
 .poster-leave-to { opacity: 0; }
 .home-stage__control { position: absolute; z-index: 12; top: 50%; right: 42px; transform: translateY(-50%); }
-.home-notice { position: absolute; z-index: 16; bottom: 28px; left: 50%; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 999px; background: color-mix(in oklab, var(--brand-primary) 92%, transparent); box-shadow: var(--shadow-md); color: var(--ylf-c-text-on-accent); font-size: 11px; font-weight: 600; transform: translateX(-50%); backdrop-filter: blur(12px); }
-.home-notice::before { width: 6px; height: 6px; border-radius: 50%; background: var(--brand-warm); content: ''; animation: breathe 1.6s ease-in-out infinite; }
+.home-notice { position: absolute; z-index: 16; bottom: 28px; left: 50%; transform: translateX(-50%); }
 .device-drag-ghost { position: fixed; z-index: 100; display: grid; place-items: center; width: 92px; height: 92px; border: 1px solid var(--brand-line-strong); border-radius: 50%; background: var(--brand-glass-strong); box-shadow: var(--shadow-lg); pointer-events: none; transform: translate(-50%, -50%) rotate(-4deg) scale(1.04); backdrop-filter: blur(12px); animation: ghost-in var(--dur-2) var(--ease-spring); }
 .device-drag-ghost :deep(.device-glyph) { width: 76%; height: 76%; }
 .control-panel-enter-active { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-3) var(--ease-spring), filter var(--dur-2) ease; }

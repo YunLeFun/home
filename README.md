@@ -62,7 +62,7 @@ The home is a 3D diorama (`components/home/HomeScene3D.vue`, `utils/scene3d/`, t
 - The 3D television uses the same video source and playback controls as the device detail page. The default source is the [MDN flower video](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4). Custom video hosts must allow cross-origin access for the scene to display their frames.
 - Layout and device snapshots carry an ISO `changedAt` timestamp. Login, reconnect, focus, and online events compare local and cloud timestamps; the newer snapshot wins and is synchronized back using last-write-wins semantics.
 
-Templates: `cloud-apartment`, `studio`, `comfort-suite`, and `my-home` (云端小家), a real two-bedroom flat whose six rooms are unrolled west to east along the back wall at about three quarters of their true widths.
+Templates: `cloud-apartment`, `studio`, and `my-home` (云端小家), a real two-bedroom flat whose six rooms are unrolled west to east along the back wall at about three quarters of their true widths. Users can also import custom `layout: 'plan'` homes via YunHome Floorplan JSON v1 (`docs/floorplan-spec.md`).
 
 ## YunLe / CloudBase Auth
 

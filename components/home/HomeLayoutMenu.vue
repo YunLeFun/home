@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, shallowRef, useTemplateRef, watch } from 'vue'
-import { HOME_TEMPLATES } from '~/constants/home'
+import { getHomeTemplate } from '~/utils/floorplan-registry'
 import type { SavedHomeLayout } from '~/types'
 import { MAX_LAYOUT_NAME, MAX_SAVED_LAYOUTS } from '~/utils/home'
 
@@ -89,7 +89,7 @@ function savedDate(layout: SavedHomeLayout) {
   <div ref="root" class="layout-menu" @keydown.esc="open = false">
     <button
       type="button"
-      class="layout-menu__toggle"
+      class="ui-btn layout-menu__toggle"
       :class="{ 'is-open': open }"
       :aria-expanded="open"
       aria-haspopup="dialog"
@@ -135,7 +135,7 @@ function savedDate(layout: SavedHomeLayout) {
             <button v-else type="button" class="layout-menu__apply" :title="`切换到「${layout.name}」`" @click="apply(layout.id)">
               <strong>{{ layout.name }}</strong>
               <small>
-                {{ HOME_TEMPLATES[layout.templateId].name }} · {{ savedDate(layout) }}
+                {{ getHomeTemplate(layout.templateId).name }} · {{ savedDate(layout) }}
                 <em v-if="layout.id === activeLayoutId">当前</em>
               </small>
             </button>
@@ -174,9 +174,6 @@ function savedDate(layout: SavedHomeLayout) {
 
 <style scoped>
 .layout-menu { position: relative; }
-.layout-menu__toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid var(--brand-outline); border-radius: 12px; background: var(--brand-glass); color: var(--brand-ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; transition: transform var(--dur-3) var(--ease-spring); }
-.layout-menu__toggle:hover { transform: translateY(-1px); }
-.layout-menu__toggle:active { transform: scale(0.96); }
 .layout-menu__toggle.is-open { border-color: var(--brand-primary); }
 .layout-menu__panel { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; display: grid; gap: 10px; width: min(320px, calc(100vw - 28px)); padding: 12px; border: 1px solid var(--brand-line); border-radius: 18px; background: var(--brand-glass-strong); box-shadow: var(--shadow-lg); color: var(--brand-ink); backdrop-filter: blur(16px); }
 .layout-menu__save { display: flex; gap: 6px; }
