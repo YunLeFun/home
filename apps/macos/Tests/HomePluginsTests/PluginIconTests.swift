@@ -19,7 +19,7 @@ private func pathData(_ data: String) -> String { PluginIconGeometry.pathData(Pl
 
 @Test func validatorAcceptsEveryBundledIcon() throws {
   let catalog = try PluginCatalog.load(from: pluginsDirectory.appendingPathComponent("catalog.json"))
-  #expect(catalog.plugins.map(\.id) == ["fun.yunle.air-conditioner", "cn.elpsy.electric-fan"])
+  #expect(catalog.plugins.map(\.id) == ["fun.yunle.air-conditioner", "fun.yunle.electric-fan"])
   for entry in catalog.plugins {
     let icon = try #require(entry.appIcon, "\(entry.id) has no icon")
     // Re-validating the decoded icon is lossless: nothing was dropped on the way in.

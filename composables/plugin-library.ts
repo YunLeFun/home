@@ -4,10 +4,19 @@ import { HOME_DEVICE_ORDER } from '~/constants/home'
 
 const STORAGE_KEY = 'yun-home:plugins:removed'
 
+const LEGACY_PLUGIN_KIND_ALIASES: Record<string, DeviceKind> = {
+  'fun.yunle.air-conditioner': 'air-conditioner',
+  'cn.elpsy.electric-fan': 'fan',
+  'fun.yunle.electric-fan': 'fan',
+}
+
 function readRemoved(): DeviceKind[] {
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
-    return Array.isArray(value) ? HOME_DEVICE_ORDER.filter(kind => value.includes(kind)) : []
+    if (!Array.isArray(value))
+      return []
+    const normalized = value.map(item => typeof item === 'string' ? (LEGACY_PLUGIN_KIND_ALIASES[item] ?? item) : item)
+    return HOME_DEVICE_ORDER.filter(kind => normalized.includes(kind))
   }
   catch {
     return []

@@ -2,14 +2,14 @@ import type { DevicePluginManifest } from '../types'
 import { fanIcon } from './icon'
 
 export const fanManifest: DevicePluginManifest<'fan'> = {
-  id: 'cn.elpsy.electric-fan',
+  id: 'fun.yunle.electric-fan',
   kind: 'fan',
   version: '1.0.0',
   name: '云端风扇',
   description: '柔风与摇头',
-  author: { name: 'ElpsyCN', url: 'https://github.com/ElpsyCN' },
+  author: { name: 'YunLeFun', url: 'https://github.com/YunLeFun' },
   category: 'climate',
-  homepage: 'https://github.com/ElpsyCN/electric-fan',
+  homepage: 'https://github.com/YunLeFun/electric-fan',
   appIcon: fanIcon,
   icon: 'i-carbon-windy',
   route: '/items/fan',

@@ -65,7 +65,7 @@ open apps/macos/build/YunHome.app
 - **室温权限 `sensor:thermal`（仅官方插件）**：获得授权的插件在 `present(state, context)` 和 `reduce` 的 `context.room` 里收到 `{ celsius?, thermalState, fanRPM?, windLevel }`，`cute-ac-3d` 渲染器也会显示室温。只有**官方插件**会获得授权：从家电市场安装、SHA-256 与 `catalog.json` 一致，且 id 以 `fun.yunle.` 开头。从文件安装的包，或其他作者的认证插件，即使在清单里申请了也不会获得，插件详情页会标注“仅官方插件，未授予”。`InstalledPlugin.grants(_:)` 是唯一的判断入口。
 - **安装与存档**：精选插件随 App 打包在 `Resources/Plugins`，安装时校验 `catalog.json` 中的 SHA-256；安装目录为 `~/Library/Application Support/YunHome/Plugins/<id>/`。插件设备保存在家园存档 `version: 2` 的 `plugins` 字段，v1 存档自动迁移。
 - **应用图标**：清单和 `catalog.json` 可带 `appIcon`，格式与 Web 的 `devices/icon.ts` 相同（64×64 画布、双色背景、有限的形状 / 颜色令牌 / 变换 / 动效）。`PluginIcon` 解码时按 Web 的 `normalizePluginIcon` 校验并丢弃不支持的值，`PluginIconView` 用 `Canvas` 绘制，动效只在设备运行时播放并遵守“减弱动态效果”。没有图标时回退到 `symbol` + `tint`；精选插件的包里没有图标时使用 `catalog.json` 中审核过的图标。
-- **云端风扇**：`cn.elpsy.electric-fan` 的沙箱包源码在 `PluginSources/electric-fan/`，用 `bash apps/macos/scripts/pack-plugin.sh apps/macos/PluginSources/electric-fan apps/macos/Sources/YunHome/Resources/Plugins/electric-fan.yunplugin` 可复现打包，并把输出的 SHA-256 写入 `catalog.json`。
+- **云端风扇**：`fun.yunle.electric-fan` 的沙箱包源码在 `PluginSources/electric-fan/`，用 `bash apps/macos/scripts/pack-plugin.sh apps/macos/PluginSources/electric-fan apps/macos/Sources/YunHome/Resources/Plugins/electric-fan.yunplugin` 可复现打包，并把输出的 SHA-256 写入 `catalog.json`。
 - **更新精选插件**：在 air-conditioner 仓库运行 `pnpm -C packages/home-plugin build`（构建可复现），把 `dist/air-conditioner.yunplugin` 复制到 `Sources/YunHome/Resources/Plugins/` 与两个测试的 `Fixtures/`，并更新 `catalog.json` 的版本和 SHA-256。
 
 ## 结构与共享约定
