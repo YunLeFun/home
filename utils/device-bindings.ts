@@ -6,6 +6,7 @@ import { isUnknownRecord } from './cloud-sync'
 import { createHaConnectionPool, haErrorMessage } from './home-assistant-client'
 import type { HaLease } from './home-assistant-client'
 import { climateToAcState, haBindingKey, haTokenStorageKey, nextSnapshotTimestamp, normalizeDeviceBinding, normalizeHaBaseUrl } from './home-assistant'
+import type { HomeAssistantEntity } from './home-assistant'
 
 interface RecordOptions {
   collection: string
@@ -29,6 +30,8 @@ interface RuntimeOptions {
   write: <T>(options: RecordOptions, state: T, changedAt: string, current?: CloudSyncRecord<T> | null) => Promise<CloudSyncRecord<T> | null>
 }
 
+type EntityMapListener = (entities: Record<string, HomeAssistantEntity> | null) => void
+
 interface DeviceEntry {
   view: AcDeviceLink
   bindingChangedAt: string | null
@@ -36,6 +39,8 @@ interface DeviceEntry {
   lease?: HaLease
   controller?: ReturnType<typeof createAcController>
   writes: Promise<void>
+  latestEntities: Record<string, HomeAssistantEntity> | null
+  entityListeners: Set<EntityMapListener>
 }
 
 function message(error: unknown) {
@@ -56,6 +61,12 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
     return `yun-home:binding:${encodeURIComponent(ownerId ?? '')}:${deviceId}`
   }
 
+  function publishEntities(entry: DeviceEntry, entities: Record<string, HomeAssistantEntity> | null) {
+    entry.latestEntities = entities
+    for (const listener of entry.entityListeners)
+      listener(entities)
+  }
+
   function stop(entry: DeviceEntry) {
     entry.generation += 1
     entry.controller?.dispose()
@@ -64,6 +75,7 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
     entry.lease = undefined
     entry.view.pending = false
     entry.view.ready = false
+    publishEntities(entry, null)
   }
 
   function persist(deviceId: string, entry: DeviceEntry) {
@@ -128,6 +140,7 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
         if (generation !== entry.generation)
           return
         if (!entities) {
+          publishEntities(entry, null)
           entry.controller?.dispose()
           entry.controller = undefined
           entry.view.ready = false
@@ -136,6 +149,7 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
           entry.view.error = invalidAuth ? 'HA 令牌无效或已撤销，请重新输入' : null
           return
         }
+        publishEntities(entry, entities)
         const entity = entities[binding.entityId]
         if (!entity) {
           entry.controller?.cancel()
@@ -242,12 +256,22 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
     if (!entry) {
       entry = {
         view: reactive<AcDeviceLink>({ binding: null, status: 'unbound', error: null, bindingError: null, bindingLoaded: false, state: null, snapshot: null, mode: null, pending: false, ready: false }),
-        bindingChangedAt: null, generation: 0, writes: Promise.resolve(),
+        bindingChangedAt: null, generation: 0, writes: Promise.resolve(), latestEntities: null, entityListeners: new Set(),
       }
       entries.set(deviceId, entry)
       hydrate(deviceId, entry)
     }
     return entry.view
+  }
+
+  function subscribeEntities(deviceId: string, listener: EntityMapListener) {
+    get(deviceId)
+    const entry = entries.get(deviceId)!
+    entry.entityListeners.add(listener)
+    listener(entry.latestEntities)
+    return () => {
+      entry.entityListeners.delete(listener)
+    }
   }
 
   async function setBinding(deviceId: string, binding: DeviceBinding | null, token?: string) {
@@ -307,6 +331,7 @@ export function createDeviceBindingRuntime(options: RuntimeOptions) {
 
   return {
     get,
+    subscribeEntities,
     refresh,
     hasSavedToken,
     setOwner(owner: string | null) {

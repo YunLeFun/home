@@ -183,7 +183,7 @@ props: { active: boolean, tone: AcTone, airflow?: number, title?: string }
 
 ## 当前进度
 
-- 第 1、2 步已完成。air-conditioner 0.3.0 由仓库的 Release 工作流通过 npm 可信发布（OIDC）发布，附带来源证明；两个包的可信发布者为 `YunYouJun/air-conditioner` · `release.yml`，允许直接发布。
-- Home 已从 npm 安装 0.3.0：适配层使用 core reducer 与包内表盘、图形，存储结构保持 `{ status, mode, temperature }` 不变。
-- core 0.3.0 的 `AcState` 新增必填的 `sound`，Home 不支持声音模式，适配层在调用 core 时补默认值、返回时去掉该字段。
-- 第 3、4 步与插件市场见 [设备插件市场设计](device-plugin-market.md)。
+- 第 1、2、3、4 步均已落地。`@yunlefun-home/air-conditioner` 与 `@yunlefun-home/air-conditioner-core` 已升级至 `0.4.3`，Home 适配层使用 core reducer、温度限制、声音/风速/扫风状态与包内表盘、图形，云端存储结构保持 `{ status, mode, temperature }` 不变。
+- Web 端已实现 [ha-heat-source.ts](../devices/air-conditioner/ha-heat-source.ts)、[cooling-automation.ts](../devices/air-conditioner/cooling-automation.ts) 与 [AcCoolingCard.vue](../devices/air-conditioner/AcCoolingCard.vue)：虚拟模式仅调整本地展示不写云端；绑定 HA 后可选浏览器 Compute Pressure 或 HA `sensor.*` 摄氏温度传感器，并提供默认关闭的“联动真实空调”开关（10 分钟节流、手动操作暂停 30 分钟、离线/解绑/切换账号立即停用）。
+- 原生 macOS 端通过 CuteACKit 已接入 Mac 室温 / 风扇 / `thermalState`，并通过 `sensor:thermal` 权限向官方空调插件提供读数。
+- 插件市场与生态规划见 [设备插件市场设计](device-plugin-market.md)。

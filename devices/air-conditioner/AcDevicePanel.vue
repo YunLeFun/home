@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AcFanSpeed, AcMode, AcSoundMode, AcState, HeatLevel } from '@yunlefun-home/air-conditioner-core'
+import type { AcFanSpeed, AcMode, AcSoundMode, AcState, CoolingPlan, HeatLevel, HeatReading } from '@yunlefun-home/air-conditioner-core'
 import {
   acTone,
   createComputePressureSource,
@@ -10,12 +10,18 @@ import {
   planCooling,
 } from '@yunlefun-home/air-conditioner-core'
 import { AcTemperatureDial, useHeatSource } from '@yunlefun-home/air-conditioner/controls'
-import { computed, onMounted, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import type { AirConditionerState } from '~/types'
 import AcComfortBar from './AcComfortBar.vue'
+import AcCoolingCard from './AcCoolingCard.vue'
+import type { HeatSourceKind } from './AcCoolingCard.vue'
 import AcDeviceBinding from './AcDeviceBinding.vue'
 import AcVisualStage from './AcVisualStage.vue'
 import { playAcTone } from './ac-sound'
+import { createCoolingAutomation } from './cooling-automation'
+import type { CoolingAutomationSnapshot } from './cooling-automation'
+import { createHaSensorHeatSource, listHaTemperatureSensors } from './ha-heat-source'
+import type { HaTemperatureSensor } from './ha-heat-source'
 import { airConditionerManifest } from './manifest'
 import { capabilitiesToLimits } from './state'
 
@@ -29,13 +35,12 @@ const ORIGINAL_AC_URL = 'https://ac.yunyoujun.cn/'
 const PREFS_STORAGE_KEY = 'yun-home:ac-ui-prefs'
 
 const device = useDeviceState('air-conditioner', props.deviceId)
-const state = computed(() => device.state.value)
-const tone = computed(() => acTone(state.value))
+const { session } = useYunleSession()
+const runtime = import.meta.client ? useNuxtApp().$deviceBindings : undefined
 const limits = device.capabilities
 const dialLimits = computed(() => capabilitiesToLimits(limits.value))
 const controllable = computed(() => device.linkReady.value)
 const isBound = computed(() => Boolean(device.binding.value))
-const modeIndex = computed(() => device.acMode.value === 'cool' ? 0 : device.acMode.value === 'heat' ? 1 : -1)
 
 const mounted = shallowRef(false)
 const viewMode = shallowRef<'2d' | '3d'>('2d')
@@ -43,10 +48,69 @@ const fan = shallowRef<AcFanSpeed>(defaultAcState.fan ?? 'auto')
 const swing = shallowRef<boolean>(defaultAcState.swing)
 const sound = shallowRef<AcSoundMode>(defaultAcState.sound)
 const coolingAssist = shallowRef(false)
+const virtualCoolingPlan = shallowRef<CoolingPlan | null>(null)
+const heatSourceKind = shallowRef<HeatSourceKind>('compute-pressure')
+const selectedSensorId = shallowRef('')
+const haSensors = shallowRef<HaTemperatureSensor[]>([])
+const clockNow = shallowRef(Date.now())
 
 const heatSource = import.meta.client ? createComputePressureSource() : null
 const { supported: heatSupported, level: heatLevel } = useHeatSource(heatSource, { enabled: coolingAssist })
 const canShowHeatAssist = computed(() => mounted.value && heatSupported.value)
+
+const automationSnapshot = shallowRef<CoolingAutomationSnapshot>({
+  enabled: false,
+  level: null,
+  lastCelsius: null,
+  pausedUntil: null,
+  cooldownUntil: null,
+  lastDispatchedAt: null,
+  lastDispatchedLevel: null,
+  lastPlan: null,
+})
+
+const coolingAutomation = createCoolingAutomation({
+  getLimits: () => dialLimits.value,
+  isDeviceReady: () => isBound.value && controllable.value && limits.value.hvacModes.includes('cool'),
+  onCommand(plan) {
+    device.dispatch({
+      type: 'update',
+      payload: {
+        status: plan.status,
+        mode: plan.mode,
+        temperature: plan.temperature,
+      },
+    })
+  },
+  onStatusChange(snapshot) {
+    automationSnapshot.value = snapshot
+  },
+})
+
+// Virtual cooling assist overrides display state only and never writes to CloudBase.
+const state = computed<AirConditionerState>(() => {
+  if (!isBound.value && coolingAssist.value && virtualCoolingPlan.value) {
+    return {
+      status: virtualCoolingPlan.value.status,
+      mode: virtualCoolingPlan.value.mode,
+      temperature: virtualCoolingPlan.value.temperature,
+    }
+  }
+  return device.state.value
+})
+
+const displayTargetTemperature = computed(() => {
+  if (!isBound.value && coolingAssist.value && virtualCoolingPlan.value)
+    return virtualCoolingPlan.value.temperature
+  return device.targetTemperature.value
+})
+
+const tone = computed(() => acTone(state.value))
+const modeIndex = computed(() => {
+  if (!isBound.value && coolingAssist.value && virtualCoolingPlan.value)
+    return 0
+  return device.acMode.value === 'cool' ? 0 : device.acMode.value === 'heat' ? 1 : -1
+})
 
 const visualState = computed<AcState>(() => ({
   ...defaultAcState,
@@ -112,7 +176,13 @@ const HEAT_BADGES: Record<HeatLevel, string> = {
 }
 
 const heatBadge = computed(() => {
-  if (!coolingAssist.value || isBound.value || !heatLevel.value)
+  if (isBound.value) {
+    if (!automationSnapshot.value.enabled || !automationSnapshot.value.level)
+      return null
+    const temp = automationSnapshot.value.lastCelsius !== null ? ` · ${automationSnapshot.value.lastCelsius.toFixed(1)}°C` : ''
+    return `${HEAT_BADGES[automationSnapshot.value.level]}${temp}`
+  }
+  if (!coolingAssist.value || !heatLevel.value)
     return null
   return HEAT_BADGES[heatLevel.value]
 })
@@ -133,8 +203,52 @@ function persistPrefs() {
   }
 }
 
+let stopEntitySubscription: (() => void) | undefined
+let stopAutomationSource: (() => void) | undefined
+let statusClock: ReturnType<typeof setInterval> | undefined
+
+function stopAutomationHeatSource() {
+  stopAutomationSource?.()
+  stopAutomationSource = undefined
+}
+
+function restartAutomationHeatSource() {
+  stopAutomationHeatSource()
+  if (!import.meta.client || !automationSnapshot.value.enabled || !isBound.value)
+    return
+  const onReading = (reading: HeatReading) => {
+    coolingAutomation.handleReading(reading)
+  }
+  if (heatSourceKind.value === 'ha-sensor') {
+    if (!runtime || !selectedSensorId.value)
+      return
+    const sensorSource = createHaSensorHeatSource({
+      entityId: selectedSensorId.value,
+      subscribe: listener => runtime.subscribeEntities(props.deviceId, listener),
+    })
+    if (sensorSource.isSupported())
+      stopAutomationSource = sensorSource.start(onReading)
+    return
+  }
+  if (heatSource?.isSupported())
+    stopAutomationSource = heatSource.start(onReading)
+}
+
 onMounted(() => {
   mounted.value = true
+  statusClock = setInterval(() => {
+    clockNow.value = Date.now()
+  }, 15_000)
+  if (runtime) {
+    stopEntitySubscription = runtime.subscribeEntities(props.deviceId, (entities) => {
+      const sensors = listHaTemperatureSensors(entities)
+      haSensors.value = sensors
+      if (sensors.length > 0 && !sensors.some(sensor => sensor.entityId === selectedSensorId.value))
+        selectedSensorId.value = sensors[0]!.entityId
+      if (sensors.length > 0 && !heatSupported.value)
+        heatSourceKind.value = 'ha-sensor'
+    })
+  }
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY)
     if (!raw)
@@ -154,32 +268,71 @@ onMounted(() => {
   }
 })
 
+onUnmounted(() => {
+  if (statusClock)
+    clearInterval(statusClock)
+  stopEntitySubscription?.()
+  stopAutomationHeatSource()
+  coolingAutomation.stop()
+})
+
 watch([viewMode, fan, swing, sound], persistPrefs)
 
 watch(isBound, (bound) => {
-  if (bound)
+  if (bound) {
     coolingAssist.value = false
+    virtualCoolingPlan.value = null
+  }
+  else {
+    coolingAutomation.stop()
+    stopAutomationHeatSource()
+    heatSourceKind.value = 'compute-pressure'
+  }
 })
 
-watch(heatLevel, (level) => {
-  if (!coolingAssist.value || isBound.value || !level)
+watch(controllable, (ready) => {
+  if (!ready && automationSnapshot.value.enabled) {
+    coolingAutomation.stop()
+    stopAutomationHeatSource()
+  }
+})
+
+watch(() => session.value?.user?.id ?? null, () => {
+  if (automationSnapshot.value.enabled) {
+    coolingAutomation.stop()
+    stopAutomationHeatSource()
+  }
+})
+
+watch([() => automationSnapshot.value.enabled, heatSourceKind, selectedSensorId, isBound], () => {
+  restartAutomationHeatSource()
+})
+
+watch([heatLevel, coolingAssist, dialLimits], ([level, active]) => {
+  if (!active || isBound.value || !level) {
+    virtualCoolingPlan.value = null
     return
-  const plan = planCooling(level, dialLimits.value)
-  if (!plan)
-    return
-  device.dispatch({
-    type: 'update',
-    payload: {
-      status: plan.status,
-      mode: plan.mode,
-      temperature: plan.temperature,
-    },
-  })
+  }
+  virtualCoolingPlan.value = planCooling(level, dialLimits.value)
 })
 
 function pauseAssistOnManualAction() {
-  if (coolingAssist.value)
+  if (coolingAssist.value) {
     coolingAssist.value = false
+    virtualCoolingPlan.value = null
+  }
+  if (isBound.value && automationSnapshot.value.enabled)
+    coolingAutomation.notifyManualAction()
+}
+
+function toggleRealAutomation() {
+  playAcTone('beep', sound.value)
+  if (automationSnapshot.value.enabled) {
+    coolingAutomation.stop()
+    stopAutomationHeatSource()
+    return
+  }
+  coolingAutomation.setEnabled(true)
 }
 
 function togglePower() {
@@ -283,7 +436,7 @@ function toggleCoolingAssist() {
         <ClientOnly>
           <AcTemperatureDial
             size="large"
-            :value="device.targetTemperature.value"
+            :value="displayTargetTemperature"
             :limits="dialLimits"
             :tone="tone"
             :caption="dialCaption"
@@ -292,7 +445,7 @@ function toggleCoolingAssist() {
           />
           <template #fallback>
             <div class="ac-console__dial-fallback" aria-hidden="true">
-              <strong>{{ device.targetTemperature.value ?? '—' }}<sup>°C</sup></strong>
+              <strong>{{ displayTargetTemperature ?? '—' }}<sup>°C</sup></strong>
               <small>{{ dialCaption }}</small>
             </div>
           </template>
@@ -345,7 +498,7 @@ function toggleCoolingAssist() {
         <AcComfortBar
           :status="state.status"
           :mode="state.mode"
-          :temperature="device.targetTemperature.value"
+          :temperature="displayTargetTemperature"
           :fan="fan"
           :swing="swing"
           :sound="sound"
@@ -382,6 +535,22 @@ function toggleCoolingAssist() {
         </footer>
       </div>
     </div>
+
+    <AcCoolingCard
+      v-model:source-kind="heatSourceKind"
+      v-model:selected-sensor-id="selectedSensorId"
+      :is-bound="isBound"
+      :controllable="controllable"
+      :can-cool="limits.hvacModes.includes('cool')"
+      :pressure-supported="canShowHeatAssist"
+      :sensors="haSensors"
+      :virtual-assist="coolingAssist"
+      :virtual-level="heatLevel"
+      :automation="automationSnapshot"
+      :now="clockNow"
+      @toggle-virtual-assist="toggleCoolingAssist"
+      @toggle-real-automation="toggleRealAutomation"
+    />
 
     <AcDeviceBinding :device-id="props.deviceId" />
   </section>

@@ -117,7 +117,7 @@ function isPresetActive(preset: ScenePreset) {
         <span class="i-carbon-chip" />
         <span>
           <strong>电脑降温联动</strong>
-          <small>按浏览器 CPU 负载等级自动调节虚拟送风，不控制真机</small>
+          <small>按浏览器 CPU 负载等级调节虚拟送风，不写云端也不控真机</small>
         </span>
       </span>
       <em class="ac-comfort__assist-badge">{{ heatStatusLabel }}</em>
