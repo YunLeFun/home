@@ -34,7 +34,6 @@ export function useDeviceState<K extends DeviceKind>(kind: K, deviceId: string =
   const bound = computed(() => Boolean(link?.binding))
   const capabilities = computed(() => link?.snapshot?.capabilities ?? DEFAULT_AC_CAPABILITIES)
   const config = useRuntimeConfig()
-  const cloudbase = useCloudBaseClient()
   const cloudSync = useCloudSync()
   const key = `${kind}:${deviceId}`
   const state = useState<DeviceStateByKind<K>>(`device-state:${key}`, () => createDefaultDeviceState(kind))
@@ -53,8 +52,7 @@ export function useDeviceState<K extends DeviceKind>(kind: K, deviceId: string =
   const lastSyncedAt = useState<string | null>(`device-synced-at:${key}`, () => null)
   const widgetRevision = useState(`device-widget-revision:${key}`, () => 0)
   const storageKey = getDeviceStorageKey(kind, deviceId)
-  const collection = computed(() => String(config.public.cloudbaseDeviceStatesCollection || 'home_device_states'))
-  const syncEnabled = computed(() => config.public.deviceSyncEnabled === true && cloudbase.isConfigured.value)
+  const syncEnabled = computed(() => config.public.deviceSyncEnabled === true && cloudSync.isConfigured.value)
   const widgetKey = computed(() => `${storageKey}:${widgetRevision.value}`)
   const clock = shallowRef(Date.now())
   let clockTimer: ReturnType<typeof setInterval> | undefined
@@ -72,7 +70,7 @@ export function useDeviceState<K extends DeviceKind>(kind: K, deviceId: string =
 
   function getRecordOptions() {
     return {
-      collection: collection.value,
+      collection: 'home_device_states',
       keyField: 'deviceId' as const,
       keyValue: deviceId,
     }

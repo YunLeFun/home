@@ -1,10 +1,9 @@
 import { watch } from 'vue'
 import { createDeviceBindingRuntime } from '~/utils/device-bindings'
-import { toCloudBaseSharedSession } from '~/utils/cloudbase-session'
+import { HOME_OIDC_STORAGE_KEY } from '~/utils/yunle-oidc'
 
 export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDeviceBindingRuntime> }>({
   name: 'device-bindings',
-  dependsOn: ['sso'],
   async setup() {
     const config = useRuntimeConfig()
     const cloudSync = useCloudSync()
@@ -12,37 +11,21 @@ export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDevice
     const runtime = createDeviceBindingRuntime({
       storage: localStorage,
       securePage: location.protocol === 'https:',
-      bindingsCollection: String(config.public.cloudbaseDeviceBindingsCollection),
-      statesCollection: String(config.public.cloudbaseDeviceStatesCollection),
-      syncStates: config.public.deviceSyncEnabled === true,
+      bindingsCollection: 'home_device_bindings',
+      statesCollection: 'home_device_states',
+      syncStates: config.public.deviceSyncEnabled === true && cloudSync.isConfigured.value,
       read: cloudSync.readRecord,
       write: cloudSync.writeRecord,
     })
-    const cloudbase = useCloudBaseClient()
     const unwatch = watch(() => session.value?.user?.id ?? null, owner => runtime.setOwner(owner), { immediate: true })
-    let unsubscribe: (() => void) | undefined
     let restoring: Promise<void> | null = null
     async function restoreSession() {
-      const auth = await cloudbase.getAuth()
-      if (!auth) {
-        await refreshSession()
-        return
-      }
-      if (!unsubscribe) {
-        const { data } = auth.onAuthStateChange((_event: unknown, nextSession: unknown) => {
-          const next = toCloudBaseSharedSession(nextSession)
-          runtime.setOwner(next?.user?.is_anonymous ? null : next?.user?.id ?? null)
-          void refreshSession()
-        })
-        unsubscribe = () => data.subscription.unsubscribe()
-      }
-      const active = await cloudbase.getSharedSession()
-      runtime.setOwner(active.session?.user?.id ?? null)
       await refreshSession()
+      runtime.setOwner(session.value?.user?.id ?? null)
     }
     function restore() {
       restoring ??= restoreSession().catch(() => {
-        // Retry on focus or reconnection. A CDN outage must not disable local controls.
+        // Retry on focus or reconnection. A transient failure must not disable local controls.
       }).finally(() => { restoring = null })
       return restoring
     }
@@ -52,7 +35,7 @@ export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDevice
       runtime.refreshAll()
     }
     const onStorage = (event: StorageEvent) => {
-      if (event.key === cloudbase.credentialsKey.value || event.key === null)
+      if (event.key === HOME_OIDC_STORAGE_KEY || event.key === null)
         void refresh()
     }
     window.addEventListener('storage', onStorage)
@@ -60,7 +43,6 @@ export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDevice
     window.addEventListener('online', refresh)
     const dispose = () => {
       unwatch()
-      unsubscribe?.()
       window.removeEventListener('storage', onStorage)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('online', refresh)

@@ -1,8 +1,13 @@
 import { computed, shallowRef } from 'vue'
-import { startSsoRedirect } from '@yunlefun/sso'
-import { useCloudBaseClient } from './cloudbase'
-import type { CloudBaseSharedSession, YunleSession } from '~/types'
-import { createGuestYunleSession, createYunleSessionFromCloudBase } from '~/utils/cloudbase-session'
+import type { YunleSession } from '~/types'
+import {
+  buildHomeLogoutUrl,
+  clearStoredHomeOidcSession,
+  createGuestYunleSession,
+  createYunleSessionFromOidc,
+  refreshHomeOidcSession,
+  startHomeOidcLogin,
+} from '~/utils/yunle-oidc'
 
 export function useYunleSession() {
   const config = useRuntimeConfig()
@@ -10,15 +15,15 @@ export function useYunleSession() {
   const pending = shallowRef(false)
   const error = shallowRef<string | null>(null)
   const isAuthenticated = computed(() => session.value?.authenticated === true)
-  const cloudbase = useCloudBaseClient()
 
-  function createSession(guestSession: YunleSession, cloudbaseSession: CloudBaseSharedSession) {
-    return createYunleSessionFromCloudBase({
-      session: cloudbaseSession,
-      cloudbase: guestSession.cloudbase,
-      logoutUrl: guestSession.logoutUrl,
-      authOrigin: guestSession.authOrigin,
-    })
+  function getOidcSettings() {
+    return {
+      authOrigin: String(config.public.authOrigin),
+      clientId: String(config.public.authClientId),
+      redirectUri: String(config.public.authRedirectUri),
+      resource: String(config.public.authResource),
+      siteOrigin: String(config.public.siteOrigin),
+    }
   }
 
   async function refresh() {
@@ -26,13 +31,14 @@ export function useYunleSession() {
     error.value = null
 
     try {
-      const guestSession = createGuestYunleSession({
-        authOrigin: String(config.public.ssoOrigin),
-        cloudbase: cloudbase.config.value,
-      })
-      const localSession = await cloudbase.getSharedSession()
-      if (localSession.session) {
-        session.value = createSession(guestSession, localSession.session)
+      const settings = getOidcSettings()
+      const guestSession = createGuestYunleSession(settings)
+      const oidcSession = await refreshHomeOidcSession(settings)
+      if (oidcSession) {
+        session.value = createYunleSessionFromOidc({
+          session: oidcSession,
+          ...settings,
+        })
         return
       }
 
@@ -48,21 +54,35 @@ export function useYunleSession() {
   }
 
   async function login() {
-    const config = useRuntimeConfig()
     pending.value = true
     error.value = null
     try {
-      await startSsoRedirect({
-        clientId: String(config.public.ssoClientId),
-        scope: ['identity:bootstrap'],
-        redirectUri: String(config.public.ssoRedirectUri),
-        ssoOrigin: String(config.public.ssoOrigin),
+      const settings = getOidcSettings()
+      const returnTo = typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : '/'
+      await startHomeOidcLogin({
+        ...settings,
+        returnTo,
       })
     }
     catch (cause) {
       pending.value = false
-      error.value = cause instanceof Error ? cause.message : 'Unable to start YunLe SSO'
+      error.value = cause instanceof Error ? cause.message : 'Unable to start YunLe OIDC'
       throw cause
+    }
+  }
+
+  function logout() {
+    const settings = getOidcSettings()
+    clearStoredHomeOidcSession()
+    session.value = createGuestYunleSession(settings)
+    if (typeof window !== 'undefined') {
+      window.location.assign(buildHomeLogoutUrl({
+        authOrigin: settings.authOrigin,
+        clientId: settings.clientId,
+        postLogoutRedirectUri: settings.siteOrigin,
+      }))
     }
   }
 
@@ -72,6 +92,7 @@ export function useYunleSession() {
     error,
     isAuthenticated,
     login,
+    logout,
     refresh,
   }
 }

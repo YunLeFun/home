@@ -1,14 +1,9 @@
-import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { pwa } from './config/pwa'
 import { appDescription, appName, appTagline } from './constants/index'
 
-// The CDN and the local SDK follow the exact same installed (lockfile) version.
-const cloudbasePackage = new URL('../package.json', import.meta.resolve('@cloudbase/js-sdk'))
-const cloudbaseVersion: string = JSON.parse(readFileSync(cloudbasePackage, 'utf8')).version
-
 const siteOrigin = (process.env.NUXT_PUBLIC_SITE_ORIGIN || 'https://home.yunle.fun').replace(/\/+$/, '')
-const ssoOrigin = (process.env.NUXT_PUBLIC_SSO_ORIGIN || 'https://www.yunle.fun').replace(/\/+$/, '')
+const authOrigin = (process.env.NUXT_PUBLIC_AUTH_ORIGIN || 'https://auth.yunle.fun').replace(/\/+$/, '')
 // Pages override the title and description with useShareMeta; the card is shared.
 const shareDescription = `${appTagline}。${appDescription}，空调、风扇、电视、扫地机器人、暖手宝与床头小夜灯都在云上。`
 
@@ -40,7 +35,6 @@ export default defineNuxtConfig({
   ],
 
   vite: {
-    define: { 'import.meta.env.CLOUDBASE_SDK_VERSION': JSON.stringify(cloudbaseVersion) },
     server: {
       watch: {
         ignored: ['**/.claude/**', '**/.build/**', '**/apps/**', '**/packages/**'],
@@ -58,18 +52,12 @@ export default defineNuxtConfig({
   runtimeConfig: {
     public: {
       siteOrigin,
-      deviceSyncEnabled: process.env.NUXT_PUBLIC_DEVICE_SYNC_ENABLED !== 'false',
-      homeSyncEnabled: process.env.NUXT_PUBLIC_HOME_SYNC_ENABLED !== 'false',
-      ssoClientId: process.env.NUXT_PUBLIC_SSO_CLIENT_ID || 'home-web',
-      ssoOrigin,
-      ssoExchangeUrl: process.env.NUXT_PUBLIC_SSO_EXCHANGE_URL || 'https://api.yunle.fun/sso-ticket',
-      ssoRedirectUri: process.env.NUXT_PUBLIC_SSO_REDIRECT_URI || `${siteOrigin}/`,
-      cloudbaseEnvId: process.env.NUXT_PUBLIC_CLOUDBASE_ENV_ID || '',
-      cloudbaseRegion: process.env.NUXT_PUBLIC_CLOUDBASE_REGION || 'ap-shanghai',
-      cloudbaseAccessKey: process.env.NUXT_PUBLIC_CLOUDBASE_ACCESS_KEY || '',
-      cloudbaseDeviceStatesCollection: process.env.NUXT_PUBLIC_CLOUDBASE_DEVICE_STATES_COLLECTION || 'home_device_states',
-      cloudbaseDeviceBindingsCollection: process.env.NUXT_PUBLIC_CLOUDBASE_DEVICE_BINDINGS_COLLECTION || 'home_device_bindings',
-      cloudbaseHomeLayoutsCollection: process.env.NUXT_PUBLIC_CLOUDBASE_HOME_LAYOUTS_COLLECTION || 'home_layouts',
+      deviceSyncEnabled: process.env.NUXT_PUBLIC_DEVICE_SYNC_ENABLED === 'true',
+      homeSyncEnabled: process.env.NUXT_PUBLIC_HOME_SYNC_ENABLED === 'true',
+      authOrigin,
+      authClientId: process.env.NUXT_PUBLIC_AUTH_CLIENT_ID || 'home-web',
+      authRedirectUri: process.env.NUXT_PUBLIC_AUTH_REDIRECT_URI || `${siteOrigin}/auth/callback`,
+      authResource: process.env.NUXT_PUBLIC_AUTH_RESOURCE || 'https://api.yunle.fun',
     },
   },
 
@@ -89,6 +77,7 @@ export default defineNuxtConfig({
       crawlLinks: false,
       routes: [
         '/',
+        '/auth/callback',
         '/market',
         '/items/air-conditioner',
         '/items/fan',
@@ -97,7 +86,6 @@ export default defineNuxtConfig({
         '/items/television',
         '/items/night-light',
       ],
-      ignore: ['/hi'],
     },
   },
 

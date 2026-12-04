@@ -30,7 +30,6 @@
     "scene:posters": "node scripts/export-scene-posters.mjs"
   },
   "dependencies": {
-    "@cloudbase/js-sdk": "^3.11.1",
     "@nuxtjs/color-mode": "^4.1.0",
     "@pinia/nuxt": "^1.0.3",
     "@unocss/nuxt": "^66.13.0",
@@ -38,7 +37,6 @@
     "@vueuse/nuxt": "^15.0.0",
     "@yunlefun-home/air-conditioner": "^0.4.3",
     "@yunlefun-home/air-conditioner-core": "^0.4.3",
-    "@yunlefun/sso": "^0.7.0",
     "@yunlefun/ui": "^0.0.7",
     "home-assistant-js-websocket": "^9.9.0",
     "nuxt": "^4.6.4",

@@ -31,9 +31,8 @@ Out of scope: denial of service through volume, social engineering, issues needi
 
 ## Dependency advisories
 
-`pnpm audit:prod` runs in CI. Two advisories without a patched release are ignored in `pnpm-workspace.yaml` because they only reach build tooling (`nuxt` → `nitropack`). Neither is part of the deployed bundle in `.output`:
+`pnpm audit:prod` runs in CI. One advisory without a patched release is ignored in `pnpm-workspace.yaml` because it only reaches build tooling (`nuxt` → `nitropack`) and is not part of the deployed bundle in `.output`:
 
-- [GHSA-86w9-cpqp-85rv](https://github.com/advisories/GHSA-86w9-cpqp-85rv), node-forge: used by `listhen` to create self-signed development certificates
 - [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm), braces: used by `globby` to match files during the build
 
-Each entry is removed once a fixed version is released.
+This entry will be removed once a fixed version is released.
