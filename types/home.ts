@@ -1,4 +1,5 @@
 import type { DeviceKind } from './device'
+import type { CustomFloorplanDocument } from './floorplan'
 
 export type BuiltInHomeTemplateId = 'cloud-apartment' | 'studio' | 'my-home'
 export type HomeTemplateId = BuiltInHomeTemplateId | (string & {})
@@ -159,6 +160,8 @@ export interface VirtualHomeState {
   furniture: FurnitureEdit[]
   /** Layouts saved under a name, newest first. */
   layouts: SavedHomeLayout[]
+  /** Custom Floorplan JSON v1 documents persisted alongside the home state. */
+  customPlans?: CustomFloorplanDocument[]
   revision: number
   changedAt: string
 }

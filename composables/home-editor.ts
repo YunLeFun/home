@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, readonly, shallowRef, watch } from 'vue'
-import { createHomeStateForTemplate, getHomeTemplate, hydrateCustomFloorplans } from '~/utils/floorplan-registry'
+import { createHomeStateForTemplate, exportCustomFloorplans, getHomeTemplate, hydrateCustomFloorplans, replaceCustomFloorplans } from '~/utils/floorplan-registry'
 import type { DeviceKind, DevicePlacement, FurnitureEdit, FurnitureKind, HomeSyncStatus, HomeTemplateId, SavedHomeLayout, SurfaceTarget, VirtualHomeState } from '~/types'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
 import { selectCloudSyncDirection } from '~/utils/cloud-sync'
@@ -11,7 +11,9 @@ const ACTIVE_ROOM_STORAGE_KEY = 'yun-home:active-room:v1'
 
 // Older homes acquire the new lamp on load. Respect a moved or removed nightstand
 // and give devices the user already placed first choice of the available space.
-function restoreHome(value: unknown): VirtualHomeState {
+function restoreHome(value: unknown, syncRemoteCustomPlans = false): VirtualHomeState {
+  if (syncRemoteCustomPlans && value && typeof value === 'object' && Array.isArray((value as Record<string, unknown>).customPlans))
+    replaceCustomFloorplans((value as Record<string, unknown>).customPlans, true)
   const state = normalizeHomeState(value)
   for (const layout of [state, ...state.layouts]) {
     const lamp = layout.placements.find(placement => placement.deviceId === 'night-light')
@@ -27,7 +29,7 @@ function restoreHome(value: unknown): VirtualHomeState {
 }
 
 function cloneState(state: VirtualHomeState): VirtualHomeState {
-  return {
+  const cloned: VirtualHomeState = {
     ...state,
     placements: state.placements.map(placement => ({ ...placement })),
     furniture: state.furniture.map(edit => ({ ...edit })),
@@ -37,6 +39,9 @@ function cloneState(state: VirtualHomeState): VirtualHomeState {
       furniture: layout.furniture.map(edit => ({ ...edit })),
     })),
   }
+  if (state.customPlans)
+    cloned.customPlans = structuredClone(state.customPlans)
+  return cloned
 }
 
 /** What a reset puts back: the furniture, the devices, or both. */
@@ -50,7 +55,6 @@ function sameArrangement(a: Pick<VirtualHomeState, 'templateId' | 'placements' |
 
 export function useHomeEditor() {
   const config = useRuntimeConfig()
-  const cloudbase = useCloudBaseClient()
   const cloudSync = useCloudSync()
   const state = useState<VirtualHomeState>('virtual-home-state', () => createHomeStateForTemplate())
   const hydrated = useState('virtual-home-hydrated', () => false)
@@ -75,8 +79,7 @@ export function useHomeEditor() {
   const selectedPlacement = computed(() => state.value.placements.find(item => item.deviceId === selectedDeviceId.value))
   const canUndo = computed(() => history.value.length > 0)
   const canRedo = computed(() => future.value.length > 0)
-  const collection = computed(() => String(config.public.cloudbaseHomeLayoutsCollection || 'home_layouts'))
-  const syncEnabled = computed(() => config.public.homeSyncEnabled === true && cloudbase.isConfigured.value)
+  const syncEnabled = computed(() => config.public.homeSyncEnabled === true && cloudSync.isConfigured.value)
 
   function scheduleSync() {
     if (!syncEnabled.value)
@@ -91,8 +94,10 @@ export function useHomeEditor() {
       history.value = [...history.value.slice(-29), cloneState(state.value)]
       future.value = []
     }
+    const customPlans = exportCustomFloorplans()
     state.value = {
       ...cloneState(next),
+      customPlans,
       revision: state.value.revision + 1,
       changedAt: new Date().toISOString(),
     }
@@ -285,6 +290,22 @@ export function useHomeEditor() {
     setLayouts(layouts => layouts.filter(layout => layout.id !== id))
   }
 
+  /**
+   * Drop saved layouts tied to a removed custom floorplan and sync the updated
+   * custom floorplan list to CloudBase.
+   *
+   * @param templateId - Deleted custom floorplan id
+   * @returns Number of saved layouts removed
+   */
+  function pruneLayoutsForTemplate(templateId: string) {
+    const before = state.value.layouts.length
+    const remaining = state.value.layouts.filter(layout => layout.templateId !== templateId)
+    const next = cloneState(state.value)
+    next.layouts = remaining
+    setState(next, false)
+    return before - remaining.length
+  }
+
   /** Arrange the home as a saved layout, which can be undone. */
   function applyLayout(id: string) {
     const layout = state.value.layouts.find(item => item.id === id)
@@ -336,7 +357,7 @@ export function useHomeEditor() {
 
   function getRecordOptions() {
     return {
-      collection: collection.value,
+      collection: 'home_layouts',
       keyField: 'slot' as const,
       keyValue: 'primary',
     }
@@ -354,17 +375,25 @@ export function useHomeEditor() {
 
       if (direction === 'pull' && remote) {
         state.value = {
-          ...restoreHome(remote.state),
+          ...restoreHome(remote.state, true),
           changedAt: remote.changedAt,
         }
+        if (!activeRoomId.value || !template.value.rooms.some(room => room.id === activeRoomId.value))
+          activeRoomId.value = defaultRoomId(template.value)
       }
       else if (direction === 'push') {
-        const winningRemote = await cloudSync.writeRecord(getRecordOptions(), state.value, state.value.changedAt, remote)
+        const payload: VirtualHomeState = {
+          ...state.value,
+          customPlans: exportCustomFloorplans(),
+        }
+        const winningRemote = await cloudSync.writeRecord(getRecordOptions(), payload, state.value.changedAt, remote)
         if (winningRemote && selectCloudSyncDirection(state.value.changedAt, winningRemote.changedAt) === 'pull') {
           state.value = {
-            ...restoreHome(winningRemote.state),
+            ...restoreHome(winningRemote.state, true),
             changedAt: winningRemote.changedAt,
           }
+          if (!activeRoomId.value || !template.value.rooms.some(room => room.id === activeRoomId.value))
+            activeRoomId.value = defaultRoomId(template.value)
         }
       }
       syncStatus.value = 'synced'
@@ -473,6 +502,7 @@ export function useHomeEditor() {
     overwriteLayout,
     renameLayout,
     deleteLayout,
+    pruneLayoutsForTemplate,
     applyLayout,
     changeTemplate,
     undo,

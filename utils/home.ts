@@ -1,7 +1,8 @@
 import { FURNITURE_KINDS, isFurnitureKind } from '~/constants/furniture'
 import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
-import { createHomeStateForTemplate, getHomeTemplate, hasHomeTemplate } from '~/utils/floorplan-registry'
+import { createHomeStateForTemplate, getHomeTemplate, hasHomeTemplate, MAX_CUSTOM_FLOORPLANS, registerCustomFloorplan } from '~/utils/floorplan-registry'
 import type {
+  CustomFloorplanDocument,
   DeviceKind,
   DevicePlacement,
   FurnitureEdit,
@@ -485,17 +486,31 @@ export function normalizeSavedLayouts(value: unknown): SavedHomeLayout[] {
 /**
  * Read saved state, whatever version wrote it. Version 1 had no furniture
  * edits, so it keeps the template's furniture, and no saved layouts.
+ * Any embedded `customPlans` are registered in memory before resolving
+ * `templateId` and `layouts` so cross-device snapshots keep custom floorplans intact.
  */
 export function normalizeHomeState(value: unknown): VirtualHomeState {
   if (!value || typeof value !== 'object')
     return createHomeStateForTemplate()
 
   const record = value as Record<string, unknown>
+  let customPlans: CustomFloorplanDocument[] | undefined
+  if (Array.isArray(record.customPlans)) {
+    customPlans = []
+    for (const item of record.customPlans) {
+      if (customPlans.length >= MAX_CUSTOM_FLOORPLANS)
+        break
+      const compiled = registerCustomFloorplan(item, false)
+      if (compiled.ok)
+        customPlans.push(compiled.plan)
+    }
+  }
+
   const templateId = mapLegacyTemplateId(record.templateId) ?? 'cloud-apartment'
   const fallback = createHomeStateForTemplate(templateId)
   const furniture = normalizeFurnitureEdits(record.furniture, getHomeTemplate(templateId))
 
-  return {
+  const normalized: VirtualHomeState = {
     version: 2,
     templateId,
     placements: normalizePlacements(record.placements, templateId, furniture),
@@ -504,4 +519,7 @@ export function normalizeHomeState(value: unknown): VirtualHomeState {
     revision: Math.max(0, Math.floor(readNumber(record.revision, 0))),
     changedAt: readTimestamp(record.changedAt, fallback.changedAt),
   }
+  if (customPlans !== undefined)
+    normalized.customPlans = customPlans
+  return normalized
 }

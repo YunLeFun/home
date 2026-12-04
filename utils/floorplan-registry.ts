@@ -2,6 +2,7 @@ import type { Scene3DTemplate } from '~/constants/scene3d'
 import type {
   BuiltInHomeTemplateId,
   CompiledCustomFloorplan,
+  CustomFloorplanDocument,
   DevicePlacement,
   FloorplanCompileResult,
   HomeTemplate,
@@ -14,6 +15,8 @@ import { SCENE3D_TEMPLATES } from '~/constants/scene3d'
 import { compileCustomFloorplan } from './floorplan'
 
 export const CUSTOM_FLOORPLANS_STORAGE_KEY = 'yun-home:custom-plans:v1'
+/** Maximum number of custom floorplans stored locally and synced to CloudBase. */
+export const MAX_CUSTOM_FLOORPLANS = 12
 
 const customPlans = new Map<string, CompiledCustomFloorplan>()
 const registryVersion = shallowRef(0)
@@ -80,6 +83,16 @@ export function listCustomFloorplans(): CompiledCustomFloorplan[] {
   return [...customPlans.values()]
 }
 
+/**
+ * Snapshot all registered custom floorplan documents for persistence or cloud sync.
+ *
+ * @returns Cloned Floorplan JSON v1 documents
+ */
+export function exportCustomFloorplans(): CustomFloorplanDocument[] {
+  void registryVersion.value
+  return [...customPlans.values()].map(entry => structuredClone(entry.plan))
+}
+
 function persistCustomPlans() {
   if (typeof window === 'undefined')
     return
@@ -96,6 +109,8 @@ export function registerCustomFloorplan(input: unknown, persist = true): Floorpl
   const result = compileCustomFloorplan(input)
   if (!result.ok)
     return result
+  if (!customPlans.has(result.plan.id) && customPlans.size >= MAX_CUSTOM_FLOORPLANS)
+    return { ok: false, errors: [`最多保存 ${MAX_CUSTOM_FLOORPLANS} 套自定义户型，请先删除不常用的户型`] }
   customPlans.set(result.plan.id, {
     plan: result.plan,
     template: result.template,
@@ -106,6 +121,38 @@ export function registerCustomFloorplan(input: unknown, persist = true): Floorpl
   if (persist)
     persistCustomPlans()
   return result
+}
+
+/**
+ * Replace the active custom floorplan registry with a validated list (e.g. from cloud sync).
+ *
+ * @param input - Candidate array of Floorplan JSON v1 documents
+ * @param persist - Whether to persist the replaced set to localStorage
+ * @returns Normalized custom floorplan documents that passed compilation
+ */
+export function replaceCustomFloorplans(input: unknown, persist = true): CustomFloorplanDocument[] {
+  if (!Array.isArray(input))
+    return []
+  customPlans.clear()
+  const accepted: CustomFloorplanDocument[] = []
+  for (const item of input) {
+    if (accepted.length >= MAX_CUSTOM_FLOORPLANS)
+      break
+    const compiled = compileCustomFloorplan(item)
+    if (!compiled.ok)
+      continue
+    customPlans.set(compiled.plan.id, {
+      plan: compiled.plan,
+      template: compiled.template,
+      scene3d: compiled.scene3d,
+      defaultPlacements: compiled.defaultPlacements,
+    })
+    accepted.push(compiled.plan)
+  }
+  registryVersion.value += 1
+  if (persist)
+    persistCustomPlans()
+  return accepted
 }
 
 export function removeCustomFloorplan(id: string, persist = true) {

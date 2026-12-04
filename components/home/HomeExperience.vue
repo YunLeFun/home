@@ -242,9 +242,10 @@ function applyCustomFloorplan(templateId: HomeTemplateId, name: string) {
 }
 
 function handleRemovedCustomFloorplan(templateId: string) {
+  const pruned = editor.pruneLayoutsForTemplate(templateId)
   if (editor.state.value.templateId === templateId)
     changeTemplate('cloud-apartment')
-  showNotice('已删除自定义户型')
+  showNotice(pruned > 0 ? `已删除自定义户型，并清理 ${pruned} 套关联布局` : '已删除自定义户型')
 }
 
 function selectRoom(roomId: string) {

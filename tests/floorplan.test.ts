@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { computed } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FURNITURE_KINDS } from '~/constants/furniture'
-import { clearCustomFloorplans, createHomeStateForTemplate, getHomeTemplate, getScene3DTemplate, registerCustomFloorplan, removeCustomFloorplan } from '~/utils/floorplan-registry'
+import { clearCustomFloorplans, createHomeStateForTemplate, exportCustomFloorplans, getHomeTemplate, getScene3DTemplate, MAX_CUSTOM_FLOORPLANS, registerCustomFloorplan, removeCustomFloorplan, replaceCustomFloorplans } from '~/utils/floorplan-registry'
 import { compileCustomFloorplan, exportHomeToFloorplanJson, SAMPLE_CUSTOM_FLOORPLANS } from '~/utils/floorplan'
 import { createPlacementAtPoint, normalizeHomeState, normalizeSavedLayouts } from '~/utils/home'
 import { resolveHomeLayout } from '~/utils/scene3d/layout'
@@ -151,5 +151,66 @@ describe('custom floorplan v1 spec', () => {
     expect(state.templateId).toBe('cloud-apartment')
     expect(state.layouts[0]?.templateId).toBe('cloud-apartment')
     expect(normalizeSavedLayouts([{ id: 'x', name: '套房', templateId: 'comfort-suite', placements: [], furniture: [] }])[0]?.templateId).toBe('cloud-apartment')
+  })
+
+  it('restores custom floorplans embedded in a cloud home snapshot on a fresh device', () => {
+    const sample = SAMPLE_CUSTOM_FLOORPLANS[0]!
+    const state = normalizeHomeState({
+      version: 2,
+      templateId: sample.id,
+      customPlans: [sample],
+      placements: [],
+      furniture: [],
+      layouts: [
+        {
+          id: 'saved-custom-1',
+          name: '海景配置',
+          templateId: sample.id,
+          placements: [],
+          furniture: [],
+          savedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+      revision: 2,
+      changedAt: '2026-12-01T00:00:00.000Z',
+    })
+
+    expect(state.templateId).toBe(sample.id)
+    expect(state.customPlans).toHaveLength(1)
+    expect(state.customPlans?.[0]?.id).toBe(sample.id)
+    expect(state.layouts[0]?.templateId).toBe(sample.id)
+    expect(getHomeTemplate(sample.id).name).toBe(sample.name)
+  })
+
+  it('replaces custom floorplans on cloud pull and enforces the max plan limit', () => {
+    const sample = SAMPLE_CUSTOM_FLOORPLANS[0]!
+    expect(registerCustomFloorplan(sample, false).ok).toBe(true)
+    expect(exportCustomFloorplans()).toHaveLength(1)
+
+    // Remote deletion empties the local registry cleanly.
+    expect(replaceCustomFloorplans([], false)).toEqual([])
+    expect(exportCustomFloorplans()).toHaveLength(0)
+
+    for (let index = 0; index < MAX_CUSTOM_FLOORPLANS; index += 1) {
+      const reg = registerCustomFloorplan({
+        schemaVersion: 1,
+        id: `custom-home-${index}`,
+        name: `户型 ${index}`,
+        width: 400,
+        height: 400,
+        rooms: [{ id: 'room-1', name: '房间', x: 0, y: 0, width: 400, height: 400 }],
+      }, false)
+      expect(reg.ok).toBe(true)
+    }
+
+    const overflow = registerCustomFloorplan({
+      schemaVersion: 1,
+      id: 'custom-home-overflow',
+      name: '超限户型',
+      width: 400,
+      height: 400,
+      rooms: [{ id: 'room-1', name: '房间', x: 0, y: 0, width: 400, height: 400 }],
+    }, false)
+    expect(overflow.ok).toBe(false)
   })
 })
