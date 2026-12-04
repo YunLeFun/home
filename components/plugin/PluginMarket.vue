@@ -56,6 +56,19 @@ const visible = computed(() => {
   })
 })
 const installedCount = computed(() => plugins.value.filter(plugin => plugin.installed).length)
+const syncLabel = computed(() => {
+  if (!library.syncEnabled.value)
+    return '保存在本机'
+  if (library.syncStatus.value === 'syncing')
+    return '正在同步'
+  if (library.syncStatus.value === 'synced')
+    return '已同步到云端'
+  if (library.syncStatus.value === 'unauthorized')
+    return '登录后同步'
+  if (library.syncStatus.value === 'error')
+    return '同步待重试'
+  return '本地模式'
+})
 
 // The bundle hero plays every icon's motion while hovered.
 const suiteHovered = shallowRef(false)
@@ -121,6 +134,9 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
       <NuxtLink to="/" class="market__back">
         <span class="i-carbon-arrow-left" />回到家园
       </NuxtLink>
+      <span class="ui-chip" :data-status="library.syncStatus.value" aria-live="polite">
+        <i />{{ syncLabel }}
+      </span>
     </header>
 
     <main class="market__main">
@@ -322,7 +338,7 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
 .market__ambient span:nth-child(1) { top: -20vmax; left: -12vmax; background: var(--ambient-a); }
 .market__ambient span:nth-child(2) { top: 10vmax; right: -18vmax; background: var(--ambient-b); animation-delay: -12s; }
 
-.market__top { display: flex; align-items: center; max-width: 1080px; margin: 0 auto; padding: 18px 24px 0; }
+.market__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 1080px; margin: 0 auto; padding: 18px 24px 0; }
 .market__back { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid var(--brand-outline); border-radius: 12px; background: var(--brand-glass); color: var(--brand-ink); font-size: 12px; font-weight: 650; text-decoration: none; backdrop-filter: blur(12px); transition: transform var(--dur-3) var(--ease-spring); }
 .market__back:hover { transform: translateX(-2px); }
 
