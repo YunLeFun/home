@@ -144,6 +144,7 @@ public final class HomeStore {
     case .robotVacuum: send(.robot(snapshot.isActive(device) ? .pause : .start))
     case .handWarmer: send(.warmer(.toggle))
     case .television: send(.tv(.toggle))
+    case .nightLight: send(.nightLight(.toggle))
     }
   }
 

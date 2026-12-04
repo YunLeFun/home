@@ -7,6 +7,7 @@ public enum DeviceKind: String, Codable, CaseIterable, Identifiable {
   case robotVacuum = "robot-vacuum"
   case handWarmer = "hand-warmer"
   case television
+  case nightLight = "night-light"
 
   public var id: String { rawValue }
   public var name: String {
@@ -16,6 +17,7 @@ public enum DeviceKind: String, Codable, CaseIterable, Identifiable {
     case .robotVacuum: "扫地机器人"
     case .handWarmer: "暖手宝"
     case .television: "云端电视"
+    case .nightLight: "床头小夜灯"
     }
   }
   public var symbol: String {
@@ -25,6 +27,7 @@ public enum DeviceKind: String, Codable, CaseIterable, Identifiable {
     case .robotVacuum: "circle.dotted.circle"
     case .handWarmer: "hand.raised.fingers.spread"
     case .television: "tv"
+    case .nightLight: "moon.stars"
     }
   }
 }
@@ -118,7 +121,8 @@ public struct WarmerState: Codable, Equatable {
 }
 
 public struct TelevisionState: Codable, Equatable {
-  public static let defaultSource = "https://media.w3.org/2010/05/sintel/trailer.mp4"
+  public static let defaultSource = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"
+  public static let legacyDefaultSource = "https://media.w3.org/2010/05/sintel/trailer.mp4"
   public var power = false
   public var playing = false
   public var volume = 45
@@ -135,12 +139,19 @@ public struct TelevisionState: Codable, Equatable {
   }
 }
 
+public struct NightLightState: Codable, Equatable {
+  public var power = false
+  public var stateChangedAt = Date(timeIntervalSince1970: 0)
+  public init() {}
+}
+
 public enum ACAction { case toggle, temperature(Double), mode(ACMode), fan(ACFanSpeed) }
 public enum FanAction { case toggle, speed(Int), oscillation, timer(Int?) }
 public enum RobotAction { case start, pause, resume, `return`, dock, mode(RobotMode) }
 public enum WarmerAction { case toggle, level(WarmerLevel), timer(Int?) }
 public enum TelevisionAction { case toggle, play, pause, volume(Int), mute, source(String) }
+public enum NightLightAction { case toggle, power(Bool) }
 public enum HomeAction {
-  case ac(ACAction), fan(FanAction), robot(RobotAction), warmer(WarmerAction), tv(TelevisionAction)
+  case ac(ACAction), fan(FanAction), robot(RobotAction), warmer(WarmerAction), tv(TelevisionAction), nightLight(NightLightAction)
   case move(DeviceKind, HomeRoom), allOff
 }

@@ -9,10 +9,11 @@ public struct HomeSnapshot: Codable, Equatable {
   public var robotVacuum = RobotState()
   public var handWarmer = WarmerState()
   public var television = TelevisionState()
+  public var nightLight = NightLightState()
   public var rooms: [String: HomeRoom] = [
     DeviceKind.airConditioner.rawValue: .living, DeviceKind.fan.rawValue: .living,
     DeviceKind.robotVacuum.rawValue: .utility, DeviceKind.handWarmer.rawValue: .bedroom,
-    DeviceKind.television.rawValue: .living,
+    DeviceKind.television.rawValue: .living, DeviceKind.nightLight.rawValue: .bedroom,
   ]
   public var changedAt = Date(timeIntervalSince1970: 0)
   public var plugins: [PluginInstance] = []
@@ -26,14 +27,18 @@ public struct HomeSnapshot: Codable, Equatable {
     robotVacuum = try container.decode(RobotState.self, forKey: .robotVacuum)
     handWarmer = try container.decode(WarmerState.self, forKey: .handWarmer)
     television = try container.decode(TelevisionState.self, forKey: .television)
+    nightLight = try container.decodeIfPresent(NightLightState.self, forKey: .nightLight) ?? NightLightState()
     rooms = try container.decode([String: HomeRoom].self, forKey: .rooms)
+    if rooms[DeviceKind.nightLight.rawValue] == nil { rooms[DeviceKind.nightLight.rawValue] = .bedroom }
     changedAt = try container.decode(Date.self, forKey: .changedAt)
     plugins = try container.decodeIfPresent([PluginInstance].self, forKey: .plugins) ?? []
   }
 
   public func plugin(_ id: String) -> PluginInstance? { plugins.first { $0.id == id } }
 
-  public func room(for device: DeviceKind) -> HomeRoom { rooms[device.rawValue] ?? .living }
+  public func room(for device: DeviceKind) -> HomeRoom {
+    rooms[device.rawValue] ?? (device == .nightLight ? .bedroom : .living)
+  }
   public func isActive(_ device: DeviceKind) -> Bool {
     switch device {
     case .airConditioner: airConditioner.status
@@ -41,6 +46,7 @@ public struct HomeSnapshot: Codable, Equatable {
     case .robotVacuum: robotVacuum.status == .cleaning || robotVacuum.status == .returning
     case .handWarmer: handWarmer.power
     case .television: television.power
+    case .nightLight: nightLight.power
     }
   }
   public var activeCount: Int { DeviceKind.allCases.filter(isActive).count }
@@ -61,6 +67,7 @@ public struct HomeSnapshot: Codable, Equatable {
       }
     case .handWarmer: return handWarmer.power ? "\(handWarmer.level.name) · \(handWarmer.temperature)°C" : "已关闭"
     case .television: return television.power ? (television.playing ? "正在播放" : "已开机") : "已关闭"
+    case .nightLight: return nightLight.power ? "暖光已开启" : "已关闭"
     }
   }
 
@@ -116,12 +123,19 @@ public struct HomeSnapshot: Codable, Equatable {
         television.sourceUrl = value; television.power = true; television.playing = false
       }
       television.stateChangedAt = now
+    case .nightLight(let action):
+      switch action {
+      case .toggle: nightLight.power.toggle()
+      case .power(let on): nightLight.power = on
+      }
+      nightLight.stateChangedAt = now
     case .move(let device, let room): rooms[device.rawValue] = room
     case .allOff:
       airConditioner.status = false
       fan.power = false; fan.autoOffAt = nil; fan.stateChangedAt = now
       handWarmer.power = false; handWarmer.autoOffAt = nil; handWarmer.stateChangedAt = now
       television.power = false; television.playing = false; television.stateChangedAt = now
+      nightLight.power = false; nightLight.stateChangedAt = now
       if robotVacuum.status == .cleaning || robotVacuum.status == .returning {
         robotVacuum.status = .paused; robotVacuum.stateChangedAt = now
       }
@@ -149,7 +163,9 @@ public struct HomeSnapshot: Codable, Equatable {
     fan.speed = min(3, max(1, fan.speed))
     television.volume = min(100, max(0, television.volume))
     television.playing = television.power && television.playing
-    if !TelevisionState.isValidSource(television.sourceUrl) { television.sourceUrl = TelevisionState.defaultSource }
+    if !TelevisionState.isValidSource(television.sourceUrl) || television.sourceUrl == TelevisionState.legacyDefaultSource {
+      television.sourceUrl = TelevisionState.defaultSource
+    }
     handWarmer.temperature = handWarmer.level.temperature
     robotVacuum.battery = min(100, max(0, robotVacuum.battery))
     robotVacuum.progress = robotVacuum.progress.isFinite ? min(1, max(0, robotVacuum.progress)) : 0

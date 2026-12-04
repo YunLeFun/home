@@ -34,6 +34,7 @@ struct DeviceDetail: View {
           case .robotVacuum: RobotControls(store: store)
           case .handWarmer: WarmerControls(store: store)
           case .television: TelevisionControls(store: store)
+          case .nightLight: NightLightControls(store: store)
           }
         }
         Label(device == .airConditioner && store.haBinding != nil ? "真实设备 · Home Assistant 状态回报" : "本机虚拟设备 · 更改自动保存", systemImage: "internaldrive")
@@ -211,6 +212,20 @@ struct WarmerControls: View {
           ForEach(WarmerLevel.allCases, id: \.self) { Text("\($0.name) · \($0.temperature)°C").tag($0) }
         }.pickerStyle(.segmented)
         TimerControls(deadline: state.autoOffAt) { store.send(.warmer(.timer($0))) }
+      }
+    }
+  }
+}
+
+struct NightLightControls: View {
+  let store: HomeStore
+  private var state: NightLightState { store.snapshot.nightLight }
+  var body: some View {
+    HomeCard {
+      VStack(spacing: 24) {
+        DeviceIllustration(symbol: "moon.stars", tone: .warm, active: state.power,
+                           title: state.power ? "暖光照亮床边" : "柔和暖光，伴你入眠")
+        PowerRow(active: state.power, title: "小夜灯电源", tone: .warm) { store.send(.nightLight(.toggle)) }
       }
     }
   }

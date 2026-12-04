@@ -116,6 +116,7 @@ extension DeviceKind {
     case .robotVacuum: .brand
     case .handWarmer: .warm
     case .television: .brand
+    case .nightLight: .warm
     }
   }
   var tint: Color { tone.fill }
@@ -123,11 +124,11 @@ extension DeviceKind {
 
 extension HomeStore {
   /// What a running device glows with, as on the web: cooling or heating for
-  /// the air conditioner, warmth for the hand warmer, running for the rest.
+  /// the air conditioner, warmth for the hand warmer and night light, running for the rest.
   func tone(for device: DeviceKind) -> HomeTone {
     switch device {
     case .airConditioner: acState.mode == .hot ? .heat : .cool
-    case .handWarmer: .warm
+    case .handWarmer, .nightLight: .warm
     default: .running
     }
   }

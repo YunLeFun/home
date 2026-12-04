@@ -89,6 +89,10 @@ import HomeDeviceKit
   #expect(home.robotVacuum.status == .returning)
   home.apply(.robot(.dock))
   #expect(home.robotVacuum.status == .charging)
+  home.apply(.nightLight(.power(true)))
+  #expect(home.nightLight.power && home.status(for: .nightLight) == "暖光已开启")
+  home.apply(.nightLight(.toggle))
+  #expect(!home.nightLight.power && home.status(for: .nightLight) == "已关闭")
 }
 
 @Test func deadlinesUseAbsoluteTimeAndSurviveSleep() {
@@ -112,10 +116,12 @@ import HomeDeviceKit
   home.apply(.ac(.toggle)); home.apply(.ac(.temperature(23)))
   home.apply(.fan(.speed(3))); home.apply(.fan(.timer(30)))
   home.apply(.robot(.start)); home.apply(.warmer(.level(.high))); home.apply(.tv(.play))
-  #expect(home.activeCount == 5)
+  home.apply(.nightLight(.power(true)))
+  #expect(home.activeCount == 6)
   home.apply(.allOff)
   #expect(home.activeCount == 0)
   #expect(home.airConditioner.temperature == 23 && home.fan.speed == 3)
+  #expect(!home.nightLight.power)
   #expect(home.robotVacuum.status == .paused && home.nextAutoOff == nil)
 }
 
@@ -174,10 +180,31 @@ import HomeDeviceKit
   home.fan.speed = -1
   home.television.volume = 101
   home.television.playing = true
+  home.television.sourceUrl = TelevisionState.legacyDefaultSource
   home.handWarmer.temperature = 90
   home.normalize()
   #expect(home.airConditioner.temperature == 31)
   #expect(home.fan.speed == 1)
   #expect(home.television.volume == 100 && !home.television.playing)
+  #expect(home.television.sourceUrl == TelevisionState.defaultSource)
   #expect(home.handWarmer.temperature == 42)
+}
+
+@MainActor @Test func legacyArchiveWithoutNightLightLoadsIntoBedroom() throws {
+  let name = "fun.yunle.home.test.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  var archive = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(HomeSnapshot())) as? [String: Any])
+  archive.removeValue(forKey: "nightLight")
+  var rooms = try #require(archive["rooms"] as? [String: String])
+  rooms.removeValue(forKey: DeviceKind.nightLight.rawValue)
+  archive["rooms"] = rooms
+  defaults.set(try JSONSerialization.data(withJSONObject: archive), forKey: "yun-home:native:v1")
+
+  let store = HomeStore(defaults: defaults)
+  #expect(store.storageMessage == nil)
+  #expect(!store.snapshot.nightLight.power)
+  #expect(store.snapshot.room(for: .nightLight) == .bedroom)
+  store.toggle(.nightLight)
+  #expect(store.isActive(.nightLight))
 }
