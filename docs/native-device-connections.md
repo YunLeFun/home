@@ -32,6 +32,6 @@ home 根目录提供 Swift Package manifest；后续 CuteAC 可通过固定 comm
 
 ## 验证状态
 
-已用协议模拟和真实的本机 WebSocket 服务验证认证、实体读取、指令与回报流程；原生界面已用模拟 HA 验证绑定、Keychain 保存、设备范围与 0.5°C 调温。此 Mac 也已运行官方 HA Container 2026.10.1，并验证本机扫描。启动、数据位置和网络范围见[本机 HA 指南](../infra/home-assistant/README.md)。真实小米空调与家庭局域网发现仍需后续验收。
+已用协议模拟和真实的本机 WebSocket 服务验证认证、实体读取、指令与回报流程；原生界面已用模拟 HA 验证绑定、Keychain 保存、设备范围与 0.5°C 调温。此 Mac 已运行官方 HA Container（当前固定为 2026.11.2），并已完成三台真实小米空调的绑定、分区映射及授权真机控制联调（见[联调记录](home-assistant-validation.md)）。启动、数据位置和网络范围见[本机 HA 指南](../infra/home-assistant/README.md)。家庭局域网桥接发现仍视网络环境验收。
 
 模块接口、复用方式与测试命令见 [HomeDeviceKit](../packages/home-device-kit/README.md)。

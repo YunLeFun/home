@@ -1,6 +1,6 @@
 # 本机 Home Assistant
 
-此 Mac 使用现有 Colima 的 `colima` Docker context 运行官方 Home Assistant Container **2026.10.1**。Compose 同时固定版本及已验证的镜像 digest。连接地址为 <http://127.0.0.1:8123>，时区为 `Asia/Shanghai`。
+此 Mac 使用现有 Colima 的 `colima` Docker context 运行官方 Home Assistant Container **2026.11.2**。Compose 同时固定版本及已验证的镜像 digest。连接地址为 <http://127.0.0.1:8123>，时区为 `Asia/Shanghai`。
 
 ## 启动与维护
 
@@ -18,7 +18,7 @@ bash scripts/home-assistant.sh up
 bash scripts/home-assistant.sh restart
 ```
 
-脚本兼容 Docker Compose 插件和 Homebrew 的独立 `docker-compose`。需要换运行环境时设置 `YUN_HOME_HA_CONTEXT`；数据目录可通过绝对路径 `YUN_HOME_HA_DATA` 指定。`restart: unless-stopped` 负责容器在 Docker 恢复后启动；当前没有额外安装 Mac 开机登录启动项，Colima 本身需要运行。Mac 关机或休眠期间不能保证控制可用。
+脚本兼容 Docker Compose 插件和 Homebrew 的独立 `docker-compose`。需要换运行环境时设置 `YUN_HOME_HA_CONTEXT`；数据目录可通过绝对路径 `YUN_HOME_HA_DATA` 指定。Compose 使用 `restart: "no"`，容器需通过 `pnpm ha:up` 手动启动，不会随 Docker 自动拉起；当前也没有额外安装 Mac 开机登录启动项，Colima 本身需要运行。Mac 关机或休眠期间不能保证控制可用。
 
 默认持久化目录为 `~/.local/share/yun-home/home-assistant`，首次创建权限为 `700`。账户、令牌、集成配置、SQLite 数据库均留在这个仓库外的目录。停止 / 重建容器保留数据；备份整个目录前先 `pnpm ha:stop`，完成后再 `pnpm ha:up`。不要提交 `.storage`、数据库或访问令牌。
 

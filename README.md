@@ -6,7 +6,7 @@ Production domain: `https://home.yunle.fun`
 
 ## Native macOS App
 
-`apps/macos` brings the native air-conditioner experience into a unified Home app: room and device navigation, controls for all five virtual devices, a menu-bar panel, a 3D desktop air conditioner, and local persistence. It uses SwiftUI/AppKit with RealityKit to render the original CuteAC USDZ model, shares the air conditioner's state, LCD, airflow and Mac thermal readings with the standalone CuteAC app through the CuteACKit Swift package, and builds independently of the web dependencies.
+`apps/macos` brings the native air-conditioner experience into a unified Home app: room and device navigation, controls for all six virtual devices, a menu-bar panel, a 3D desktop air conditioner, and local persistence. It uses SwiftUI/AppKit with RealityKit to render the original CuteAC USDZ model, shares the air conditioner's state, LCD, airflow and Mac thermal readings with the standalone CuteAC app through the CuteACKit Swift package, and builds independently of the web dependencies.
 
 Run `pnpm macos:dev`, test with `pnpm macos:test`, or build `YunHome.app` with `pnpm macos:build` on macOS 14+ with Swift 6. The native air conditioner can bind to Home Assistant, with Bonjour discovery, Keychain credentials, state subscriptions, and confirmed commands. The UI-independent [HomeDeviceKit](packages/home-device-kit/README.md) is exported as a Swift Package from this repository; run `pnpm device-kit:test` for its protocol and loopback integration tests. Native account login, cloud sync, and full scene editing remain outside this version. See [the native app guide](apps/macos/README.md) and [device connection architecture](docs/native-device-connections.md).
 
@@ -14,7 +14,7 @@ To run Home Assistant on this Mac, use `pnpm ha:up` with Colima running, then op
 
 ## Development
 
-The project follows the current long-term toolchain: Node.js 24 LTS, pnpm 11, Nuxt 4, Vue 3.5, and TypeScript 6.
+The project follows the current long-term toolchain: Node.js 24 LTS, pnpm 12, Nuxt 4, Vue 3.5, and TypeScript 6.
 
 ```bash
 corepack enable
@@ -45,7 +45,7 @@ Devices can ship as self-contained plugins under `devices/<kind>/`. A plugin is 
 - `state`: a framework-independent state machine (`create`, `normalize`, `reduce`, `isAction`, `isActive`, `tone`). `utils/device.ts` delegates every device kind to it, and fails loudly if the plugin is not installed.
 - `components`: lazily imported `glyph`, `quickControl`, and `panel` slots. The quick-control shell and the `/items/[device]` route resolve them through the registry (the glyph is the device's illustration on its detail page), so each plugin's UI and dependencies load in their own chunk.
 
-`plugins/0.device-plugins.ts` installs `BUILTIN_DEVICE_PLUGINS` before any other Nuxt plugin and preloads glyphs for the detail page's first render. Every device ships as a plugin: air conditioner, fan, robot vacuum, hand warmer, and television. The air conditioner's `@yunlefun-home/air-conditioner` renderer and Home Assistant binding form only load with its detail panel, and the television's player only loads with its panel; the others use their quick control as the detail panel.
+`plugins/0.device-plugins.ts` installs `BUILTIN_DEVICE_PLUGINS` before any other Nuxt plugin and preloads glyphs for the detail page's first render. Every device ships as a plugin: air conditioner, fan, robot vacuum, hand warmer, television, and night light. The air conditioner's `@yunlefun-home/air-conditioner` renderer and Home Assistant binding form only load with its detail panel, and the television's player only loads with its panel; the others use their quick control as the detail panel.
 
 ## Cloud Home Architecture
 
@@ -119,7 +119,7 @@ Local validation evidence and the two remaining upstream dependency-audit blocke
 
 ## EdgeOne Pages Deployment
 
-`home.yunle.fun` runs on EdgeOne Pages as a pure static site (`pnpm generate` -> `.output/public`, with zero Cloud Functions) so mainland visitors reach it reliably without MU / function-execution overhead. The project is connected to this GitHub repository: every push to `main` builds a production deployment and other branches get preview URLs. `edgeone.json` configures Node `24.18.0`, `pnpm generate`, and static cache headers for `.output/public`.
+`home.yunle.fun` runs on EdgeOne Pages as a pure static site (`pnpm generate` -> `.output/public`, with zero Cloud Functions) so mainland visitors reach it reliably without MU / function-execution overhead. The project is connected to this GitHub repository: every push to `main` builds a production deployment and other branches get preview URLs. `edgeone.json` configures Node `24.22.3`, `pnpm generate`, and static cache headers for `.output/public`.
 
 Set the same `NUXT_PUBLIC_*` variables as in the Cloudflare section under the EdgeOne project's environment variables; they are baked into the generated client bundle and prerendered pages at build time, so they must not include secrets.
 

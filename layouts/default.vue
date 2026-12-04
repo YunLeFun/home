@@ -1,17 +1,12 @@
-<script setup lang="ts">
-import { onMounted } from 'vue'
-
-const { refresh } = useYunleSession()
-
-onMounted(() => {
-  refresh()
-})
-</script>
-
 <template>
-  <main class="px-4 text-center">
-    <AppMenu />
+  <main class="home-layout">
     <slot />
-    <AppFooter mt="4" />
   </main>
 </template>
+
+<style scoped>
+.home-layout {
+  min-height: 100dvh;
+  background: var(--brand-page-background);
+}
+</style>

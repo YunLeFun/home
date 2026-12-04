@@ -1,6 +1,6 @@
 {
   "name": "yunlefun-home",
-  "nodeVersion": "24.18.0",
+  "nodeVersion": "24.22.3",
   "installCommand": "npm i -g pnpm@12.21.0 --force && pnpm install --frozen-lockfile",
   "buildCommand": "pnpm generate",
   "outputDirectory": ".output/public",
