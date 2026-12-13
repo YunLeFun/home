@@ -13,9 +13,9 @@ import type {
   HomeSurface,
   HomeTemplate,
 } from '~/types'
-import { FURNITURE_KINDS, isFurnitureKind } from '~/constants/furniture'
+import { FURNITURE_KINDS, isFurnitureKind, isFurnitureVariant } from '~/constants/furniture'
 import { HOME_DEVICE_ORDER } from '~/constants/home'
-import { planX, planZ, SCENE3D } from '~/utils/scene3d/projection'
+import { floorDepth, planX, planZ, SCENE3D } from '~/utils/scene3d/projection'
 
 export const FLOORPLAN_SCHEMA_VERSION = 1
 const RESERVED_TEMPLATE_IDS = new Set(['cloud-apartment', 'studio', 'my-home', 'comfort-suite'])
@@ -23,6 +23,9 @@ const VALID_ACCENTS = new Set<RoomAccent>(['warm', 'sky', 'clay'])
 const DEFAULT_ACCENT_CYCLE: RoomAccent[] = ['warm', 'sky', 'clay']
 const TOP_INSET_M = 0.06
 const ROUND_2 = (value: number) => Math.round(value * 100) / 100
+const studyWindow = {
+  id: 'loft-window', kind: 'window', roomId: 'loft-study', planX: 660, planY: 10, y: 0.88, w: 1.8, h: 1.4,
+} satisfies CustomFloorplanFurnitureInput
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -61,7 +64,7 @@ function isBalconyRoom(room: Pick<CustomFloorplanRoom, 'id' | 'name'>) {
   return /balcony|terrace|阳台|露台/i.test(`${room.id} ${room.name}`)
 }
 
-function deriveWallsFromRooms(rooms: CustomFloorplanRoom[]): PlanWall[] {
+export function deriveWallsFromRooms(rooms: CustomFloorplanRoom[]): PlanWall[] {
   const xs = [...new Set(rooms.flatMap(room => [room.x, room.x + room.width]))].sort((a, b) => a - b)
   const ys = [...new Set(rooms.flatMap(room => [room.y, room.y + room.height]))].sort((a, b) => a - b)
   const walls: PlanWall[] = []
@@ -245,7 +248,7 @@ function buildDefaultRobotRoute(room: CustomFloorplanRoom): HomeRobotRoute {
   }
 }
 
-function pickInitialPlacements(template: HomeTemplate): DevicePlacement[] {
+function pickInitialPlacements(template: HomeTemplate, furniture: FurnitureSpec[]): DevicePlacement[] {
   const livingRoom = template.rooms.find(room => room.id === template.defaultRoomId) ?? template.rooms[0]!
   const bedroomRoom = template.rooms.find(room => room.id !== livingRoom.id && /bed|睡|卧/i.test(`${room.id} ${room.name}`))
     ?? template.rooms.find(room => room.id !== livingRoom.id)
@@ -268,8 +271,20 @@ function pickInitialPlacements(template: HomeTemplate): DevicePlacement[] {
   return HOME_DEVICE_ORDER.map((deviceId) => {
     if (deviceId === 'television') {
       const s = pickSurface(deviceId, livingRoom.id)
+      // On reimport, centre the television on its north-wall console,
+      // clear of the window, instead of using the generic wall offset.
+      const mediaConsole = furniture.find(item => item.roomId === s?.roomId && item.kind === 'console'
+        && Math.abs((item.z ?? 0) - planZ(livingRoom.y, template.height)) < 0.45)
+      let u = 0.42
+      if (mediaConsole && s?.run && s.run[0].y === livingRoom.y && s.run[1].y === livingRoom.y && s.run[1].x > s.run[0].x) {
+        const left = s.run[0].x + s.polygon[0].x
+        const width = s.polygon[1].x - s.polygon[0].x
+        const centre = mediaConsole.x * 100 + template.width / 2
+        if (width > 0)
+          u = clamp((centre - left) / width, 0.12, 0.88)
+      }
       return s
-        ? { deviceId, roomId: s.roomId, surfaceId: s.id, u: 0.42, v: 0.64, rotation: 0 }
+        ? { deviceId, roomId: s.roomId, surfaceId: s.id, u, v: 0.64, rotation: 0 }
         : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }
     }
     if (deviceId === 'air-conditioner') {
@@ -309,8 +324,12 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
     const trimmed = input.trim()
     if (!trimmed)
       return { ok: false, errors: ['请先粘贴或输入户型 JSON 内容'] }
+    // Accept a single Markdown block from a chat reply. Ambiguous replies still
+    // go through strict JSON parsing rather than silently picking one plan.
+    const parts = trimmed.split('```')
+    const block = parts.length === 3 ? parts[1]?.match(/^(?:json)?[ \t]*\r?\n([\s\S]+)$/i) : null
     try {
-      raw = JSON.parse(trimmed)
+      raw = JSON.parse(block?.[1] ?? trimmed)
     }
     catch (error) {
       return { ok: false, errors: [`JSON 语法有误：${error instanceof Error ? error.message : String(error)}`] }
@@ -482,7 +501,7 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
         ...(w !== info.size.w || isFiniteNumber(item.w) ? { w } : {}),
         ...(d !== info.size.d || isFiniteNumber(item.d) ? { d } : {}),
         ...(h !== undefined ? { h } : {}),
-        ...(item.variant === 'arch' || item.variant === 'bush' || item.variant === 'tall' ? { variant: item.variant } : {}),
+        ...(isFurnitureVariant(item.variant) ? { variant: item.variant } : {}),
         ...(item.light === true || info.light ? { light: true } : {}),
         ...(tabletopId ? { tabletop: tabletopId } : {}),
         ...(typeof item.on === 'string' && item.on.trim() ? { on: item.on.trim() } : {}),
@@ -572,6 +591,7 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
 
   const plan: CustomFloorplanDocument = {
     schemaVersion: 1,
+    ...(raw.sketch === true ? { sketch: true } : {}),
     id: rawId,
     name,
     description,
@@ -617,10 +637,22 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
       outlines[room.id] = room.outline
   }
 
+  // Historical samples store the old window directly behind the TV. Correct
+  // the display geometry only, keeping imported documents and custom edits intact.
+  let sceneFurniture = furniture
+  if (rawId === 'seaview-loft' && width === 1120 && height === 700
+    && rooms.some(room => room.id === studyWindow.roomId && room.x === 520 && room.y === 0 && room.width === 280)) {
+    sceneFurniture = furniture.map((item) => {
+      if (item.id !== studyWindow.id || item.kind !== 'window' || item.roomId !== 'loft-living'
+        || item.x !== -3.4 || item.z !== -3.4 || item.y !== undefined || item.w !== 2.2 || item.h !== 1.5 || item.rotation)
+        return item
+      return { ...item, roomId: studyWindow.roomId, x: planX(studyWindow.planX, width), y: studyWindow.y, w: studyWindow.w, h: studyWindow.h }
+    })
+  }
   const scene3d: Scene3DTemplate = {
     rooms: roomAccents,
     tabletops: tabletopSpecs,
-    furniture,
+    furniture: sceneFurniture,
     plan: {
       walls,
       ...(Object.keys(outlines).length > 0 ? { outlines } : {}),
@@ -632,7 +664,9 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
     plan,
     template,
     scene3d,
-    defaultPlacements: pickInitialPlacements(template),
+    defaultPlacements: plan.sketch
+      ? HOME_DEVICE_ORDER.map(deviceId => ({ deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }))
+      : pickInitialPlacements(template, sceneFurniture),
   }
   return { ok: true, ...compiled }
 }
@@ -647,6 +681,28 @@ export function exportHomeToFloorplanJson(template: HomeTemplate, scene3d: Scene
     // Convert front-elevation built-in templates into an equivalent top-down centimetre floor plan.
     const width = template.width
     const height = Math.round(SCENE3D.depth * 100)
+    const walls: PlanWall[] = []
+    if (template.rooms.some(room => room.hallDoor)) {
+      walls.push(
+        { points: [{ x: 0, y: height }, { x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }] },
+        { points: [{ x: 0, y: height }, { x: width, y: height }], height: 'cut', openings: [{ at: 100, width: 94 }] },
+      )
+      for (const [index, room] of template.rooms.entries()) {
+        const x = room.x
+        const door = room.hallDoor
+        const y = door?.depth ?? height
+        if (index > 0) {
+          const previous = template.rooms[index - 1]!
+          const length = Math.min(y, previous.hallDoor?.depth ?? height)
+          walls.push({
+            points: [{ x, y: 0 }, { x, y: length }],
+            ...(room.tiled ? { height: 'cut' as const } : {}),
+          })
+        }
+        if (door)
+          walls.push({ points: [{ x, y }, { x: x + room.width, y }], height: 'cut', openings: [{ at: door.at, width: door.width }] })
+      }
+    }
     return {
       schemaVersion: 1,
       id,
@@ -655,6 +711,13 @@ export function exportHomeToFloorplanJson(template: HomeTemplate, scene3d: Scene
       width,
       height,
       defaultRoomId: template.defaultRoomId ?? template.rooms[0]?.id,
+      ...(walls.length ? {
+        walls,
+        robotRoutes: template.robotRoutes.map(route => ({
+          roomId: route.roomId,
+          points: route.points.map(({ x, y }) => ({ x, y: ROUND_2(floorDepth(y) * 100) })),
+        })),
+      } : {}),
       rooms: template.rooms.map((room, index) => ({
         id: room.id,
         name: room.name,
@@ -662,7 +725,8 @@ export function exportHomeToFloorplanJson(template: HomeTemplate, scene3d: Scene
         x: room.x,
         y: 0,
         width: room.width,
-        height,
+        height: room.hallDoor?.depth ?? height,
+        ...(room.tiled ? { tiled: true } : {}),
         accent: scene3d.rooms[room.id] ?? DEFAULT_ACCENT_CYCLE[index % DEFAULT_ACCENT_CYCLE.length],
       })),
       furniture: scene3d.furniture.map((item) => {
@@ -719,7 +783,7 @@ export const SAMPLE_CUSTOM_FLOORPLANS: CustomFloorplanDocument[] = [
       { id: 'loft-balcony', name: '观海阳台', shortName: '阳台', x: 0, y: 480, width: 1120, height: 220, accent: 'warm', tiled: true },
     ],
     furniture: [
-      { id: 'loft-window', kind: 'window', roomId: 'loft-living', planX: 220, planY: 10, w: 2.2, h: 1.5 },
+      studyWindow,
       { id: 'loft-sofa', kind: 'sofa', roomId: 'loft-living', planX: 190, planY: 310, w: 2.4, d: 0.95, rotation: 0 },
       { id: 'loft-table', kind: 'coffee-table', roomId: 'loft-living', planX: 190, planY: 195, w: 1.3, d: 0.68, h: 0.44 },
       { id: 'loft-rug', kind: 'rug', roomId: 'loft-living', planX: 190, planY: 225, w: 2.6, d: 1.8 },
@@ -765,5 +829,5 @@ export const FLOORPLAN_AI_PROMPT = `请根据我提供的户型图或房间描�
 2. width、height 为总宽高（单位：厘米 cm，范围 160-3000，北上南下、西左东右，常见住宅约 700~1200 cm）。
 3. rooms 数组包含 1-16 个房间：{ id, name, shortName?, x, y, width, height, accent?: "warm" | "sky" | "clay", tiled?: boolean, outline?: [{x, y}...] }。单房间至少 60×60 cm，房间尽量边线对齐、无缝拼接。
 4. walls、surfaces、robotRoutes 可省略，Yun Home 会自动推导门洞、外墙/切低墙/阳台护栏、可摆放表面与扫地机路线。
-5. furniture 为可选家具数组，每项为 { id, kind, roomId, planX, planY, w?, d?, h?, rotation?: 0|90|180|270, variant?: "arch"|"bush"|"tall", light?: boolean }（planX/planY 为相对全屋左上角的厘米中心坐标；w/d/h 单位为米；rotation 0=朝南/镜头、90=朝东、180=朝北、270=朝西；coffee-table / desk / nightstand / dining-table / console / laundry 会自动带桌面）。
-   可用 kind（共 23 种）：sofa, coffee-table, console, desk, bed, nightstand, dining-table, counter, fridge, laundry, basket, rug, plant, floor-lamp, table-lamp, pendant, shelf, clock, window, moon-gate, toilet, vanity, bay-seat。`
+5. furniture 为可选家具数组，每项为 { id, kind, roomId, planX, planY, w?, d?, h?, rotation?: 0|90|180|270, variant?: "arch"|"bush"|"tall"|"denim"|"bare"|"ink"|"mint"|"orange"|"navy"|"dual"|"plain"|"red"|"handheld"|"grey", light?: boolean }（planX/planY 为相对全屋左上角的厘米中心坐标；w/d/h 单位为米；rotation 0=朝南/镜头、90=朝东、180=朝北、270=朝西；coffee-table / desk / nightstand / dining-table / console / laundry 会自动带桌面）。
+   可用 kind（共 ${Object.keys(FURNITURE_KINDS).length} 种）：${Object.keys(FURNITURE_KINDS).join(', ')}。卫生间按原图布置洗手台 vanity、马桶 toilet 和独立淋浴房 shower，门前留出通道。`

@@ -7,6 +7,7 @@ const props = defineProps<{
   placements: DevicePlacement[]
   activeRoomId: string | null
   overview: boolean
+  handDrawn?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -54,8 +55,8 @@ useResizeObserver(navRef, measure)
       :style="{ transform: `translateX(${indicator.left}px)`, width: `${indicator.width}px` }"
       aria-hidden="true"
     />
-    <button class="room-tabs__overview" type="button" :aria-pressed="overview" @click="emit('selectOverview')">
-      <span class="i-carbon-grid" /><span>全屋</span><small class="numeric">{{ placedCount }}</small>
+    <button class="room-tabs__overview" :class="{ compact: !handDrawn }" type="button" :aria-pressed="overview" @click="emit('selectOverview')">
+      <span class="i-carbon-grid" /><span>全屋</span><small v-if="placedCount" class="numeric">{{ placedCount }}</small>
     </button>
     <button
       v-for="room in rooms"
@@ -66,7 +67,7 @@ useResizeObserver(navRef, measure)
       type="button"
       @click="emit('selectRoom', room.id)"
     >
-      <span>{{ room.shortName }}</span><small class="numeric">{{ deviceCountByRoom[room.id] ?? 0 }}</small>
+      <span>{{ room.shortName }}</span><small v-if="placedCount" class="numeric">{{ deviceCountByRoom[room.id] ?? 0 }}</small>
     </button>
   </nav>
 </template>
@@ -161,7 +162,7 @@ useResizeObserver(navRef, measure)
 }
 
 @media (max-width: 720px) {
-  .room-tabs__overview { display: none !important; }
+  .room-tabs__overview.compact { display: none !important; }
   .room-tabs button { min-width: 64px; min-height: 36px; gap: 5px; padding: 0 10px; font-size: 12px; }
   .room-tabs button.is-empty { min-width: 44px; }
   .room-tabs button.is-empty small { display: none; }

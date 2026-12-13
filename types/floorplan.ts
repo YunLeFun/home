@@ -1,3 +1,4 @@
+import type { FurnitureVariant } from '~/constants/furniture'
 import type { PlanWall, RoomAccent, Scene3DTemplate } from '~/constants/scene3d'
 import type { DevicePlacement, FurnitureKind, HomePoint, HomeRobotRoute, HomeSurface, HomeTemplate } from './home'
 
@@ -28,7 +29,7 @@ export interface CustomFloorplanFurnitureInput {
   w?: number
   d?: number
   h?: number
-  variant?: 'arch' | 'bush' | 'tall'
+  variant?: FurnitureVariant
   rotation?: number
   light?: boolean
   tabletop?: string
@@ -37,6 +38,8 @@ export interface CustomFloorplanFurnitureInput {
 
 export interface CustomFloorplanDocument {
   schemaVersion: 1
+  /** Rectangular drawing with explicit doorways and no automatic appliance staging. */
+  sketch?: boolean
   id: string
   name: string
   description?: string

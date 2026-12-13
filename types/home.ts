@@ -15,6 +15,10 @@ export interface HomeRoom {
   id: string
   name: string
   shortName: string
+  /** Elevation rooms can stop short of the facade to leave a common hall.
+   *  Door offset from the left, opening width and room depth in centimetres. */
+  hallDoor?: { at: number, width: number, depth: number }
+  tiled?: boolean
   x: number
   y: number
   width: number
@@ -106,9 +110,19 @@ export type FurnitureKind =
   | 'moon-gate'
   | 'counter'
   | 'fridge'
+  | 'kitchen-rack'
+  | 'utility-cart'
   | 'dining-table'
   | 'vanity'
   | 'toilet'
+  | 'shower'
+  | 'bathtub'
+  | 'wardrobe'
+  | 'radiator'
+  | 'moving-box'
+  | 'tv-panel'
+  | 'sliding-door'
+  | 'washer'
   | 'bay-seat'
 
 /** A quarter turn about the vertical, in degrees. */

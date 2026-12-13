@@ -8,7 +8,7 @@ import type { FurniturePose, ResolvedHome } from '~/utils/scene3d/layout'
 import type { HomeScene3D, ScreenAnchor } from '~/utils/scene3d/scene'
 import { FURNITURE_CATALOGUE, FURNITURE_KINDS } from '~/constants/furniture'
 import { HOME_DEVICES } from '~/constants/home'
-import { apartmentWallKeys, surfaceIsVisible, wallIsVisible } from '~/utils/scene3d/apartment-walls'
+import { apartmentWallKeys, placedDeviceIsVisible, wallIsVisible } from '~/utils/scene3d/apartment-walls'
 import { FURNITURE_SNAP } from '~/utils/scene3d/layout'
 import HomeSceneWalls from './HomeSceneWalls.vue'
 
@@ -20,6 +20,7 @@ const props = defineProps<{
   selectedFurnitureId?: string | null
   activeRoomId: string | null
   overviewMode: boolean
+  handDrawn?: boolean
   activeDevices: DeviceKind[]
   visuals: Partial<Record<DeviceKind, DeviceVisual>>
   television: TelevisionState
@@ -50,7 +51,30 @@ const emit = defineEmits<{
   failed: []
 }>()
 
-const { phase } = useSceneTime()
+const { phase: clockPhase } = useSceneTime()
+const lighting = shallowRef<'night' | 'day' | null>(null)
+const phase = computed(() => lighting.value ?? (props.handDrawn ? 'day' : clockPhase.value))
+function toggleLighting() {
+  lighting.value = phase.value === 'night' ? 'day' : 'night'
+  scene?.wakeResident()
+}
+const resident = shallowRef(false)
+const loadingGuest = shallowRef(false)
+const failedGuest = shallowRef(false)
+async function toggleGuest() {
+  if (!scene || loadingGuest.value)
+    return
+  failedGuest.value = false
+  loadingGuest.value = true
+  try {
+    await scene.setResident(!resident.value)
+    resident.value = !resident.value
+    try { localStorage.setItem('home:resident', String(resident.value)) }
+    catch { /* Storage may be blocked. */ }
+  }
+  catch { failedGuest.value = true }
+  finally { loadingGuest.value = false }
+}
 const shell = shallowRef<HTMLElement | null>(null)
 const canvas = shallowRef<HTMLCanvasElement | null>(null)
 const ready = shallowRef(false)
@@ -99,8 +123,7 @@ const visibleWalls = computed(() => {
 const televisionVisible = computed(() => {
   const placement = props.placements.find(item => item.deviceId === 'television')
   const surface = template.value.surfaces.find(item => item.id === placement?.surfaceId)
-  return Boolean(surface && (props.overviewMode || surface.roomId === props.activeRoomId)
-    && surfaceIsVisible(template.value, surface, wallVisibility.value))
+  return placedDeviceIsVisible(surface, props.overviewMode ? null : props.activeRoomId)
 })
 const { frameSource, status: televisionStatus, play: retryTelevision, loadedFrame, mediaError } = useSceneTelevision(
   () => props.television,
@@ -505,16 +528,21 @@ onMounted(async () => {
     scene.setFurnitureSelection(props.selectedFurnitureId ?? null)
     scene.setVisuals(props.visuals)
     scene.setRobot(props.robotCleaning, props.robotProgress)
-    scene.setFocus(props.activeRoomId, props.overviewMode && !mobile)
+    scene.setFocus(props.activeRoomId, props.overviewMode && (props.handDrawn || !mobile))
     scene.setSelection(props.selectedDeviceId)
     scene.setEditing(Boolean(props.editMode))
     scene.setInsetRight(insetFor())
+    try {
+      if (localStorage.getItem('home:resident') === 'true')
+        void toggleGuest()
+    }
+    catch { /* The button remains available without storage. */ }
     resizeObserver = new ResizeObserver(([entry]) => {
       if (!entry || !scene)
         return
       const phone = window.innerWidth <= 720
       scene.setMobile(phone)
-      scene.setFocus(props.activeRoomId, props.overviewMode && !phone)
+      scene.setFocus(props.activeRoomId, props.overviewMode && (props.handDrawn || !phone))
       scene.setInsetRight(insetFor())
       scene.resize(entry.contentRect.width, entry.contentRect.height)
     })
@@ -561,7 +589,7 @@ watch(() => [props.robotCleaning, props.robotProgress] as const, ([cleaning, pro
     scene?.setRobot(cleaning, progress)
 })
 watch(() => [props.activeRoomId, props.overviewMode] as const, ([roomId, overview]) => {
-  scene?.setFocus(roomId, overview && window.innerWidth > 720)
+  scene?.setFocus(roomId, overview && (props.handDrawn || window.innerWidth > 720))
   viewMoved.value = false
 })
 watch(() => props.selectedDeviceId, selected => scene?.setSelection(selected))
@@ -580,7 +608,7 @@ watch(phase, value => scene?.setPhase(value))
   <section
     ref="shell"
     class="home-scene3d home-sky"
-    :class="{ 'is-ready': ready, 'is-editing': editMode, 'is-dragging': draggingId || draggingFurniture, 'is-over-furniture': hoveredFurniture }"
+    :class="{ 'is-ready': ready, 'is-drawing': handDrawn, 'is-editing': editMode, 'is-dragging': draggingId || draggingFurniture, 'is-over-furniture': hoveredFurniture }"
     :data-phase="phase"
     aria-label="云之彼端 3D 家园"
   >
@@ -614,6 +642,12 @@ watch(phase, value => scene?.setPhase(value))
           <span class="i-carbon-center-to-fit" /><span>重置视角</span>
         </button>
       </Transition>
+      <button v-if="!editMode" type="button" aria-label="小云入住" :aria-pressed="resident" :disabled="loadingGuest" title="开空调钻被窝，关灯睡觉，扫地时搭便车" @click="toggleGuest">
+        <i class="i-carbon-cloud" />{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}
+      </button>
+      <button v-if="!editMode" type="button" :aria-label="phase === 'night' ? '开灯' : '关灯'" :title="phase === 'night' ? '开灯' : '关灯'" @click="toggleLighting">
+        <i :class="phase === 'night' ? 'i-carbon-asleep' : 'i-carbon-sun'" />
+      </button>
     </div>
     <HomeSceneWalls v-if="visibleWalls" v-model:mode="wallMode" :room-name="wallRoomName" :visible="visibleWalls" @toggle="toggleWall" />
     <div v-if="televisionVisible && televisionStatus !== 'idle'" class="home-scene3d__tv-status">
@@ -1021,8 +1055,9 @@ watch(phase, value => scene?.setPhase(value))
   cursor: pointer;
 }
 .scene-life button:hover { background: var(--brand-glass-sunken); }
+.scene-life button[aria-pressed=true] { background: var(--brand-primary); color: var(--ylf-c-text-on-accent); }
 .scene-life button:focus-visible { outline-offset: -2px; }
-.home-scene3d__reset-view span:first-child { font-size: 16px; }
+.scene-life i, .home-scene3d__reset-view span:first-child { font-size: 16px; }
 @media (max-width: 1120px) {
   .home-scene3d__reset-view span:last-child { display: none; }
 }
@@ -1031,5 +1066,7 @@ watch(phase, value => scene?.setPhase(value))
   .scene-life { inset: 8px 8px auto auto; gap: 2px; padding: 3px; }
   .scene-life button { padding: 0 6px; }
 }
-
+@media (max-width: 720px) {
+  .is-drawing .home-scene3d__hint { display: none; }
+}
 </style>

@@ -287,7 +287,7 @@ export function cataloguePiece(id: string, kind: FurnitureKind, roomId: string, 
 function insideRoom(template: HomeTemplate, roomId: string, bounds: FloorBounds) {
   if (!isPlan(template)) {
     const room = roomBounds(template, roomId)
-    return bounds.x0 >= room.x0 - 0.01 && bounds.x1 <= room.x1 + 0.01 && bounds.z0 >= -0.01 && bounds.z1 <= SCENE3D.depth + 0.01
+    return bounds.x0 >= room.x0 - 0.01 && bounds.x1 <= room.x1 + 0.01 && bounds.z0 >= -0.01 && bounds.z1 <= room.z1 + 0.01
   }
   const room = template.rooms.find(item => item.id === roomId)
   if (!room)

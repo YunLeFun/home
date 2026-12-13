@@ -11,6 +11,7 @@
       "type": "string",
       "description": "Optional JSON Schema URI for editor autocompletion and validation."
     },
+    "sketch": { "type": "boolean", "description": "Hand-drawn plan with explicit openings and unplaced devices." },
     "schemaVersion": {
       "const": 1,
       "description": "Schema version, fixed to 1."
@@ -125,9 +126,19 @@
         "moon-gate",
         "counter",
         "fridge",
+        "kitchen-rack",
+        "utility-cart",
         "dining-table",
         "vanity",
         "toilet",
+        "shower",
+        "bathtub",
+        "wardrobe",
+        "radiator",
+        "moving-box",
+        "tv-panel",
+        "sliding-door",
+        "washer",
         "bay-seat"
       ]
     },
@@ -249,8 +260,8 @@
         "h": { "type": "number", "exclusiveMinimum": 0, "description": "Height override in metres." },
         "variant": {
           "type": "string",
-          "enum": ["arch", "bush", "tall"],
-          "description": "Optional visual variant (arch for window; bush/tall for plant)."
+          "enum": ["arch", "bush", "tall", "denim", "bare", "ink", "mint", "orange", "navy", "dual", "plain", "red", "handheld", "grey", "fitted"],
+          "description": "Optional visual variant for the chosen furniture."
         },
         "rotation": {
           "type": "integer",

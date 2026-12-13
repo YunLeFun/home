@@ -3,13 +3,14 @@ import type { ScenePhase } from '~/composables/scene-time'
 import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/constants/scene3d'
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
+import type { Activity, loadResident } from './resident'
 import type { DeviceModel, DeviceVisual } from './devices'
 import type { PhaseTargets, SceneLamp } from './furniture'
 import type { FurniturePose, FurnitureProblem, ResolvedHome } from './layout'
 import type { FloorBounds, Ray3, TabletopSpec, Vec3 } from './projection'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
-import { createPlacementAtPoint, getPointAlongRoute, getRobotRoute } from '~/utils/home'
-import { apartmentWallKeys, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
+import { createPlacementAtPoint, getPointAlongRoute, getRobotRoute, pointInPolygon } from '~/utils/home'
+import { apartmentWallKeys, followsWall, insideSide, nearFacade, panelDistance, placedDeviceIsVisible, planPanel, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
 import { buildDevice, buildRobotDock } from './devices'
 import { buildFurniture } from './furniture'
 import { EDIT_COLORS, Kit, PALETTE, TONE_COLORS } from './kit'
@@ -46,7 +47,7 @@ interface PhaseLighting {
 
 const PHASE_LIGHTING: Record<ScenePhase, PhaseLighting> = {
   dawn: { hemiSky: '#ffe9dc', hemiGround: '#d9bea6', hemi: 1.15, sun: '#ffd2b4', sunIntensity: 1.9, sky: '#f7b9a6', cloud: '#fff1e6', beam: 0.3, lamp: 0.4 },
-  day: { hemiSky: '#f1f6ff', hemiGround: '#e6d2b3', hemi: 1.35, sun: '#fff3dc', sunIntensity: 2.5, sky: '#9fcbf3', cloud: '#ffffff', beam: 0.34, lamp: 0 },
+  day: { hemiSky: '#f1f6ff', hemiGround: '#e6d2b3', hemi: 1.58, sun: '#fff1dc', sunIntensity: 2.12, sky: '#9fcbf3', cloud: '#ffffff', beam: 0.34, lamp: 0 },
   dusk: { hemiSky: '#ffd9bb', hemiGround: '#c49e86', hemi: 1, sun: '#ffb27a', sunIntensity: 1.7, sky: '#f39a7f', cloud: '#ffe6d3', beam: 0.3, lamp: 0.75 },
   night: { hemiSky: '#8299cc', hemiGround: '#3b3a55', hemi: 0.62, sun: '#a9c2ff', sunIntensity: 0.5, sky: '#162a4a', cloud: '#3b5277', beam: 0.05, lamp: 1 },
 }
@@ -125,18 +126,28 @@ function approach(current: number, target: number, dt: number, rate: number) {
 }
 
 function plankTexture(kit: Kit) {
-  const texture = kit.canvasTexture(512, 64, (context) => {
+  const texture = kit.canvasTexture(512, 512, (context) => {
     const planks = 8
     const width = 512 / planks
     for (let index = 0; index < planks; index++) {
       const shade = [0, 6, -4, 3, -7, 5, -2, 4][index]!
       context.fillStyle = `hsl(34 ${54 + shade / 2}% ${72 + shade / 3}%)`
-      context.fillRect(index * width, 0, width, 64)
-      context.fillStyle = 'rgba(122, 78, 34, 0.18)'
-      context.fillRect(index * width, 0, 2, 64)
-      // A soft grain stroke on each plank.
-      context.fillStyle = 'rgba(122, 78, 34, 0.06)'
-      context.fillRect(index * width + width * 0.35, 0, 3, 64)
+      context.fillRect(index * width, 0, width, 512)
+      context.fillStyle = 'rgba(106, 65, 32, 0.16)'
+      context.fillRect(index * width, 0, 2, 512)
+      for (const y of [0, 256])
+        context.fillRect(index * width, y + (index * 97) % 256, width, 1)
+      // Periodic curves keep the grain continuous across texture repeats.
+      for (let i = 1; i < 15; i++) {
+        context.strokeStyle = i % 3 ? 'rgba(106,65,32,0.078)' : 'rgba(255,245,213,0.19)'
+        context.beginPath()
+        for (let y = 0; y <= 512; y += 4) {
+          const t = y * Math.PI / 256
+          const bend = 2.2 * Math.sin(t + index) + 1.4 * Math.sin(3 * t + i / 4)
+          context.lineTo(index * width + i * 4 + bend, y)
+        }
+        context.stroke()
+      }
     }
   })
   texture.wrapS = THREE.RepeatWrapping
@@ -158,7 +169,7 @@ function tileTexture(kit: Kit, [tile, grout]: readonly [string, string]) {
     context.fillStyle = tile
     for (const x of [0, 64]) {
       for (const y of [0, 64])
-        context.fillRect(x + 2, y + 2, 60, 60)
+        context.fillRect(x + 1, y + 1, 62, 62)
     }
   })
   texture.wrapS = THREE.RepeatWrapping
@@ -194,11 +205,14 @@ export class HomeScene3D {
   private templateKit = new Kit()
   private furnitureRoot = new THREE.Group()
   private furnitureKit = new Kit()
+  private duvets = new Map<string, (amount: number) => void>()
   private furnitureObjects = new Map<string, THREE.Object3D>()
   private wallObjects = new Map<string, { object: THREE.Group, panel: WallPanel }>()
   private wallMode: WallMode = 'auto'
   private manualWalls: WallVisibility = {}
   private wallVisibility: WallVisibility = {}
+  private wallCamera = new THREE.Vector3(Number.NaN, 0, 0)
+  private surfaceWalls = new Map<string, string>()
   private wallSightlines: Vec3[] = []
   private overlayKit = new Kit()
   private deviceKit = new Kit()
@@ -234,6 +248,11 @@ export class HomeScene3D {
   private selected: DeviceKind | null = null
   private hovered: DeviceKind | null = null
   private insetRight = 0
+  private resident?: Awaited<ReturnType<typeof loadResident>>
+  private showResident = false
+  private cooling = false
+  private lightOff = false
+  private lampOn = false
   private robot = { cleaning: false, progress: 0, at: 0 }
 
   private pose: CameraPose = { x: 0, y: 1.3, z: 1.8, distance: 20, shift: 0 }
@@ -273,7 +292,8 @@ export class HomeScene3D {
     this.sun.shadow.mapSize.set(options.mobile ? 1024 : 2048, options.mobile ? 1024 : 2048)
     Object.assign(this.sun.shadow.camera, { left: -10, right: 10, top: 7, bottom: -6, near: 1, far: 40 })
     this.sun.shadow.bias = -0.0004
-    this.sun.shadow.normalBias = 0.025
+    this.sun.shadow.normalBias = 0.018
+    this.sun.shadow.radius = options.mobile ? 2 : 3.5
     this.scene.add(this.hemi, this.sun, this.sun.target, this.templateRoot, this.furnitureRoot, this.deviceRoot, this.editRoot)
     this.editRoot.visible = false
 
@@ -342,7 +362,7 @@ export class HomeScene3D {
     for (const beam of this.phaseTargets.beams)
       beam.opacity = lighting.beam
     for (const lamp of this.lamps) {
-      lamp.light.intensity = lamp.intensity * lighting.lamp
+      lamp.light.intensity = lamp.intensity * Math.max(lamp.minimum ?? 0, lighting.lamp)
       lamp.shade.emissiveIntensity = lighting.lamp * 0.9
     }
     this.current = lighting
@@ -420,6 +440,7 @@ export class HomeScene3D {
       this.drag = null
       this.templateRoot.clear()
       this.wallObjects.clear()
+      this.surfaceWalls.clear()
       this.wallVisibility = {}
       this.templateKit.dispose()
       this.templateKit = new Kit()
@@ -427,6 +448,7 @@ export class HomeScene3D {
         this.buildPlanShell(template, spec.plan)
       else
         this.buildShell(template)
+      this.updateRoomClip()
       this.updateWallSightlines()
       this.sun.target.position.set(0, 0, isPlan(template) ? 0 : 1.6)
     }
@@ -449,15 +471,35 @@ export class HomeScene3D {
     this.furnitureKit.dispose()
     this.furnitureKit = new Kit()
     this.furnitureObjects.clear()
+    this.duvets.clear()
     this.lamps = []
     this.ticks = []
     const ceiling = isPlan(template) ? PLAN3D.height : SCENE3D.height
+    const kit = this.furnitureKit
+    const contact = kit.track(new THREE.MeshBasicMaterial({
+      map: fadeTexture(kit, 'rgba(47, 31, 37, 0.41)', 'rgba(47, 31, 37, 0)', true),
+      transparent: true,
+      depthWrite: false,
+    }))
     const movable = new Set(furniture.filter(isMovableFurniture).map(item => item.id))
     for (const item of furniture) {
       const built = buildFurniture(this.furnitureKit, item, this.phaseTargets, ceiling)
+      if (!item.y && !item.on && item.w && item.d && !['window', 'sliding-door', 'rug', 'shower'].includes(item.kind)) {
+        const shade = new THREE.Mesh(kit.plane(item.w * 1.55 + 0.2, item.d * 1.55 + 0.2), contact)
+        shade.name = 'ground-shadow'
+        shade.position.y = 0.009
+        shade.rotation.x = -Math.PI / 2
+        shade.raycast = () => {}
+        built.object.add(shade)
+      }
       built.object.position.set(item.x, item.y ?? 0, item.z ?? 0)
       built.object.rotation.y = THREE.MathUtils.degToRad(item.rotation ?? 0)
       built.object.userData.roomId = item.roomId
+      if (followsWall(item)) {
+        built.object.userData.wallKey = isPlan(template)
+          ? this.nearestPlanWall(item.x, item.z ?? 0)
+          : apartmentWallKeys(template, item.roomId)?.back
+      }
       // A lamp on a console picks the console.
       const owner = item.on ?? item.id
       if (movable.has(owner))
@@ -465,6 +507,8 @@ export class HomeScene3D {
       built.object.userData.flat = item.kind === 'rug'
       this.furnitureRoot.add(built.object)
       this.furnitureObjects.set(item.id, built.object)
+      if (built.tuck)
+        this.duvets.set(item.id, built.tuck)
       if (built.lamp)
         this.lamps.push(built.lamp)
       if (built.tick)
@@ -478,52 +522,137 @@ export class HomeScene3D {
   setWallVisibility(mode: WallMode, manual: WallVisibility) {
     this.wallMode = mode
     this.manualWalls = manual
+    this.updateWallVisibility(true)
     this.invalidate()
   }
 
+  private nearestPlanWall(x: number, z: number) {
+    let nearest: string | undefined
+    let distance = 0.25
+    for (const [key, { panel }] of this.wallObjects) {
+      const gap = panelDistance(panel, x, z)
+      if (gap < distance) {
+        nearest = key
+        distance = gap
+      }
+    }
+    return nearest
+  }
+
+  /** Cut the neighbouring rooms out of a close-up, including the foreground furniture. */
+  private updateRoomClip() {
+    for (const child of this.templateRoot.children) {
+      if (child.userData.plinth || child.userData.planFloor)
+        child.visible = !this.roomView || child.userData.roomId === this.focusRoomId
+    }
+    const template = this.template
+    if (!template || !this.roomView) {
+      this.renderer.clippingPlanes = []
+      return
+    }
+    const { x0, x1, z0, z1 } = roomBounds(template, this.focusRoomId)
+    const edge = PLAN3D.wall / 2 + 0.016
+    this.renderer.clippingPlanes = [
+      new THREE.Plane(new THREE.Vector3(1, 0, 0), edge - x0),
+      new THREE.Plane(new THREE.Vector3(-1, 0, 0), x1 + edge),
+      new THREE.Plane(new THREE.Vector3(0, 0, 1), edge - z0),
+      new THREE.Plane(new THREE.Vector3(0, 0, -1), z1 + edge),
+    ]
+  }
+
+  private visibleSurface(surface: HomeSurface) {
+    return (!this.roomView || surface.roomId === this.focusRoomId)
+      && (!this.template || surfaceIsVisible(this.template, surface, this.wallVisibility))
+  }
+
   private updateWallSightlines() {
-    if (!this.template || !this.wallObjects.size) {
+    this.wallCamera.x = Number.NaN
+    const template = this.template
+    if (!template || !this.wallObjects.size) {
       this.wallSightlines = []
       return
     }
-    this.wallSightlines = this.template.rooms
+    if (isPlan(template)) {
+      const centres = template.rooms.filter(room => !this.roomView || room.id === this.focusRoomId).map(room => ({
+        x: planX(room.x + room.width / 2, template.width),
+        z: planZ(room.y + room.height / 2, template.height),
+      }))
+      for (const { panel } of this.wallObjects.values())
+        panel.inside = insideSide(panel, centres)
+    }
+    this.wallSightlines = template.rooms
       .filter(room => this.overview || !this.focusRoomId || room.id === this.focusRoomId)
-      .map((room) => {
-        const { x0, x1, z0, z1 } = roomBounds(this.template!, room.id)
-        return { x: (x0 + x1) / 2, y: 0.95, z: (z0 + z1) / 2 }
+      .flatMap((room) => {
+        const { x0, x1, z0, z1 } = roomBounds(template, room.id)
+        const centre = { x: (x0 + x1) / 2, y: 0.95, z: (z0 + z1) / 2 }
+        // A centre ray alone misses the near wall at steep viewing angles.
+        if (isPlan(template)) {
+          const outline = this.templateSpec?.plan?.outlines?.[room.id]
+          const samples: Vec3[] = []
+          const dx = Math.min(0.35, (x1 - x0) / 4)
+          const dz = Math.min(0.35, (z1 - z0) / 4)
+          for (const x of [x0 + dx, centre.x, x1 - dx]) {
+            for (const z of [z0 + dz, centre.z, z1 - dz]) {
+              if (!outline || pointInPolygon({ x: x / PLAN3D.scale + template.width / 2, y: z / PLAN3D.scale + template.height / 2 }, outline))
+                samples.push({ x, y: 0.65, z })
+            }
+          }
+          return samples.length ? samples : [centre]
+        }
+        // A narrow wet room can have a clear centre while its fixtures are
+        // behind a divider. Keep the fittings at either end in view too.
+        return room.tiled
+          ? [centre, { x: x0 + 0.24, y: 0.80, z: 0.3 }, { x: x1 - 0.24, y: 0.8, z: 0.3 }]
+          : [centre]
       })
   }
 
   private updateWallVisibility(force = false) {
     if (!this.home || !this.wallObjects.size)
       return false
+    if (!force && this.wallCamera.equals(this.camera.position))
+      return false
+    this.wallCamera.copy(this.camera.position)
+    const yaw = this.baseYaw + this.orbit.yaw
+    const direction = { x: Math.sin(yaw), z: Math.cos(yaw) }
+    const auto = this.wallMode === 'auto' || isPlan(this.home.template)
     let updated: Record<string, boolean | undefined> | undefined
     for (const [key, { panel }] of this.wallObjects) {
-      const visible = this.wallMode === 'auto'
-        ? !this.wallSightlines.some(target => wallBlocksView(panel, this.camera.position, target, this.wallVisibility[key] === false))
+      const hidden = this.wallVisibility[key] === false
+      const visible = auto
+        ? !nearFacade(panel, direction, hidden) && !this.wallSightlines.some(target => wallBlocksView(panel, this.camera.position, target, hidden))
         : wallIsVisible(key, this.manualWalls)
       if (visible !== this.wallVisibility[key])
         (updated ??= { ...this.wallVisibility })[key] = visible
     }
     if (!updated && !force)
       return false
-    if (updated)
+    if (updated) {
+      for (const [id, key] of this.surfaceWalls)
+        updated[`surface-${id}`] = updated[key]
       this.wallVisibility = updated
-    for (const [key, { object }] of this.wallObjects)
-      object.visible = wallIsVisible(key, this.wallVisibility)
-    for (const { id, kind, roomId } of this.home.furniture) {
-      if (kind === 'window' || kind === 'clock' || kind === 'shelf') {
-        const key = apartmentWallKeys(this.home.template, roomId)?.back
-        const object = this.furnitureObjects.get(id)
-        if (key && object)
-          object.visible = wallIsVisible(key, this.wallVisibility)
+    }
+    for (const [key, { object, panel }] of this.wallObjects) {
+      const visible = wallIsVisible(key, this.wallVisibility)
+      // Leave a low floor outline so adjoining rooms and door gaps stay legible.
+      const sill = panel.tangent ? 0.16 : object.userData.partition ? 0.55 : 0
+      const cut = !visible && auto && sill > 0
+      object.visible = visible || cut
+      object.scale.y = cut ? sill / panel.height : 1
+      if (panel.tangent) {
+        for (const child of object.children) {
+          if (child.userData.lintel)
+            child.visible = visible
+        }
       }
     }
-    if (updated) {
-      if (!force)
-        this.layoutDevices()
-      this.options.onWallVisibilityChange?.(this.wallVisibility)
+    for (const object of this.furnitureObjects.values()) {
+      const key = object.userData.wallKey
+      object.visible = (!this.roomView || object.userData.roomId === this.focusRoomId)
+        && (!key || wallIsVisible(key, this.wallVisibility))
     }
+    if (updated)
+      this.options.onWallVisibilityChange?.(this.wallVisibility)
     return true
   }
 
@@ -533,6 +662,35 @@ export class HomeScene3D {
     if (key)
       this.wallObjects.set(key, { object: group, panel })
     return group
+  }
+
+  /** Keep the low section visible. The upper wall and sliding door lift
+   * away with the facade, exposing the fittings from the front. */
+  private buildHallWall(facade: THREE.Group, x0: number, x1: number, door: { at: number, width: number, depth: number }, paint: THREE.Material, trim: THREE.Material) {
+    const kit = this.templateKit
+    const start = x0 + door.at / 100
+    const end = start + door.width / 100
+    const z = door.depth / 100
+    const cut = 0.45
+    const top = SCENE3D.height
+    const oak = kit.material(PALETTE.wood)
+    for (const [a, b] of [[x0, start], [end, x1]] as const) {
+      this.templateRoot.add(
+        kit.mesh(kit.roundedBox(b - a, cut, 0.12, 0.012), paint, (a + b) / 2, cut / 2, z),
+        kit.mesh(kit.roundedBox(b - a, 0.035, 0.15, 0.01), trim, (a + b) / 2, cut, z),
+      )
+      facade.add(kit.mesh(kit.roundedBox(b - a, top - cut, 0.12, 0.012), paint, (a + b) / 2, (cut + top) / 2, z))
+    }
+    for (const jamb of [start, end]) {
+      this.templateRoot.add(kit.mesh(kit.roundedBox(0.04, cut + 0.03, 0.16, 0.008), oak, jamb, cut / 2, z))
+      facade.add(kit.mesh(kit.roundedBox(0.04, 2.12 - cut, 0.16, 0.008), oak, jamb, (2.12 + cut) / 2, z))
+    }
+    this.templateRoot.add(kit.mesh(kit.roundedBox(end - start, 0.014, 0.14, 0.005), oak, (start + end) / 2, 0.007, z))
+    facade.add(
+      kit.mesh(kit.roundedBox(end - start, top - 2.12, 0.12, 0.012), paint, (start + end) / 2, (top + 2.12) / 2, z),
+      kit.mesh(kit.roundedBox(end - start + 0.06, 2.1, 0.045, 0.01), kit.material(PALETTE.woodLight), (start + end) / 2, 1.06, z - 0.11),
+      kit.mesh(kit.roundedBox(0.025, 0.26, 0.025, 0.01), kit.material(PALETTE.ink), start + 0.065, 1, z - 0.14),
+    )
   }
 
   private buildShell(template: HomeTemplate) {
@@ -570,32 +728,68 @@ export class HomeScene3D {
       const width = x1 - x0
       const color = accentColor[accents[room.id] ?? 'warm']
       const keys = apartmentWallKeys(template, room.id)
-      const backGroup = this.wallGroup(keys?.back, { axis: 'z', position: 0, start: x0, end: x1, height })
+      const backGroup = this.wallGroup(keys?.back, { axis: 'z', inside: 1, position: 0, start: x0, end: x1, height })
+      const roomDepth = roomBounds(template, room.id).z1
+      if (room.tiled) {
+        const tile = tileTexture(kit, TILE_COLORS[accents[room.id] ?? 'warm'])
+        tile.repeat.set(width / 1.2, roomDepth / 1.2)
+        const surface = kit.mesh(kit.plane(width, roomDepth), kit.material('#ffffff', { map: tile, roughness: 0.48 }), (x0 + x1) / 2, 0.003, roomDepth / 2, false)
+        surface.rotation.x = -Math.PI / 2
+        surface.userData.roomId = room.id
+        this.templateRoot.add(surface)
+      }
       const panel = kit.custom(`wall:${width}`, () => new THREE.BoxGeometry(width, height, wall))
       const paint = kit.material(color, { roughness: 0.92 })
       const back = kit.mesh(panel, paint, (x0 + x1) / 2, height / 2, -wall / 2)
+      if (room.hallDoor && room.tiled) {
+        const tile = tileTexture(kit, ['#cde5e7', '#e8f0ef'])
+        tile.repeat.set(width / 0.72, height / 1.06)
+        back.material = kit.material('#ffffff', { map: tile, roughness: 0.4 })
+        const lamp = kit.material('#fff6db', { emissive: '#ffebba', emissiveIntensity: 1.6 })
+        backGroup.add(kit.mesh(kit.roundedBox(0.64, 0.055, 0.12, 0.025), lamp, x0 + 0.55, 2.07, 0.06, false))
+      }
       back.castShadow = false
       back.userData.roomId = room.id
       backGroup.add(back)
       backGroup.add(kit.mesh(kit.roundedBox(width, 0.1, 0.03, 0.012), trim, (x0 + x1) / 2, 0.05, 0.015, false))
       backGroup.add(kit.mesh(kit.roundedBox(width + 0.02, 0.06, wall + 0.04, 0.02), trim, (x0 + x1) / 2, height + 0.03, -wall / 2, false))
       if (keys) {
-        const frontGroup = this.wallGroup(keys.front, { axis: 'z', position: depth, start: x0, end: x1, height })
+        const frontGroup = this.wallGroup(keys.front, { axis: 'z', inside: -1, position: depth, start: x0, end: x1, height })
+        if (room.hallDoor)
+          this.buildHallWall(frontGroup, x0, x1, room.hallDoor, paint, trim)
         const z = depth + wall / 2
-        const front = kit.mesh(panel, paint, (x0 + x1) / 2, height / 2, z)
-        frontGroup.add(front, kit.mesh(kit.roundedBox(width + 0.02, 0.06, wall + 0.04, 0.02), trim, (x0 + x1) / 2, height + 0.03, z, false))
+        if (room.id === 'living-room') {
+          // The entry opens into the dining end of the living room.
+          const doorX = worldX(147, template.width)
+          const a = doorX - 0.47
+          const b = doorX + 0.47
+          for (const [start, end] of [[x0, a], [b, x1]] as const)
+            frontGroup.add(kit.mesh(kit.roundedBox(end - start, height, wall, 0.008), paint, (start + end) / 2, height / 2, z))
+          frontGroup.add(
+            kit.mesh(kit.roundedBox(b - a, height - 2.16, wall, 0.008), paint, doorX, (height + 2.16) / 2, z),
+            kit.mesh(kit.roundedBox(0.92, 2.14, 0.09, 0.012), kit.material(PALETTE.wood), doorX, 1.07, z),
+            kit.mesh(kit.roundedBox(0.16, 0.035, 0.16, 0.01), kit.material(PALETTE.ink), doorX + 0.31, 1.06, z),
+          )
+        }
+        else {
+          frontGroup.add(kit.mesh(panel, paint, (x0 + x1) / 2, height / 2, z))
+        }
+        frontGroup.add(kit.mesh(kit.roundedBox(width + 0.02, 0.06, wall + 0.04, 0.02), trim, (x0 + x1) / 2, height + 0.03, z, false))
       }
       if (index > 0) {
-        const partition = this.wallGroup(keys?.left, { axis: 'x', position: x0, start: 0, end: depth, height })
-        const divider = kit.mesh(kit.custom(`divider:${depth}`, () => new THREE.BoxGeometry(0.12, height, depth)), kit.material(PALETTE.wallWarm, { roughness: 0.92 }), x0, height / 2, depth / 2)
-        partition.add(divider, kit.mesh(kit.roundedBox(0.16, 0.06, depth + 0.02, 0.02), trim, x0, height + 0.03, depth / 2, false))
+        const length = Math.min(roomDepth, roomBounds(template, template.rooms[index - 1]!.id).z1)
+        const partition = this.wallGroup(keys?.left, { axis: 'x', position: x0, start: 0, end: length, height })
+        const divider = kit.mesh(kit.custom(`divider:${length}`, () => new THREE.BoxGeometry(0.12, height, length)), kit.material(PALETTE.wallWarm, { roughness: 0.92 }), x0, height / 2, length / 2)
+        partition.userData.partition = true
+        divider.castShadow = false
+        partition.add(divider, kit.mesh(kit.roundedBox(0.16, 0.06, length + 0.02, 0.02), trim, x0, height + 0.03, length / 2, false))
       }
     })
     const leftKey = apartmentWallKeys(template, template.rooms[0]?.id ?? null)?.left
     const rightKey = apartmentWallKeys(template, template.rooms.at(-1)?.id ?? null)?.right
     for (const [edge, offset, key] of [[left, -wall / 2, leftKey], [right, wall / 2, rightKey]] as const) {
       const x = edge + offset
-      const group = this.wallGroup(key, { axis: 'x', position: edge, start: 0, end: depth, height })
+      const group = this.wallGroup(key, { axis: 'x', inside: edge === left ? 1 : -1, position: edge, start: 0, end: depth, height })
       const side = kit.mesh(kit.custom(`side:${depth}`, () => new THREE.BoxGeometry(wall, height, depth + wall)), kit.material(PALETTE.wallWarm, { roughness: 0.92 }), x, height / 2, depth / 2 - wall / 2)
       group.add(side, kit.mesh(kit.roundedBox(wall + 0.04, 0.06, depth + wall + 0.02, 0.02), trim, x, height + 0.03, depth / 2 - wall / 2, false))
     }
@@ -615,8 +809,11 @@ export class HomeScene3D {
 
     const plinthWidth = width + 0.6
     const plinthDepth = depth + 0.6
-    this.templateRoot.add(kit.mesh(kit.roundedBox(plinthWidth, 0.34, plinthDepth, 0.14), kit.material(PALETTE.plinth, { roughness: 0.7 }), 0, -0.33, 0))
-    this.templateRoot.add(kit.mesh(kit.roundedBox(plinthWidth + 0.04, 0.05, plinthDepth + 0.04, 0.025), kit.material(PALETTE.plinthEdge, { roughness: 0.7 }), 0, -0.48, 0, false))
+    const base = new THREE.Group()
+    base.userData.plinth = true
+    this.templateRoot.add(base)
+    base.add(kit.mesh(kit.roundedBox(plinthWidth, 0.34, plinthDepth, 0.14), kit.material(PALETTE.plinth, { roughness: 0.7 }), 0, -0.33, 0))
+    base.add(kit.mesh(kit.roundedBox(plinthWidth + 0.04, 0.05, plinthDepth + 0.04, 0.025), kit.material(PALETTE.plinthEdge, { roughness: 0.7 }), 0, -0.48, 0, false))
     const shadow = new THREE.Mesh(kit.plane(plinthWidth + 3, plinthDepth + 3), kit.track(new THREE.MeshBasicMaterial({
       map: fadeTexture(kit, 'rgba(30, 50, 80, 0.32)', 'rgba(30, 50, 80, 0)', true),
       transparent: true,
@@ -624,7 +821,7 @@ export class HomeScene3D {
     })))
     shadow.rotation.x = -Math.PI / 2
     shadow.position.set(0.3, -0.52, 0.3)
-    this.templateRoot.add(shadow)
+    base.add(shadow)
 
     // Floors: planks, or tiles in the wet rooms. Texture coordinates are in metres.
     const planks = plankTexture(kit)
@@ -650,6 +847,7 @@ export class HomeScene3D {
       })
       const floor = kit.mesh(geometry, material)
       floor.castShadow = false
+      floor.userData.planFloor = true
       if (roomId)
         floor.userData.roomId = roomId
       this.templateRoot.add(floor)
@@ -667,13 +865,22 @@ export class HomeScene3D {
 
     for (const wall of plan.walls)
       this.buildPlanWall(wall, toWorld)
+    for (const surface of template.surfaces) {
+      if (surface.kind !== 'wall' || !surface.run)
+        continue
+      const middle = toWorld(surface.run[0]).lerp(toWorld(surface.run[1]), 0.5)
+      const key = this.nearestPlanWall(middle.x, middle.y)
+      if (key)
+        this.surfaceWalls.set(surface.id, key)
+    }
   }
 
   private buildPlanWall(wall: PlanWall, toWorld: (point: HomePoint) => THREE.Vector2) {
     const kit = this.templateKit
     const kind = wall.height ?? 'full'
     const thickness: number = PLAN3D.wall
-    const height = kind === 'full' ? PLAN3D.height : kind === 'cut' ? PLAN3D.cutHeight : 0.08
+    // A cut facade becomes the far wall after a half-turn. Keep its full geometry.
+    const height = PLAN3D.height
     const paint = kit.material(PALETTE.wallWarm, { roughness: 0.92 })
     // Cut walls show their section, like a drawing.
     const cap = kind === 'cut' ? kit.material(PALETTE.plinthEdge, { roughness: 0.7 }) : kit.material(PALETTE.trim, { roughness: 0.6 })
@@ -685,13 +892,18 @@ export class HomeScene3D {
     points.slice(1).forEach((end, index) => {
       const start = points[index]!
       const length = start.distanceTo(end)
+      if (length < 1e-6)
+        return
+      const group = kind === 'rail'
+        ? this.templateRoot
+        : this.wallGroup(`plan-${this.wallObjects.size}`, planPanel(start, end, height))
       const angle = Math.atan2(end.y - start.y, end.x - start.x)
       const piece = (from: number, to: number, y0: number, y1: number, material: THREE.Material, depth = thickness) => {
         const along = (from + to) / 2
         const mesh = kit.mesh(kit.custom(`plan-wall:${(to - from).toFixed(3)}:${(y1 - y0).toFixed(3)}:${depth}`, () => new THREE.BoxGeometry(to - from, y1 - y0, depth)), material)
         mesh.position.set(start.x + Math.cos(angle) * along, (y0 + y1) / 2, start.y + Math.sin(angle) * along)
         mesh.rotation.y = -angle
-        this.templateRoot.add(mesh)
+        group.add(mesh)
         return mesh
       }
       // Solid stretches between the door gaps; the outer ends reach over the corners.
@@ -705,8 +917,8 @@ export class HomeScene3D {
       for (const [a, b] of gaps) {
         if (a > cursor)
           solids.push([cursor, a])
-        if (kind === 'full')
-          piece(Math.max(0, a), Math.min(length, b), doorHeight, height, paint)
+        if (kind !== 'rail')
+          piece(Math.max(0, a), Math.min(length, b), doorHeight, height, paint).userData.lintel = true
         cursor = Math.max(cursor, b)
       }
       if (cursor < last)
@@ -803,7 +1015,7 @@ export class HomeScene3D {
       if (placement.deviceId === drag?.deviceId && (drag.placement || drag.position))
         continue
       const surface = template.surfaces.find(item => item.id === placement.surfaceId)
-      if (!surface || !surfaceIsVisible(template, surface, this.wallVisibility))
+      if (!placedDeviceIsVisible(surface, this.roomView ? this.focusRoomId : null))
         continue
       const projected = projectPlacement(template, placement, tabletops)
       if (!projected)
@@ -891,7 +1103,7 @@ export class HomeScene3D {
     const pulse = focus && !this.options.reducedMotion ? (Math.sin(time * 3.6) + 1) / 2 : 0
     for (const overlay of this.surfaceOverlays) {
       overlay.object.visible = (!focus || overlay.surface.accepts.includes(focus))
-        && (!this.template || surfaceIsVisible(this.template, overlay.surface, this.wallVisibility))
+        && this.visibleSurface(overlay.surface)
       overlay.fill.opacity = focus ? 0.16 + pulse * 0.14 : 0.1
       overlay.edge.opacity = focus ? 0.9 : 0.5
     }
@@ -945,7 +1157,7 @@ export class HomeScene3D {
     const template = this.template
     if (!template)
       return null
-    const hit = findSurfaceAlongRay(template, deviceId, this.rayAt(x, y), this.tabletops, surface => surfaceIsVisible(template, surface, this.wallVisibility))
+    const hit = findSurfaceAlongRay(template, deviceId, this.rayAt(x, y), this.tabletops, surface => this.visibleSurface(surface))
     return hit && { surfaceId: hit.surface.id, point: hit.point }
   }
 
@@ -964,7 +1176,7 @@ export class HomeScene3D {
     if (!template)
       return { target: null, valid: false }
     const tabletops = this.tabletops
-    const hit = findSurfaceAlongRay(template, deviceId, this.rayAt(x, y), tabletops, surface => surfaceIsVisible(template, surface, this.wallVisibility))
+    const hit = findSurfaceAlongRay(template, deviceId, this.rayAt(x, y), tabletops, surface => this.visibleSurface(surface))
     const rotation = this.placements.find(item => item.deviceId === deviceId)?.rotation ?? 0
     const placement = hit ? createPlacementAtPoint(template, deviceId, hit.point, this.placements, rotation, hit.surface.id) : null
     this.drag = {
@@ -1102,7 +1314,51 @@ export class HomeScene3D {
   }
 
   /** Show each device's state. */
+  wakeResident() {
+    this.lightOff = false
+  }
+
+  async setResident(show: boolean) {
+    this.showResident = show
+    if (show && !this.resident) {
+      const { loadResident } = await import('./resident')
+      const guest = await loadResident()
+      if (this.disposed || this.resident) {
+        guest.dispose()
+        return
+      }
+      this.resident = guest
+      this.scene.add(guest.root)
+    }
+    this.invalidate()
+  }
+
+  private stepResident(time: number) {
+    const guest = this.resident
+    if (!guest)
+      return
+    for (const tuck of this.duvets.values())
+      tuck(0)
+    if (!this.showResident || this.editing || !this.home) {
+      guest.root.visible = false
+      return
+    }
+    const vacuum = this.devices.get('robot-vacuum')?.holder
+    const ride = this.robot.cleaning && vacuum?.visible && this.robot.progress < 0.32
+    const sleep = this.lightOff || (this.phase === 'night')
+    const state: Activity = sleep ? 'sleep' : ride ? 'ride' : this.cooling ? 'warm' : 'awake'
+    const template = this.home.template
+    const room = (!this.overview && this.focusRoomId) || template.defaultRoomId || template.rooms[0]!.id
+    guest.update(this.home, room, state, vacuum, this.options.reducedMotion ? 0 : time, this.basePitch, this.duvets)
+  }
+
   setVisuals(visuals: Partial<Record<DeviceKind, DeviceVisual>>) {
+    this.cooling = Boolean(visuals['air-conditioner']?.active)
+    const nextLamp = Boolean(visuals['night-light']?.active)
+    if (nextLamp !== this.lampOn) {
+      this.lightOff = !nextLamp
+      this.lampOn = nextLamp
+    }
     for (const [kind, visual] of Object.entries(visuals) as Array<[DeviceKind, DeviceVisual]>)
       this.entry(kind).model.setVisual(visual)
     this.invalidate()
@@ -1227,9 +1483,17 @@ export class HomeScene3D {
   setFocus(roomId: string | null, overview: boolean) {
     if (roomId === this.focusRoomId && overview === this.overview)
       return
+    const yaw = this.baseYaw
+    const pitch = this.basePitch
     this.focusRoomId = roomId
     this.overview = overview
+    // Start the transition at the previous bearing even if the new room faces another way.
+    this.orbit.yaw += yaw - this.baseYaw
+    this.orbit.pitch += pitch - this.basePitch
+    this.updateRoomClip()
     this.updateWallSightlines()
+    this.updateWallVisibility(true)
+    this.layoutDevices()
     this.resetView()
   }
 
@@ -1269,15 +1533,11 @@ export class HomeScene3D {
   /** Turn the diorama, from a pointer drag in CSS pixels. */
   rotateBy(dx: number, dy: number) {
     const yaw = this.orbit.targetYaw - dx * 0.0045
-    if (this.template?.id === 'cloud-apartment') {
-      const turn = 2 * Math.PI
-      const offset = Math.trunc(yaw / turn) * turn
-      this.orbit.targetYaw = yaw - offset
-      this.orbit.yaw -= offset
-    }
-    else {
-      this.orbit.targetYaw = THREE.MathUtils.clamp(yaw, -0.85, 0.85)
-    }
+    // Shift both ends of the easing interval together across each revolution.
+    const turn = 2 * Math.PI
+    const offset = Math.trunc(yaw / turn) * turn
+    this.orbit.targetYaw = yaw - offset
+    this.orbit.yaw -= offset
     this.orbit.targetPitch = THREE.MathUtils.clamp(this.orbit.targetPitch + dy * 0.003, -0.24, 0.42)
     this.invalidate()
   }
@@ -1324,8 +1584,14 @@ export class HomeScene3D {
     this.reframe(false)
   }
 
+  private get roomView() {
+    return !this.overview && this.focusRoomId ? this.templateSpec?.roomViews?.[this.focusRoomId] : undefined
+  }
+
   /** Camera elevation for the template and screen. */
   private get basePitch() {
+    if (this.roomView)
+      return this.roomView.pitch
     if (this.template && isPlan(this.template))
       return this.options.mobile ? PLAN_MOBILE_PITCH : PLAN_PITCH
     return this.options.mobile ? MOBILE_PITCH : BASE_PITCH
@@ -1333,6 +1599,8 @@ export class HomeScene3D {
 
   /** Camera turn for the template. */
   private get baseYaw() {
+    if (this.roomView)
+      return this.roomView.yaw
     return this.template && isPlan(this.template) ? PLAN_YAW : 0
   }
 
@@ -1360,22 +1628,23 @@ export class HomeScene3D {
 
   /** Frame an area of a floor plan, seen from above and a little to the west. */
   private framePlan(bounds: FloorBounds, aspect: number, tan: number, usable: number): CameraPose {
-    const margin = this.overview ? 0.7 : this.options.mobile ? 0.8 : 1.8
+    const margin = this.roomView?.margin ?? (this.overview ? 0.7 : this.options.mobile ? 0.8 : 1.8)
     const pitch = this.basePitch
     const yaw = this.baseYaw
     // The footprint as the turned camera sees it.
     const spanX = bounds.x1 - bounds.x0 + margin
     const spanZ = bounds.z1 - bounds.z0 + margin
-    const turn = Math.abs(yaw)
-    const across = spanX * Math.cos(turn) + spanZ * Math.sin(turn)
-    const along = spanX * Math.sin(turn) + spanZ * Math.cos(turn)
+    const cos = Math.abs(Math.cos(yaw))
+    const sin = Math.abs(Math.sin(yaw))
+    const across = spanX * cos + spanZ * sin
+    const along = spanX * sin + spanZ * cos
     const visibleHeight = along * Math.sin(pitch) + PLAN3D.height * Math.cos(pitch)
     const distance = Math.max(across / 2 / (tan * aspect * usable), visibleHeight / 2 / tan) + along * 0.2
     return {
       x: (bounds.x0 + bounds.x1) / 2,
-      y: 0.4,
-      z: (bounds.z0 + bounds.z1) / 2 + 0.15,
-      distance,
+      y: this.roomView?.height ?? (this.overview ? 1.15 : 0.6),
+      z: (bounds.z0 + bounds.z1) / 2 + (this.roomView ? 0 : 0.15),
+      distance: this.overview && !this.options.mobile ? distance * 1.09 : distance,
       shift: this.insetRight / 2,
     }
   }
@@ -1483,7 +1752,7 @@ export class HomeScene3D {
     const video = this.televisionTexture?.image as HTMLVideoElement | undefined
     busy = busy || Boolean(video && !video.requestVideoFrameCallback && !video.paused)
     const pulsing = this.editing && Boolean(this.drag ?? this.selected)
-    const ambient = !this.options.reducedMotion && (this.ticks.length > 0 || pulsing)
+    const ambient = !this.options.reducedMotion && (this.ticks.length > 0 || pulsing || (this.showResident && !!this.resident))
     // Ambient motion alone runs at a calmer 30 fps.
     if (busy || wallsChanged || !ambient || now - this.lastRender > 32) {
       if (ambient) {
@@ -1492,6 +1761,7 @@ export class HomeScene3D {
       }
       if (this.editing)
         this.styleSurfaceOverlays(time)
+      this.stepResident(time)
       this.renderer.render(this.scene, this.camera)
       this.lastRender = now
       this.project()
@@ -1537,7 +1807,8 @@ export class HomeScene3D {
     const pointer = new THREE.Vector2(x / this.width * 2 - 1, -(y / this.height) * 2 + 1)
     this.raycaster.setFromCamera(pointer, this.camera)
     // Raycasting ignores visibility; skip devices hidden because they are not placed.
-    const first = this.raycaster.intersectObjects([this.deviceRoot, this.furnitureRoot, this.templateRoot], true).find(item => isShown(item.object))
+    const first = this.raycaster.intersectObjects([this.deviceRoot, this.furnitureRoot, this.templateRoot], true).find(item => isShown(item.object)
+      && this.renderer.clippingPlanes.every(plane => plane.distanceToPoint(item.point) >= 0))
     if (!first || !this.template)
       return { deviceId: null, furnitureId: null, roomId: null }
     const owner = (object: THREE.Object3D) => {
@@ -1576,6 +1847,7 @@ export class HomeScene3D {
     for (const child of this.footprint.children)
       (child as THREE.Mesh).geometry.dispose()
     this.deviceKit.dispose()
+    this.resident?.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
   }

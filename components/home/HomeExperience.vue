@@ -9,6 +9,7 @@ import type { HomeResetScope } from '~/composables/home-editor'
 import type { DeviceVisual } from '~/utils/scene3d/devices'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
 import { FURNITURE_KINDS } from '~/constants/furniture'
+import { listCustomFloorplans } from '~/utils/floorplan-registry'
 import { getDevicePlugin } from '~/devices/registry'
 import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
 import { getDeviceMotionSpeed, getDeviceTone, isDeviceRunning } from '~/utils/device'
@@ -20,6 +21,22 @@ interface Scene3dApi {
 }
 
 const editor = useHomeEditor()
+const drawings = computed(() => listCustomFloorplans().filter(item => item.plan.sketch).map(item => item.plan))
+const handDrawn = computed(() => drawings.value.some(p => p.id === editor.state.value.templateId))
+const browsing = computed(() => handDrawn.value && !editor.editMode.value && !editor.placements.value.some(p => p.roomId))
+const strip = shallowRef<HTMLElement | null>(null)
+function revealDrawing() {
+  const nav = strip.value
+  const button = nav?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+  if (!nav || !button)
+    return
+  const target = button.getBoundingClientRect()
+  const viewport = nav.getBoundingClientRect()
+  if (target.left < viewport.left || target.right > viewport.right)
+    nav.scrollLeft += target.left - viewport.left - (viewport.width - target.width) / 2
+}
+watch([strip, () => editor.state.value.templateId], revealDrawing, { flush: 'post' })
+useResizeObserver(strip, revealDrawing)
 const robot = useDeviceState('robot-vacuum')
 const deviceStates = {
   'air-conditioner': useDeviceState('air-conditioner'),
@@ -213,7 +230,7 @@ function saveLayout(name: string) {
 function applyLayout(id: string) {
   const name = layoutName(id)
   if (editor.applyLayout(id)) {
-    overviewMode.value = window.innerWidth > 720
+    overviewMode.value = handDrawn.value || window.innerWidth > 720
     showNotice(`已切换到布局「${name}」，可以撤销`)
   }
 }
@@ -231,14 +248,34 @@ function removeLayout(id: string) {
 
 function changeTemplate(templateId: HomeTemplateId) {
   editor.changeTemplate(templateId)
-  overviewMode.value = window.innerWidth > 720
+  overviewMode.value = handDrawn.value || window.innerWidth > 720
   showNotice(`已切换到${editor.template.value.name}`)
 }
 
-function applyCustomFloorplan(templateId: HomeTemplateId, name: string) {
+const receipts = shallowRef<Record<string, string>>({})
+const receiptKey = 'yun-home:local-reviews:v1'
+const receiptLabel = computed(() => {
+  const id = receipts.value[editor.state.value.templateId]
+  return id ? '校对 ' + id : ''
+})
+async function copyReceipt() {
+  const label = receiptLabel.value
+  try {
+    await navigator.clipboard.writeText(label)
+    showNotice('已复制「' + label + '」，发编号就够了')
+  }
+  catch { showNotice('请手动记下「' + label + '」') }
+}
+function applyCustomFloorplan(templateId: HomeTemplateId, name: string, receipt?: string) {
   editor.changeTemplate(templateId, true)
-  overviewMode.value = window.innerWidth > 720
-  showNotice(`已生成 3D 自定义户型「${name}」`)
+  overviewMode.value = handDrawn.value || window.innerWidth > 720
+  if (receipt) {
+    receipts.value = { ...receipts.value, [templateId]: receipt }
+    try { localStorage.setItem(receiptKey, JSON.stringify(receipts.value)) }
+    catch { /* The local file is already saved. */ }
+    showNotice('已存到本机，反馈时只需发「校对 ' + receipt + '」')
+  }
+  else showNotice(`已生成 3D 自定义户型「${name}」`)
 }
 
 function handleRemovedCustomFloorplan(templateId: string) {
@@ -301,16 +338,18 @@ watch(mount3d, (mounted) => {
 })
 
 function handleViewportResize() {
-  if (window.innerWidth <= 720)
+  if (!handDrawn.value && window.innerWidth <= 720)
     overviewMode.value = false
 }
 
 onMounted(() => {
+  try { receipts.value = JSON.parse(localStorage.getItem(receiptKey) ?? '{}') ?? {} }
+  catch { receipts.value = {} }
   if (ssoNotice.value) {
     showNotice(ssoNotice.value)
     ssoNotice.value = null
   }
-  overviewMode.value = window.innerWidth > 720
+  overviewMode.value = handDrawn.value || window.innerWidth > 720
   editor.selectedDeviceId.value = null
   window.addEventListener('resize', handleViewportResize)
 })
@@ -348,6 +387,7 @@ onUnmounted(() => {
 
     <main class="home-stage">
       <HomeRoomTabs
+        :hand-drawn="handDrawn"
         :rooms="editor.template.value.rooms"
         :placements="placements"
         :active-room-id="editor.activeRoomId.value"
@@ -371,6 +411,7 @@ onUnmounted(() => {
           v-if="mount3d"
           ref="scene3dRef"
           :home="editor.home.value"
+          :hand-drawn="handDrawn"
           :placements="placements"
           :selected-device-id="editor.selectedDeviceId.value"
           :selected-furniture-id="editor.editMode.value ? editor.selectedFurnitureId.value : null"
@@ -416,7 +457,21 @@ onUnmounted(() => {
       </Transition>
     </main>
 
+    <section v-if="browsing" class="drawing-strip">
+      <nav ref="strip" aria-label="我的图纸">
+        <button v-for="plan in drawings" :key="plan.id" type="button" :aria-pressed="editor.state.value.templateId === plan.id" @click="changeTemplate(plan.id)">
+          <svg :viewBox="'-6 -6 ' + (plan.width + 12) + ' ' + (plan.height + 12)" aria-hidden="true">
+            <rect v-for="r in plan.rooms" :key="r.id" :x="r.x" :y="r.y" :width="r.width" :height="r.height" :fill="r.tiled ? '#cae8ed' : '#fce0b0'" stroke="#4e7391" stroke-width="11" />
+          </svg>
+          <span><strong>{{ plan.name }}</strong><small>{{ plan.rooms.length }} 个房间 · {{ Number((plan.rooms.reduce((a, r) => a + r.height * r.width, 0) / 10000).toFixed(2)) }} m²</small></span>
+        </button>
+      </nav>
+      <button v-if="receiptLabel" class="ui-btn" type="button" title="复制校对编号" @click="copyReceipt"><span class="i-carbon-copy" aria-hidden="true" />{{ receiptLabel }}</button>
+      <button type="button" class="ui-btn" @click="floorplanOpen = true">改图纸</button>
+      <button type="button" class="ui-btn ui-btn--primary" @click="requestEditMode">安置设备</button>
+    </section>
     <HomeDeviceTray
+      v-else
       :placements="placements"
       :selected-device-id="editor.selectedDeviceId.value"
       :rooms="editor.template.value.rooms"
@@ -451,7 +506,6 @@ onUnmounted(() => {
       @close="floorplanOpen = false"
       @applied="applyCustomFloorplan"
       @removed="handleRemovedCustomFloorplan"
-      @notice="showNotice"
     />
   </div>
 </template>
@@ -506,5 +560,18 @@ onUnmounted(() => {
   .home-notice { position: fixed; bottom: 84px; white-space: nowrap; }
   .control-panel-enter-from, .control-panel-leave-to { filter: none; transform: translateY(100%); }
   .control-panel-enter-active { transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2) ease; }
+}
+.drawing-strip { margin: 0 22px 18px; padding: 12px; border-radius: 22px; background: var(--brand-glass-strong); box-shadow: var(--shadow-sm); display: flex; gap: 10px; align-items: center; min-width: 0; }
+.drawing-strip nav { display: flex; flex: 1; overflow-x: auto; gap: 9px; }
+.drawing-strip nav button { flex: none; display: flex; align-items: center; gap: 10px; min-width: 160px; padding: 9px 12px; border: 1px solid var(--brand-line); border-radius: 14px; font: inherit; text-align: left; background: var(--brand-glass); color: var(--brand-ink); cursor: pointer; }
+.drawing-strip nav button[aria-pressed=true] { background: color-mix(in srgb, var(--brand-primary) 9%, var(--brand-glass)); border-color: var(--brand-primary); color: var(--brand-primary); }
+.drawing-strip svg { width: 36px; height: 45px; flex: none; }
+.drawing-strip span { display: grid; gap: 4px; font-size: 13px; white-space: nowrap; }
+.drawing-strip strong { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.drawing-strip small { color: var(--brand-muted); }
+@media(max-width: 720px) {
+  .drawing-strip { margin: 0 10px 12px; padding: 8px; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .drawing-strip nav { flex-basis: 100%; }
+  .home-experience:has(.drawing-strip) :deep(.home-scene3d) { height: max(325px, calc(100dvh - 299px)); aspect-ratio: auto; }
 }
 </style>

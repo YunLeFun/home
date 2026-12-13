@@ -6,6 +6,7 @@ import type { BuiltInHomeTemplateId } from '~/types'
 import type { Ray3, Vec3 } from '~/utils/scene3d/projection'
 import { createPlacementAtPoint, hasPlacementCollision, placementToWorld, worldPointToSurface } from '~/utils/home'
 import { apartmentWallKeys, surfaceIsVisible, wallBlocksView, wallIsVisible } from '~/utils/scene3d/apartment-walls'
+import { furnitureFootprint, resolveHomeLayout } from '~/utils/scene3d/layout'
 import { findSurfaceAlongRay, floorDepth, isPlan, PLAN3D, planX, planZ, projectFloorPoint, projectPlacement, projectSurfacePoint, roomAt, roomBounds, SCENE3D, surfaceFrame, unprojectSurfacePoint, wallHeight, worldX } from '~/utils/scene3d/projection'
 
 const templateIds = Object.keys(HOME_TEMPLATES) as BuiltInHomeTemplateId[]
@@ -76,6 +77,24 @@ describe('3D scene projection', () => {
       if (!isPlan(template))
         expect(position.z).toBeLessThanOrEqual(SCENE3D.depth)
     }
+  })
+
+  it('keeps the apartment shower, dry area and passage separate', () => {
+    const { template, furniture } = resolveHomeLayout('cloud-apartment')
+    const room = roomBounds(template, 'bathroom')
+    const fitting = furniture.find(item => item.kind === 'shower')!
+    const shower = furnitureFootprint(fitting)!
+    expect(shower.x0).toBeGreaterThan(room.x0)
+    expect(shower.x1).toBeLessThan(room.x1)
+    const floor = template.surfaces.find(item => item.id === 'bathroom-floor')!
+    expect(projectSurfacePoint(template, floor, 0.5, 0).z).toBeGreaterThan(shower.z1)
+    expect(template.obstacles?.some(item => item.id === fitting.id)).toBe(true)
+    const route = template.robotRoutes.find(item => item.roomId === 'bathroom')!
+    for (const point of route.points) {
+      expect(floorDepth(point.y)).toBeGreaterThan(shower.z1)
+      expect(floorDepth(point.y)).toBeLessThan(room.z1)
+    }
+    expect(roomAt(template, { x: fitting.x, y: 0, z: 3.75 })).toBeNull()
   })
 
   it('returns null for unplaced devices', () => {

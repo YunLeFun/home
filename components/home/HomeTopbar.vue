@@ -57,7 +57,7 @@ onMounted(refresh)
   <header class="home-topbar" :class="{ 'is-editing': editMode }">
     <NuxtLink class="home-brand" to="/" :aria-label="`${appName}首页`">
       <img class="home-brand__mark" src="/brand-mark.svg" alt="">
-      <span><strong>{{ appName }}</strong><small>可编辑智能家园</small></span>
+      <span><strong>{{ appName }}</strong><small>我的家园</small></span>
     </NuxtLink>
 
     <div class="home-topbar__templates">
@@ -71,8 +71,8 @@ onMounted(refresh)
         </select>
         <span class="i-carbon-chevron-down" />
       </label>
-      <button class="ui-btn home-floorplan-btn" type="button" title="导入或用 AI 生成定制户型" @click="emit('openFloorplan')">
-        <span class="i-carbon-magic-wand" /><span class="home-floorplan-btn__label">AI 定制户型</span>
+      <button class="ui-btn home-floorplan-btn" type="button" title="画户型、摆家具或导入户型图" @click="emit('openFloorplan')">
+        <span class="i-carbon-floorplan" /><span class="home-floorplan-btn__label">画户型</span>
       </button>
       <div v-if="editMode" class="home-history">
         <button type="button" title="撤销" aria-label="撤销" :disabled="!canUndo" @click="emit('undo')">

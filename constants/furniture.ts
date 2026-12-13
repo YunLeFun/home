@@ -20,6 +20,12 @@ export interface FurnitureKindInfo {
   light?: boolean
 }
 
+export const FURNITURE_VARIANTS = ['arch', 'bush', 'tall', 'denim', 'bare', 'ink', 'mint', 'orange', 'navy', 'dual', 'plain', 'red', 'handheld', 'grey', 'fitted'] as const
+export type FurnitureVariant = typeof FURNITURE_VARIANTS[number]
+export function isFurnitureVariant(value: unknown): value is FurnitureVariant {
+  return FURNITURE_VARIANTS.some(variant => variant === value)
+}
+
 export const FURNITURE_KINDS: Record<FurnitureKind, FurnitureKindInfo> = {
   'sofa': { name: '沙发', mount: 'floor', movable: true, blocks: true, size: { w: 2, d: 0.9 } },
   'coffee-table': { name: '茶几', mount: 'floor', movable: true, blocks: true, size: { w: 1.1, d: 0.6, h: 0.42 }, top: true },
@@ -39,10 +45,20 @@ export const FURNITURE_KINDS: Record<FurnitureKind, FurnitureKindInfo> = {
   'window': { name: '窗', mount: 'wall', movable: false, blocks: false, size: { w: 2, d: 0.2 } },
   'moon-gate': { name: '圆窗', mount: 'wall', movable: false, blocks: false, size: { w: 1.2, d: 0.1 } },
   'counter': { name: '橱柜', mount: 'floor', movable: false, blocks: true, size: { w: 1.4, d: 0.62, h: 0.9 } },
+  'kitchen-rack': { name: '厨房置物架', mount: 'floor', movable: true, blocks: true, size: { w: 0.42, d: 0.4, h: 0.84 } },
+  'utility-cart': { name: '平板推车', mount: 'floor', movable: true, blocks: true, size: { w: 0.6, d: 0.4, h: 0.85 } },
   'fridge': { name: '冰箱', mount: 'floor', movable: false, blocks: true, size: { w: 0.6, d: 0.64, h: 1.8 } },
   'dining-table': { name: '餐桌', mount: 'floor', movable: true, blocks: true, size: { w: 1, d: 0.9, h: 0.75 }, top: true },
   'vanity': { name: '洗手台', mount: 'floor', movable: false, blocks: true, size: { w: 0.7, d: 0.48, h: 0.82 } },
   'toilet': { name: '马桶', mount: 'floor', movable: false, blocks: true, size: { w: 0.44, d: 0.62 } },
+  'shower': { name: '淋浴房', mount: 'floor', movable: false, blocks: true, size: { w: 1, d: 1.24, h: 2.12 } },
+  'bathtub': { name: '浴缸', mount: 'floor', movable: true, blocks: true, size: { w: 1.6, d: 0.75, h: 0.58 } },
+  'wardrobe': { name: '衣柜', mount: 'floor', movable: true, blocks: true, size: { w: 1.6, d: 0.58, h: 2.15 } },
+  'radiator': { name: '暖气片', mount: 'floor', movable: true, blocks: true, size: { w: 1.2, d: 0.12, h: 0.65 } },
+  'moving-box': { name: '纸箱', mount: 'floor', movable: true, blocks: true, size: { w: 0.54, d: 0.42, h: 0.44 } },
+  'tv-panel': { name: '电视柜', mount: 'floor', movable: true, blocks: true, size: { w: 1.5, d: 0.4, h: 0.5 } },
+  'sliding-door': { name: '推拉门', mount: 'wall', movable: false, blocks: false, size: { w: 1.6, d: 0.1, h: 2.1 } },
+  'washer': { name: '洗衣机', mount: 'floor', movable: true, blocks: true, size: { w: 0.6, d: 0.6, h: 0.85 } },
   'bay-seat': { name: '飘窗', mount: 'floor', movable: false, blocks: true, size: { w: 1.8, d: 0.5 } },
 }
 
@@ -60,6 +76,12 @@ export const FURNITURE_CATALOGUE: FurnitureKind[] = [
   'plant',
   'floor-lamp',
   'basket',
+  'wardrobe',
+  'bathtub',
+  'moving-box',
+  'washer',
+  'kitchen-rack',
+  'utility-cart',
 ]
 
 export function isFurnitureKind(value: unknown): value is FurnitureKind {

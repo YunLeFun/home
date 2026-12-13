@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, readonly, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, readonly, shallowRef, toRaw, watch } from 'vue'
 import { createHomeStateForTemplate, exportCustomFloorplans, getHomeTemplate, hydrateCustomFloorplans, replaceCustomFloorplans } from '~/utils/floorplan-registry'
 import type { DeviceKind, DevicePlacement, FurnitureEdit, FurnitureKind, HomeSyncStatus, HomeTemplateId, SavedHomeLayout, SurfaceTarget, VirtualHomeState } from '~/types'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
@@ -40,7 +40,7 @@ function cloneState(state: VirtualHomeState): VirtualHomeState {
     })),
   }
   if (state.customPlans)
-    cloned.customPlans = structuredClone(state.customPlans)
+    cloned.customPlans = structuredClone(toRaw(state.customPlans))
   return cloned
 }
 

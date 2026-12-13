@@ -1,8 +1,12 @@
 import * as THREE from 'three'
 import type { FurnitureSpec } from '~/constants/scene3d'
 import { SCENE3D } from './projection'
-import type { Kit} from './kit';
+import type { Kit } from './kit'
 import { PALETTE } from './kit'
+import { makeDuvet, pillowDepth, pillowOffset } from './bedding'
+import { fixture } from './fixtures'
+import { buildKitchenPiece } from './kitchen'
+import { buildShower } from './shower'
 
 /** A lamp whose glow follows the time of day. */
 export interface SceneLamp {
@@ -10,6 +14,8 @@ export interface SceneLamp {
   shade: THREE.MeshStandardMaterial
   /** Peak light intensity at night. */
   intensity: number
+  /** Minimum fraction for task lighting under a cabinet. */
+  minimum?: number
 }
 
 /** Materials the lighting phase recolours. */
@@ -22,6 +28,7 @@ export interface PhaseTargets {
 export interface BuiltFurniture {
   object: THREE.Object3D
   lamp?: SceneLamp
+  tuck?: (amount: number) => void
   /** Ambient motion, called with seconds since start. */
   tick?: (time: number) => void
 }
@@ -47,8 +54,8 @@ function legs(kit: Kit, width: number, depth: number, height: number, radius = 0
 function sofa(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
   const w = spec.w ?? 3
   const d = spec.d ?? 0.95
-  const fabric = kit.material(PALETTE.fabric, { roughness: 0.95 })
-  const deep = kit.material(PALETTE.fabricDeep, { roughness: 0.95 })
+  const fabric = kit.material(spec.variant === 'mint' ? '#f9ddce' : spec.variant === 'grey' ? '#a4aeb9' : PALETTE.fabric, { roughness: 0.95 })
+  const deep = kit.material(spec.variant === 'mint' ? '#7dafab' : spec.variant === 'grey' ? '#8d99ab' : PALETTE.fabricDeep, { roughness: 0.95 })
   const object = group(legs(kit, w - 0.1, d - 0.1, 0.1, 0.035, 0.12))
   object.add(kit.mesh(kit.roundedBox(w - 0.08, 0.26, d - 0.06, 0.09), deep, 0, 0.23, 0))
   // A continuous upholstered shell supports the loose cushions from behind.
@@ -237,17 +244,25 @@ function bed(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
   const object = group(legs(kit, w, d, 0.1, 0.035, 0.14))
   object.add(kit.mesh(kit.roundedBox(w, 0.24, d, 0.06), wood, 0, 0.22, 0))
   object.add(kit.mesh(kit.roundedBox(w - 0.1, 0.2, d - 0.14, 0.09), linen, 0, 0.43, 0.02))
-  const duvetDepth = d * 0.62
-  object.add(kit.mesh(kit.roundedBox(w - 0.02, 0.13, duvetDepth, 0.065), kit.material(PALETTE.duvet, { roughness: 0.95 }), 0, 0.56, d / 2 - duvetDepth / 2 - 0.02))
-  object.add(kit.mesh(kit.roundedBox(w + 0.01, 0.09, 0.22, 0.045), kit.material(PALETTE.duvetFold, { roughness: 0.95 }), 0, 0.6, d / 2 - duvetDepth - 0.06))
+  if (spec.variant === 'bare') {
+    object.add(kit.mesh(kit.roundedBox(w, 0.91, 0.09, 0.03), wood, 0, 0.455, -d / 2 + 0.025))
+    for (let i = 1; i < 12; i++)
+      object.add(kit.mesh(kit.roundedBox(w - 0.22, 0.004, 0.01, 0.002), kit.material('#dcd7cd'), 0, 0.53, (d - 0.22) * (i / 12 - 0.5)))
+    return { object }
+  }
+  const { quilt, fold, tuck } = makeDuvet(kit, w, d)
+  object.add(quilt, fold)
   for (const side of [-1, 1]) {
-    const pillow = kit.mesh(kit.roundedBox(w * 0.36, 0.15, 0.42, 0.075), linen, side * w * 0.22, 0.6, -d / 2 + 0.36)
+    const pillow = kit.mesh(kit.roundedBox(w * 0.36, 0.15, 0.42, 0.075), linen, side * w * pillowOffset, 0.6, -d / 2 + pillowDepth)
+    pillow.rotation.z = side * 0.045
     pillow.rotation.x = -0.12
     object.add(pillow)
   }
-  object.add(kit.mesh(kit.roundedBox(w + 0.12, 1.06, 0.14, 0.07), kit.material(PALETTE.fabricDeep, { roughness: 0.95 }), 0, 0.53, -d / 2 + 0.02))
+  for (const stripe of [0.15, 0.19])
+    object.add(kit.mesh(kit.roundedBox(w - 0.14, 0.006, 0.014, 0.003), linen, 0, 0.625, d / 2 - stripe))
+  object.add(kit.mesh(kit.roundedBox(w + 0.12, 1.06, 0.14, 0.07), kit.material(spec.variant === 'ink' ? '#292838' : PALETTE.fabricDeep, { roughness: 0.95 }), 0, 0.53, -d / 2 + 0.02))
   object.add(kit.mesh(kit.roundedBox(w + 0.16, 0.08, 0.18, 0.035), wood, 0, 1.08, -d / 2 + 0.02))
-  return { object }
+  return { object, tuck }
 }
 
 function shelf(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
@@ -371,11 +386,28 @@ function counter(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
   const metal = kit.material(PALETTE.metal, { roughness: 0.3, metalness: 0.5 })
   const object = group(cabinet(kit, w, d - 0.04, h - 0.04, w > 1.2 ? 3 : 2))
   object.add(kit.mesh(kit.roundedBox(w + 0.04, 0.04, d, 0.015), kit.material(PALETTE.ceramic, { roughness: 0.35 }), 0, h - 0.02, 0))
+  if (spec.variant === 'red') {
+    const red = kit.material('#bb4228', { roughness: 0.38 })
+    object.add(kit.mesh(kit.roundedBox(w + 0.04, 0.05, d + 0.02), kit.material('#282734'), 0, h - 0.014, 0))
+    const count = Math.max(1, Math.round(w / 0.48))
+    for (let i = 0; i < count; i++) {
+      const x = w * ((i + 0.5) / count - 0.5)
+      for (const [y, z, depth] of [[h / 2, d / 2, 0.06], [h + 1.06, -d / 2 + 0.18, 0.36]] as const) {
+        object.add(kit.mesh(kit.roundedBox(w / count - 0.008, h - 0.12, depth, 0.016), red, x, y, z))
+        object.add(kit.mesh(kit.roundedBox(0.02, 0.18, 0.04), metal, x + 0.12, y - 0.08, z + depth / 2))
+      }
+    }
+    if (w < 1.2)
+      return { object }
+  }
   // Tiled splashback against the wall.
   object.add(kit.mesh(kit.roundedBox(w, 0.5, 0.02, 0.008), kit.material(PALETTE.wallSky, { roughness: 0.4 }), 0, h + 0.25, -d / 2 + 0.01, false))
   // Sink and tap on the left.
-  const sinkX = -w / 2 + 0.32
-  object.add(kit.mesh(kit.roundedBox(0.44, 0.02, 0.34, 0.008), metal, sinkX, h + 0.001, 0.02, false))
+  // Leave the inside corner clear on a long return.
+  const sinkX = -w / 2 + (spec.variant === 'red' && w > 2 ? 0.9 : 0.32)
+  object.add(kit.mesh(kit.roundedBox(0.44, 0.02, 0.34, 0.008), metal, sinkX, h + 0.006, 0.02, false))
+  object.add(kit.mesh(kit.roundedBox(0.39, 0.008, 0.29, 0.004), kit.material('#536574'), sinkX, h + 0.014, 0.02, false))
+  object.add(kit.mesh(kit.cylinder(0.023, 0.023, 0.006, 16), metal, sinkX, h + 0.019, -0.03, false))
   object.add(kit.mesh(kit.cylinder(0.015, 0.015, 0.26, 10), metal, sinkX, h + 0.13, -d / 2 + 0.1))
   object.add(kit.mesh(kit.cylinder(0.012, 0.012, 0.16, 10), metal, sinkX, h + 0.25, -d / 2 + 0.17).rotateX(Math.PI / 2))
   // Hob with a pot on the right, and a hood above it.
@@ -416,7 +448,11 @@ function vanity(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
   const metal = kit.material(PALETTE.metal, { roughness: 0.3, metalness: 0.5 })
   const object = group(cabinet(kit, w, d - 0.04, h - 0.04, 2))
   object.add(kit.mesh(kit.roundedBox(w + 0.02, 0.04, d, 0.015), ceramic, 0, h - 0.02, 0))
-  object.add(kit.mesh(kit.roundedBox(w * 0.66, 0.1, d * 0.66, 0.045), ceramic, 0, h + 0.05, 0.02))
+  const bowl = kit.mesh(kit.custom('porcelain-basin', () => new THREE.LatheGeometry(
+    [[0, 0], [0.7, 0], [0.92, 0.035], [1, 0.097], [0.98, 0.105], [0.91, 0.105], [0.76, 0.047], [0.48, 0.024], [0, 0.022]].map(([r, y]) => new THREE.Vector2(r, y)), 48,
+  )), ceramic, 0, h, 0.026)
+  bowl.scale.set(w * 0.39, 1, d * 0.34)
+  object.add(bowl)
   object.add(kit.mesh(kit.cylinder(0.012, 0.012, 0.18, 10), metal, 0, h + 0.09, -d / 2 + 0.06))
   object.add(kit.mesh(kit.cylinder(0.01, 0.01, 0.1, 10), metal, 0, h + 0.17, -d / 2 + 0.1).rotateX(Math.PI / 2))
   object.add(kit.mesh(kit.cylinder(0.03, 0.035, 0.12, 14), kit.material(PALETTE.fabricDeep, { roughness: 0.4 }), w / 2 - 0.08, h + 0.06, -d / 2 + 0.08))
@@ -529,7 +565,7 @@ function windowFrame(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets): Buil
   // Curtains gathered at both sides.
   const curtains: THREE.Mesh[] = []
   for (const side of [-1, 1]) {
-    const curtain = kit.mesh(kit.roundedBox(w * 0.16, h + 0.16, 0.06, 0.03), kit.material(PALETTE.oat, { roughness: 1 }), side * (w / 2 + w * 0.05), (h + 0.16) / 2 - 0.08, 0.14)
+    const curtain = kit.mesh(kit.roundedBox(w * 0.16, h + 0.16, 0.06, 0.03), kit.material(spec.variant === 'denim' ? '#4c81a8' : PALETTE.oat, { roughness: 1 }), side * (w / 2 + w * 0.05), (h + 0.16) / 2 - 0.08, 0.14)
     curtains.push(curtain)
     object.add(curtain)
   }
@@ -572,9 +608,16 @@ function windowFrame(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets): Buil
  * @returns The furniture object and its lamp or ambient motion
  */
 export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets, ceiling: number = SCENE3D.height): BuiltFurniture {
+  if (spec.variant === 'fitted') {
+    const fitted = buildKitchenPiece(kit, spec)
+    if (fitted)
+      return fitted
+  }
   switch (spec.kind) {
+    case 'utility-cart':
+    case 'kitchen-rack': return buildKitchenPiece(kit, spec)!
     case 'sofa': return sofa(kit, spec)
-    case 'coffee-table': return coffeeTable(kit, spec)
+    case 'coffee-table': return spec.variant === 'navy' || spec.variant === 'orange' ? fixture(kit, spec) : coffeeTable(kit, spec)
     case 'console': return consoleUnit(kit, spec)
     case 'nightstand': return nightstand(kit, spec)
     case 'table-lamp': return tableLamp(kit)
@@ -586,7 +629,7 @@ export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTarg
     case 'shelf': return shelf(kit, spec)
     case 'laundry': return laundry(kit, spec)
     case 'basket': return basket(kit)
-    case 'desk': return desk(kit, spec)
+    case 'desk': return spec.variant && ['dual', 'bare', 'plain'].includes(spec.variant) ? fixture(kit, spec) : desk(kit, spec)
     case 'clock': return clock(kit, spec)
     case 'moon-gate': return moonGate(kit, spec)
     case 'window': return windowFrame(kit, spec, targets)
@@ -595,6 +638,14 @@ export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTarg
     case 'dining-table': return diningTable(kit, spec)
     case 'vanity': return vanity(kit, spec)
     case 'toilet': return toilet(kit)
+    case 'bathtub':
+    case 'sliding-door':
+    case 'washer':
+    case 'moving-box':
+    case 'wardrobe':
+    case 'tv-panel':
+    case 'radiator': return fixture(kit, spec)
+    case 'shower': return spec.variant === 'handheld' ? fixture(kit, spec) : { object: buildShower(kit, spec) }
     case 'bay-seat': return baySeat(kit, spec)
   }
 }

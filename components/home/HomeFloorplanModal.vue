@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, shallowRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { useNotice } from '~/composables/notice'
 import type { HomeTemplateId } from '~/types'
 import { compileCustomFloorplan, exportHomeToFloorplanJson, FLOORPLAN_AI_PROMPT, SAMPLE_CUSTOM_FLOORPLANS } from '~/utils/floorplan'
 import { getHomeTemplate, getScene3DTemplate, listCustomFloorplans, registerCustomFloorplan, removeCustomFloorplan } from '~/utils/floorplan-registry'
@@ -11,15 +12,24 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  applied: [templateId: HomeTemplateId, name: string]
+  applied: [templateId: HomeTemplateId, name: string, receipt?: string]
   removed: [templateId: string]
-  notice: [message: string]
 }>()
 
+const drawing = shallowRef(true)
 const draftJson = shallowRef('')
-const sampleIndex = shallowRef(0)
+const editor = useTemplateRef<HTMLTextAreaElement>('editor')
+const promptBox = useTemplateRef<HTMLTextAreaElement>('promptBox')
+const showPrompt = shallowRef(false)
+const { notice, showNotice, clearNotice } = useNotice()
+const samples = SAMPLE_CUSTOM_FLOORPLANS.map(plan => ({ name: plan.name, json: JSON.stringify(plan, null, 2) }))
 const customPlans = computed(() => listCustomFloorplans())
 const compiled = computed(() => compileCustomFloorplan(draftJson.value))
+const existingName = computed(() => {
+  const result = compiled.value
+  return result.ok ? customPlans.value.find(entry => entry.plan.id === result.plan.id)?.plan.name : undefined
+})
+let fileRequest = 0
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape')
@@ -33,8 +43,13 @@ watch(() => props.open, (isOpen) => {
     else
       window.removeEventListener('keydown', onKeydown)
   }
+  fileRequest++
+  clearNotice()
+  showPrompt.value = false
+  if (isOpen)
+    drawing.value = true
   if (isOpen && !draftJson.value.trim())
-    draftJson.value = JSON.stringify(SAMPLE_CUSTOM_FLOORPLANS[0], null, 2)
+    draftJson.value = samples[0]!.json
 })
 
 onUnmounted(() => {
@@ -42,57 +57,83 @@ onUnmounted(() => {
     window.removeEventListener('keydown', onKeydown)
 })
 
-function fillSample() {
-  const sample = SAMPLE_CUSTOM_FLOORPLANS[sampleIndex.value % SAMPLE_CUSTOM_FLOORPLANS.length]!
-  sampleIndex.value += 1
-  draftJson.value = JSON.stringify(sample, null, 2)
-  emit('notice', `已填入示例户型「${sample.name}」`)
+function cancelFileRead() {
+  fileRequest++
+}
+
+function replaceDraft(text: string) {
+  cancelFileRead()
+  draftJson.value = text
+  showPrompt.value = false
+  clearNotice()
+  if (editor.value)
+    editor.value.scrollTop = 0
+}
+
+function clearDraft() {
+  replaceDraft('')
+  editor.value?.focus()
+}
+
+function pastePlan(event: ClipboardEvent) {
+  const text = event.clipboardData?.getData('text/plain')
+  if (text && samples.some(sample => sample.json === draftJson.value) && compileCustomFloorplan(text).ok) {
+    event.preventDefault()
+    replaceDraft(text)
+  }
 }
 
 function exportCurrent() {
   const template = getHomeTemplate(props.activeTemplateId)
   const scene3d = getScene3DTemplate(props.activeTemplateId)
   const doc = exportHomeToFloorplanJson(template, scene3d)
-  draftJson.value = JSON.stringify(doc, null, 2)
-  emit('notice', `已导出「${template.name}」的户型 JSON`)
+  replaceDraft(JSON.stringify(doc, null, 2))
+  showNotice(`已导出「${template.name}」的户型 JSON`)
 }
 
 async function copyPrompt() {
   try {
     await navigator.clipboard.writeText(FLOORPLAN_AI_PROMPT)
-    emit('notice', '已复制 AI 户型提示词，发给任意 AI 即可生成 JSON')
+    showPrompt.value = false
+    showNotice('提示词已复制，请和户型图一起发给 AI')
   }
   catch {
-    emit('notice', '请手动全选复制提示词，或先填入示例户型体验')
+    showPrompt.value = true
+    await nextTick()
+    promptBox.value?.select()
   }
 }
 
-function onFileChange(event: Event) {
+async function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file)
     return
-  file.text().then((text) => {
-    draftJson.value = text
-  }).catch(() => {
-    emit('notice', '读取 JSON 文件失败')
-  }).finally(() => {
-    input.value = ''
-  })
+  input.value = ''
+  const request = ++fileRequest
+  try {
+    const text = await file.text()
+    if (request === fileRequest)
+      replaceDraft(text)
+  }
+  catch {
+    if (request === fileRequest)
+      showNotice('读取失败，请重新选择文件或粘贴 JSON')
+  }
 }
 
 function applyJson() {
   const result = registerCustomFloorplan(draftJson.value)
   if (!result.ok) {
-    emit('notice', result.errors[0] ?? '户型 JSON 校验未通过')
+    showNotice(result.errors[0] ?? '户型 JSON 校验未通过')
     return
   }
   emit('applied', result.plan.id, result.plan.name)
   emit('close')
 }
 
-function selectCustom(id: string, name: string) {
-  emit('applied', id, name)
+function selectCustom(id: string, name: string, receipt?: string) {
+  emit('applied', id, name, receipt)
   emit('close')
 }
 
@@ -105,15 +146,17 @@ function deleteCustom(id: string) {
 <template>
   <Teleport to="body">
     <Transition name="floorplan-modal">
-      <div v-if="open" class="floorplan-backdrop" role="dialog" aria-modal="true" aria-label="AI 定制 3D 户型" @click.self="emit('close')">
-        <section class="floorplan-dialog">
+      <div v-if="open" class="floorplan-backdrop" role="dialog" aria-modal="true" aria-label="户型编辑器" @click.self="emit('close')">
+        <section class="floorplan-dialog" :class="{ workshop: drawing }">
           <header class="floorplan-dialog__head">
             <div>
-              <h2>AI 定制 3D 户型</h2>
-              <p>
-                支持
-                <a class="floorplan-schema-link" href="/schemas/floorplan.v1.schema.json" target="_blank" rel="noopener noreferrer">YunHome Floorplan JSON v1</a>
-                规范：将户型图丢给 AI 生成 JSON，粘贴即可在浏览器里搭出 3D 新家。
+              <div class="floorplan-tabs">
+                <button type="button" :aria-pressed="drawing" @click="drawing = true">画户型</button>
+                <button type="button" :aria-pressed="!drawing" @click="drawing = false">导入 / AI 定制</button>
+              </div>
+              <p v-if="!drawing">
+                把提示词和户型图发给 AI，再粘贴它返回的
+                <a class="floorplan-schema-link" href="/schemas/floorplan.v1.schema.json" target="_blank" rel="noopener noreferrer">户型 JSON</a>。
               </p>
             </div>
             <button type="button" class="ui-btn ui-btn--sm floorplan-close" aria-label="关闭" @click="emit('close')">
@@ -121,63 +164,86 @@ function deleteCustom(id: string) {
             </button>
           </header>
 
-          <div class="floorplan-toolbar">
-            <button type="button" class="ui-btn ui-btn--sm" @click="copyPrompt">
-              <span class="i-carbon-copy" />复制 AI 提示词
-            </button>
-            <button type="button" class="ui-btn ui-btn--sm" @click="fillSample">
-              <span class="i-carbon-magic-wand" />填入示例户型
-            </button>
-            <button type="button" class="ui-btn ui-btn--sm" @click="exportCurrent">
-              <span class="i-carbon-export" />导出当前户型
-            </button>
-            <label class="ui-btn ui-btn--sm floorplan-upload">
-              <span class="i-carbon-document-import" />导入文件
-              <input type="file" accept=".json,application/json" @change="onFileChange">
-            </label>
-          </div>
-
-          <label class="floorplan-editor">
-            <div class="floorplan-editor__status" :data-valid="compiled.ok">
-              <span v-if="compiled.ok">
-                <i class="i-carbon-checkmark-filled" />
-                校验通过：{{ compiled.plan.name }} · {{ compiled.plan.rooms.length }} 个房间 · {{ compiled.plan.width }}×{{ compiled.plan.height }} cm
-              </span>
-              <span v-else>
-                <i class="i-carbon-warning-filled" />
-                {{ compiled.errors[0] }}
-              </span>
+          <HomeSketch v-if="drawing" :plans="customPlans.map(p => p.plan)" :active="activeTemplateId" @apply="selectCustom" />
+          <div v-else class="floorplan-content">
+            <div class="floorplan-toolbar">
+              <button type="button" class="ui-btn ui-btn--sm" @click="copyPrompt">
+                <span class="i-carbon-copy" />复制 AI 提示词
+              </button>
+              <button type="button" class="ui-btn ui-btn--sm" @click="exportCurrent">
+                <span class="i-carbon-export" />导出当前户型
+              </button>
+              <label class="ui-btn ui-btn--sm floorplan-upload">
+                <span class="i-carbon-document-import" />导入文件
+                <input type="file" aria-label="导入文件" accept=".json,application/json" @change="onFileChange">
+              </label>
             </div>
-            <textarea
-              v-model="draftJson"
-              spellcheck="false"
-              placeholder="在此粘贴 YunHome Floorplan JSON v1..."
-              aria-label="户型 JSON 编辑器"
-            />
-          </label>
+            <label v-if="showPrompt" class="floorplan-editor">
+              请手动复制提示词
+              <textarea ref="promptBox" :value="FLOORPLAN_AI_PROMPT" readonly @focus="promptBox?.select()" />
+            </label>
+            <div class="floorplan-samples">
+              <span>示例</span>
+              <button
+                v-for="sample in samples"
+                :key="sample.name"
+                type="button"
+                :aria-pressed="sample.json === draftJson"
+                @click="replaceDraft(sample.json)"
+              >
+                {{ sample.name }}
+              </button>
+              <button type="button" :disabled="!draftJson" @click="clearDraft">
+                清空
+              </button>
+            </div>
+            <div class="floorplan-editor">
+              <div v-if="draftJson.trim()" class="floorplan-editor__status" :data-valid="compiled.ok" role="status">
+                <span v-if="compiled.ok">
+                  <i class="i-carbon-checkmark-filled" />
+                  {{ compiled.plan.name }} · {{ compiled.plan.rooms.length }} 个房间 · {{ compiled.plan.width / 100 }} × {{ compiled.plan.height / 100 }} 米
+                </span>
+                <span v-else>
+                  <i class="i-carbon-warning-filled" />
+                  {{ compiled.errors[0] }}
+                </span>
+              </div>
+              <textarea
+                ref="editor"
+                v-model="draftJson"
+                spellcheck="false"
+                :aria-invalid="!!draftJson.trim() && !compiled.ok"
+                placeholder="在此粘贴 YunHome Floorplan JSON v1..."
+                aria-label="户型 JSON 编辑器"
+                @input="cancelFileRead"
+                @paste="pastePlan"
+              />
+            </div>
 
-          <div v-if="customPlans.length" class="floorplan-saved">
-            <span>已导入的自定义户型</span>
-            <div class="floorplan-saved__chips">
-              <div v-for="entry in customPlans" :key="entry.plan.id" class="floorplan-chip" :data-active="entry.plan.id === activeTemplateId">
-                <button type="button" class="floorplan-chip__pick" @click="selectCustom(entry.plan.id, entry.plan.name)">
-                  {{ entry.plan.name }} ({{ entry.plan.rooms.length }}室)
-                </button>
-                <button type="button" class="floorplan-chip__remove" aria-label="删除户型" @click="deleteCustom(entry.plan.id)">
-                  <span class="i-carbon-close" />
-                </button>
+            <div v-if="customPlans.length" class="floorplan-saved">
+              <span>已导入的自定义户型</span>
+              <div class="floorplan-saved__chips">
+                <div v-for="entry in customPlans" :key="entry.plan.id" class="floorplan-chip" :data-active="entry.plan.id === activeTemplateId">
+                  <button type="button" class="floorplan-chip__pick" @click="selectCustom(entry.plan.id, entry.plan.name)">
+                    {{ entry.plan.name }}
+                  </button>
+                  <button type="button" class="floorplan-chip__remove" :aria-label="`删除户型「${entry.plan.name}」`" @click="deleteCustom(entry.plan.id)">
+                    <span class="i-carbon-close" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
-          <footer class="floorplan-dialog__foot">
-            <span class="floorplan-tip">省略 walls / surfaces 时会自动生成门洞、墙面与扫地机路线</span>
+          <footer v-if="!drawing" class="floorplan-dialog__foot">
+            <span v-if="notice" class="floorplan-tip" role="status">{{ notice }}</span>
+            <span v-else-if="existingName" class="floorplan-tip">将更新「{{ existingName }}」，另存请修改 id</span>
             <div class="floorplan-dialog__actions">
               <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" @click="emit('close')">
                 取消
               </button>
               <button type="button" class="ui-btn ui-btn--sm ui-btn--primary" :disabled="!compiled.ok" @click="applyJson">
-                <span class="i-carbon-cube" />生成 3D 新家
+                <span class="i-carbon-cube" />{{ existingName ? '更新户型' : '生成 3D 新家' }}
               </button>
             </div>
           </footer>
@@ -193,6 +259,7 @@ function deleteCustom(id: string) {
   z-index: 60;
   inset: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 20px;
   background: rgba(15, 23, 42, 0.38);
@@ -201,9 +268,11 @@ function deleteCustom(id: string) {
 
 .floorplan-dialog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 14px;
   width: min(760px, 100%);
-  max-height: min(88dvh, 760px);
+  max-height: min(100dvh - 40px, 760px);
   padding: 20px 22px;
   border: 1px solid var(--brand-line);
   border-radius: 22px;
@@ -211,6 +280,16 @@ function deleteCustom(id: string) {
   box-shadow: var(--shadow-lg);
   color: var(--brand-ink);
   backdrop-filter: blur(20px);
+}
+
+.floorplan-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  margin: -3px;
 }
 
 .floorplan-dialog__head {
@@ -241,14 +320,48 @@ function deleteCustom(id: string) {
 }
 
 .floorplan-close {
+  flex: none;
   width: 34px;
   padding: 0;
 }
 
-.floorplan-toolbar {
+.floorplan-toolbar,
+.floorplan-samples {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+.floorplan-samples {
+  font-size: 12px;
+  color: var(--brand-muted);
+}
+
+.floorplan-samples button {
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--brand-ink);
+  background: var(--brand-glass-sunken);
+  font: inherit;
+  cursor: pointer;
+}
+
+.floorplan-samples button[aria-pressed="true"],
+.floorplan-samples button:hover {
+  color: var(--tone-active);
+  background: var(--tone-active-soft);
+}
+
+.floorplan-samples button:last-child {
+  margin-left: auto;
+  color: var(--brand-muted);
+  background: transparent;
+}
+
+.floorplan-upload:focus-within {
+  outline: 2px solid var(--brand-primary);
 }
 
 .floorplan-upload {
@@ -265,7 +378,9 @@ function deleteCustom(id: string) {
 
 .floorplan-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  font-size: 13px;
 }
 
 .floorplan-editor__status {
@@ -288,12 +403,14 @@ function deleteCustom(id: string) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  overflow-wrap: anywhere;
 }
 
 .floorplan-editor textarea {
   width: 100%;
-  min-height: 240px;
-  max-height: 38dvh;
+  height: clamp(140px, 30dvh, 280px);
+  min-height: 120px;
+  max-height: 55dvh;
   padding: 12px;
   border: 1px solid var(--brand-outline);
   border-radius: 14px;
@@ -352,6 +469,7 @@ function deleteCustom(id: string) {
 }
 
 .floorplan-chip__pick {
+  overflow-wrap: anywhere;
   padding: 5px 10px;
   font-weight: 650;
 }
@@ -366,17 +484,20 @@ function deleteCustom(id: string) {
 .floorplan-dialog__foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
 }
 
 .floorplan-tip {
+  margin-right: auto;
+  overflow-wrap: anywhere;
   color: var(--brand-muted);
   font-size: 11px;
 }
 
 .floorplan-dialog__actions {
   display: flex;
+  flex: none;
   gap: 8px;
 }
 
@@ -391,8 +512,28 @@ function deleteCustom(id: string) {
 }
 
 @media (max-width: 640px) {
+  .floorplan-backdrop {
+    padding: 10px;
+  }
+
   .floorplan-dialog {
-    padding: 16px;
+    max-height: calc(100dvh - 20px);
+    padding: 14px;
+  }
+
+  .floorplan-toolbar,
+  .floorplan-samples {
+    gap: 5px;
+  }
+
+  .floorplan-toolbar .ui-btn,
+  .floorplan-samples button {
+    padding-inline: 6px;
+  }
+
+  .floorplan-editor textarea {
+    font-size: 16px;
+    height: clamp(120px, 26dvh, 240px);
   }
 
   .floorplan-dialog__foot {
@@ -403,5 +544,13 @@ function deleteCustom(id: string) {
   .floorplan-dialog__actions {
     justify-content: flex-end;
   }
+}
+.floorplan-tabs { display: flex; align-items: center; gap: 18px; }
+.floorplan-tabs button { font: inherit; padding: 4px 0; border: 0; background: none; font-size: 15px; font-weight: 650; cursor: pointer; color: var(--brand-muted); }
+.floorplan-tabs button[aria-pressed=true] { color: var(--brand-primary); box-shadow: 0 2px var(--brand-primary); }
+.floorplan-dialog.workshop { width: min(1100px, 100%); height: min(820px, 100dvh - 36px); grid-template-rows: auto minmax(0, 1fr); }
+@media (max-width: 720px) {
+  .floorplan-backdrop:has(.workshop) { padding: 4px; }
+  .floorplan-dialog.workshop { height: calc(100dvh - 8px); max-height: none; border-radius: 16px; padding: 12px; gap: 8px; }
 }
 </style>

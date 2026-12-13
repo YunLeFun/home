@@ -302,7 +302,7 @@ export function roomBounds(template: HomeTemplate, roomId: string | null): Floor
   }
   const x0 = room ? room.x : 0
   const x1 = room ? room.x + room.width : template.width
-  return { x0: worldX(x0, template.width), x1: worldX(x1, template.width), z0: 0, z1: SCENE3D.depth }
+  return { x0: worldX(x0, template.width), x1: worldX(x1, template.width), z0: 0, z1: room?.hallDoor ? room.hallDoor.depth / 100 : SCENE3D.depth }
 }
 
 /**
@@ -319,7 +319,7 @@ export function roomAt(template: HomeTemplate, position: Vec3): string | null {
     return template.rooms.find(room => x >= room.x && x <= room.x + room.width && y >= room.y && y <= room.y + room.height)?.id ?? null
   }
   const x = position.x / SCENE3D.scaleX + template.width / 2
-  return template.rooms.find(room => x >= room.x && x <= room.x + room.width)?.id ?? null
+  return template.rooms.find(room => x >= room.x && x <= room.x + room.width && (!room.hallDoor || position.z <= room.hallDoor.depth / 100))?.id ?? null
 }
 
 /**

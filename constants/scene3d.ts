@@ -1,3 +1,4 @@
+import type { FurnitureVariant } from '~/constants/furniture'
 import type { BuiltInHomeTemplateId, FurnitureKind, HomePoint } from '~/types'
 import type { TabletopSpec } from '~/utils/scene3d/projection'
 import { floorDepth, planX, planZ, wallHeight, worldX } from '~/utils/scene3d/projection'
@@ -18,7 +19,7 @@ export interface FurnitureSpec {
   w?: number
   d?: number
   h?: number
-  variant?: 'arch' | 'bush' | 'tall'
+  variant?: FurnitureVariant
   /** Turn about the vertical, in degrees: 0 faces the viewer, 90 east, 180 north, 270 west. */
   rotation?: number
   /** Lamps glow in the evening and at night. */
@@ -59,6 +60,8 @@ export interface Scene3DTemplate {
   furniture: FurnitureSpec[]
   /** Floor plan templates: the walls and floors to build. */
   plan?: PlanShell
+  /** Look into a fitted room from its open aisle. Angles are in radians. */
+  roomViews?: Record<string, { yaw: number, pitch: number, height: number, margin: number }>
 }
 
 // 云端小家 is a floor plan of 1060 × 723 cm.
@@ -87,30 +90,38 @@ function arc(cx: number, cy: number, r: number, from: number, to: number, steps:
 // Positions follow the template plans, so furniture lines up with the placement surfaces.
 export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> = {
   'cloud-apartment': {
-    rooms: { 'living-room': 'warm', 'bedroom': 'sky', 'utility-room': 'clay' },
+    rooms: { 'living-room': 'warm', 'bedroom': 'sky', 'bathroom': 'sky', 'utility-room': 'clay' },
     tabletops: {
       'living-table': { height: 0.44, z0: 1.47, z1: 2.23 },
-      'bedroom-table': { height: 0.62, z0: 0.12, z1: 0.6 },
+      'bedroom-table': { height: 0.56, z0: 0.10, z1: 0.51 },
       'utility-table': { height: 0.9, z0: 0.08, z1: 0.6 },
     },
     furniture: [
       { id: 'living-window', kind: 'window', roomId: 'living-room', x: worldX(175), y: wallHeight(365), w: 2.1, h: 1.53 },
+      { id: 'living-dining', kind: 'dining-table', roomId: 'living-room', x: worldX(156), z: 1.56, w: 1.34, d: 0.8, h: 0.75 },
       { id: 'living-media-console', kind: 'console', roomId: 'living-room', x: worldX(432), z: 0.26, w: 2, d: 0.48, h: 0.5 },
       { id: 'living-lamp', kind: 'table-lamp', roomId: 'living-room', x: worldX(512), y: 0.5, z: 0.24, light: true, on: 'living-media-console' },
       { id: 'living-plant', kind: 'plant', roomId: 'living-room', x: worldX(578), z: 0.42 },
       { id: 'living-rug', kind: 'rug', roomId: 'living-room', x: worldX(431), z: 2.35, w: 3.35, d: 3 },
       { id: 'living-sofa', kind: 'sofa', roomId: 'living-room', x: worldX(431), z: 3.35, w: 3, d: 0.95, rotation: 180 },
       { id: 'living-table', kind: 'coffee-table', roomId: 'living-room', x: worldX(431), z: 1.85, w: 2.1, d: 0.9, h: 0.44, tabletop: 'living-table' },
-      { id: 'bedroom-clock', kind: 'clock', roomId: 'bedroom', x: worldX(722), y: wallHeight(196), w: 0.62 },
-      { id: 'bedroom-window', kind: 'window', roomId: 'bedroom', x: worldX(950), y: wallHeight(315), w: 2.4, h: 1.29 },
-      { id: 'bedroom-pendant', kind: 'pendant', roomId: 'bedroom', x: worldX(782), y: 1.72, z: 0.65, light: true },
-      { id: 'bedroom-rug', kind: 'rug', roomId: 'bedroom', x: worldX(915), z: floorDepth(744), w: 5.2, d: 1.2 },
-      { id: 'bed', kind: 'bed', roomId: 'bedroom', x: worldX(882), z: 1.32, w: 3.1, d: 2.64 },
-      { id: 'bedroom-side-table', kind: 'nightstand', roomId: 'bedroom', x: worldX(1110), z: 0.36, w: 0.9, d: 0.6, h: 0.62, tabletop: 'bedroom-table' },
-      { id: 'utility-shelf', kind: 'shelf', roomId: 'utility-room', x: worldX(1400), y: 1.7, w: 2.6 },
-      { id: 'utility-lamp', kind: 'table-lamp', roomId: 'utility-room', x: worldX(1545), y: 0.9, z: 0.22, light: true, on: 'utility-cabinet' },
-      { id: 'utility-cabinet', kind: 'laundry', roomId: 'utility-room', x: worldX(1398), z: 0.34, w: 3.3, d: 0.68, h: 0.9, tabletop: 'utility-table' },
-      { id: 'utility-baskets', kind: 'basket', roomId: 'utility-room', x: worldX(1300), z: 1.25 },
+      { id: 'bedroom-clock', kind: 'clock', roomId: 'bedroom', x: worldX(665), y: wallHeight(196), w: 0.48 },
+      { id: 'bedroom-window', kind: 'window', roomId: 'bedroom', x: worldX(815), y: wallHeight(315), w: 1.75, h: 1.29 },
+      { id: 'bedroom-pendant', kind: 'pendant', roomId: 'bedroom', x: worldX(957), y: 1.95, z: 0.65, light: true },
+      { id: 'bedroom-rug', kind: 'rug', roomId: 'bedroom', x: worldX(809), z: 1.78, w: 2.62, d: 1.65 },
+      { id: 'bed', kind: 'bed', roomId: 'bedroom', x: worldX(809), z: 1.09, w: 1.8, d: 2.1 },
+      { id: 'bedroom-side-table', kind: 'nightstand', roomId: 'bedroom', x: worldX(959), z: 0.31, w: 0.62, d: 0.54, h: 0.56, tabletop: 'bedroom-table' },
+      { id: 'bath-mirror', kind: 'moon-gate', roomId: 'bathroom', x: worldX(1075), y: 1.54, z: 0.035, w: 0.66 },
+      { id: 'bath-vanity', kind: 'vanity', roomId: 'bathroom', x: worldX(1075), z: 0.31, w: 0.82, d: 0.54, h: 0.83 },
+      { id: 'bath-toilet', kind: 'toilet', roomId: 'bathroom', x: worldX(1157), z: 0.38 },
+      { id: 'bath-shower', kind: 'shower', roomId: 'bathroom', x: worldX(1251), z: 0.66, w: 1, d: 1.24, h: 2.12 },
+      { id: 'bath-mat', kind: 'rug', roomId: 'bathroom', x: worldX(1251), z: 1.65, w: 0.86, d: 0.51 },
+      { id: 'utility-shelf', kind: 'shelf', roomId: 'utility-room', x: worldX(1410), y: 1.7, w: 1.7 },
+      { id: 'utility-lamp', kind: 'table-lamp', roomId: 'utility-room', x: worldX(1480), y: 0.9, z: 0.22, light: true, on: 'utility-cabinet' },
+      { id: 'utility-cabinet', kind: 'laundry', roomId: 'utility-room', x: worldX(1414), z: 0.36, w: 1.82, d: 0.68, h: 0.9, tabletop: 'utility-table' },
+      { id: 'utility-baskets', kind: 'basket', roomId: 'utility-room', x: worldX(1355), z: 1.17 },
+      { id: 'utility-fridge', kind: 'fridge', roomId: 'utility-room', x: worldX(1546), z: 0.37 },
+      { id: 'utility-counter', kind: 'counter', roomId: 'utility-room', x: worldX(1549), z: 1.90, w: 2.06, d: 0.62, rotation: 270 },
     ],
   },
   'studio': {
@@ -132,6 +143,7 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
     ],
   },
   'my-home': {
+    roomViews: { 'home-kitchen': { yaw: 2.13, pitch: 0.5, height: 1.24, margin: 0.18 } },
     rooms: { 'home-bathroom': 'sky', 'home-kitchen': 'clay', 'home-balcony': 'warm', 'home-living': 'warm', 'home-bedroom-a': 'sky', 'home-bedroom-b': 'clay' },
     tabletops: {
       'home-kitchen-counter': { height: 0.9 },
@@ -146,8 +158,8 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
         { points: [{ x: 0, y: 565 }, { x: 0, y: 142 }, { x: 232, y: 142 }, { x: 232, y: 0 }, { x: 980, y: 0 }], openings: [{ at: 810, width: 75 }] },
         { points: [{ x: 980, y: 0 }, { x: 980, y: 565 }], openings: [{ at: 129, width: 123 }] },
         { points: [{ x: 980, y: 129 }, { x: 1055, y: 129 }, { x: 1055, y: 252 }, { x: 980, y: 252 }] },
-        // The south facade is cut away: the kitchen and living room open onto the balcony.
-        { points: [{ x: 0, y: 565 }, { x: 980, y: 565 }], height: 'cut', openings: [{ at: 182, width: 46 }, { at: 355, width: 285 }, { at: 787, width: 142 }] },
+        // The kitchen has a solid back wall. Balcony access is through the living room.
+        { points: [{ x: 0, y: 565 }, { x: 980, y: 565 }], height: 'cut', openings: [{ at: 355, width: 285 }, { at: 787, width: 142 }] },
         { points: [{ x: 787, y: 565 }, { x: 787, y: 637 }, { x: 929, y: 637 }, { x: 929, y: 565 }], height: 'cut' },
         { points: [{ x: 180, y: 565 }, { x: 180, y: 711 }, { x: 576, y: 711 }, ...arc(576, 637, 74, 90, 0, 6).slice(1), { x: 650, y: 565 }], height: 'rail' },
         // Inside walls: the ones running north to south stay up, the rest are cut away.
@@ -167,16 +179,23 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
       tiled: ['home-bathroom', 'home-kitchen', 'home-balcony'],
     },
     furniture: [
-      { id: 'home-bath-mirror', kind: 'moon-gate', roomId: 'home-bathroom', x: myX(45), y: 1.45, z: myZ(149), w: 0.5 },
-      { id: 'home-bath-vanity', kind: 'vanity', roomId: 'home-bathroom', x: myX(45), z: myZ(172), w: 0.7, d: 0.48, h: 0.82 },
-      { id: 'home-bath-toilet', kind: 'toilet', roomId: 'home-bathroom', x: myX(120), z: myZ(181) },
+      { id: 'home-bath-mirror', kind: 'moon-gate', roomId: 'home-bathroom', x: myX(45), y: 1.45, z: myZ(318), w: 0.5, rotation: 180 },
+      { id: 'home-bath-vanity', kind: 'vanity', roomId: 'home-bathroom', x: myX(45), z: myZ(295), rotation: 180, w: 0.7, d: 0.48, h: 0.82 },
+      { id: 'home-bath-toilet', kind: 'toilet', roomId: 'home-bathroom', x: myX(45), z: myZ(181) },
       { id: 'home-bath-window', kind: 'window', roomId: 'home-bathroom', x: myX(7), y: 1.2, z: myZ(245), w: 0.8, h: 0.9, rotation: 90 },
-      { id: 'home-kitchen-fridge', kind: 'fridge', roomId: 'home-kitchen', x: myX(39), z: myZ(358), w: 0.6, d: 0.64, h: 1.8, rotation: 90 },
-      { id: 'home-kitchen-counter', kind: 'counter', roomId: 'home-kitchen', x: myX(38), z: myZ(470), w: 1.6, d: 0.62, h: 0.9, rotation: 90, tabletop: 'home-kitchen-counter' },
-      { id: 'home-kitchen-pendant', kind: 'pendant', roomId: 'home-kitchen', x: myX(140), y: 1.95, z: myZ(445), light: true },
-      { id: 'home-balcony-laundry', kind: 'laundry', roomId: 'home-balcony', x: myX(420), z: myZ(677), w: 1.5, d: 0.6, h: 0.9, rotation: 180 },
+      // West wall, facing the kitchen. South is on the cook's left.
+      { id: 'home-kitchen-counter', kind: 'counter', variant: 'fitted', roomId: 'home-kitchen', x: myX(35), z: myZ(445), w: 2.26, d: 0.56, h: 0.9, rotation: 90, tabletop: 'home-kitchen-counter' },
+      { id: 'home-kitchen-cupboards', kind: 'shelf', variant: 'fitted', roomId: 'home-kitchen', x: myX(7), z: myZ(445), w: 2.26, d: 0.32, y: 0.9, rotation: 90, light: true },
+      { id: 'home-kitchen-window', kind: 'window', variant: 'fitted', roomId: 'home-kitchen', x: myX(43), z: myZ(558), y: 0.95, w: 0.69, h: 1.22, rotation: 180 },
+      { id: 'home-kitchen-fridge', kind: 'fridge', variant: 'fitted', roomId: 'home-kitchen', x: myX(194), z: myZ(529), w: 0.62, d: 0.56, h: 1.58, rotation: 180 },
+      { id: 'home-kitchen-rack', kind: 'kitchen-rack', variant: 'tall', roomId: 'home-kitchen', x: myX(128), z: myZ(534), w: 0.66, d: 0.46, h: 1.64, rotation: 180 },
+      // Keep the kitchen entrance alongside the cart clear.
+      { id: 'home-kitchen-door', kind: 'sliding-door', variant: 'fitted', roomId: 'home-kitchen', x: myX(137), z: myZ(334), w: 0.74, d: 0.04, h: 2.1 },
+      { id: 'home-kitchen-stove-rack', kind: 'kitchen-rack', roomId: 'home-kitchen', x: myX(87), z: myZ(361) },
+      { id: 'home-kitchen-cart', kind: 'utility-cart', roomId: 'home-kitchen', x: myX(141), z: myZ(366) },
+      { id: 'home-balcony-laundry', kind: 'washer', roomId: 'home-balcony', x: myX(216), z: myZ(636), w: 0.6, d: 0.6, h: 0.85, rotation: 90 },
       { id: 'home-balcony-plant', kind: 'plant', roomId: 'home-balcony', x: myX(612), z: myZ(598), variant: 'tall' },
-      { id: 'home-balcony-basket', kind: 'basket', roomId: 'home-balcony', x: myX(250), z: myZ(680) },
+      { id: 'home-balcony-basket', kind: 'basket', roomId: 'home-balcony', x: myX(303), z: myZ(680) },
       { id: 'home-living-window', kind: 'window', roomId: 'home-living', x: myX(492), y: 0.95, z: myZ(7), w: 1.4, h: 1.35 },
       { id: 'home-dining-table', kind: 'dining-table', roomId: 'home-living', x: myX(492), z: myZ(110), w: 1, d: 0.9, h: 0.75 },
       { id: 'home-dining-pendant', kind: 'pendant', roomId: 'home-living', x: myX(492), y: 1.75, z: myZ(110), light: true, on: 'home-dining-table' },
@@ -191,9 +210,9 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
       { id: 'home-bedroom-a-bed', kind: 'bed', roomId: 'home-bedroom-a', x: myX(874), z: myZ(460), w: 1.5, d: 2, rotation: 270 },
       { id: 'home-bedroom-a-side-table', kind: 'nightstand', roomId: 'home-bedroom-a', x: myX(953), z: myZ(355), w: 0.5, d: 0.45, h: 0.56, rotation: 270, tabletop: 'home-bedroom-a-table' },
       { id: 'home-bedroom-a-bay', kind: 'bay-seat', roomId: 'home-bedroom-a', x: myX(858), z: myZ(605), w: 1.36, d: 0.6, rotation: 180 },
-      { id: 'home-bedroom-b-bed', kind: 'bed', roomId: 'home-bedroom-b', x: myX(753), z: myZ(95), w: 1.4, d: 2, rotation: 90 },
-      { id: 'home-bedroom-b-side-table', kind: 'nightstand', roomId: 'home-bedroom-b', x: myX(955), z: myZ(30), w: 0.45, d: 0.4, h: 0.5, rotation: 270, tabletop: 'home-bedroom-b-table' },
-      { id: 'home-bedroom-b-rug', kind: 'rug', roomId: 'home-bedroom-b', x: myX(800), z: myZ(205), w: 1.9, d: 0.6 },
+      { id: 'home-bedroom-b-bed', kind: 'bed', roomId: 'home-bedroom-b', x: myX(840), z: myZ(109), w: 1.4, d: 2, rotation: 0 },
+      { id: 'home-bedroom-b-side-table', kind: 'nightstand', roomId: 'home-bedroom-b', x: myX(952), z: myZ(30), w: 0.45, d: 0.4, h: 0.5, rotation: 0, tabletop: 'home-bedroom-b-table' },
+      { id: 'home-bedroom-b-rug', kind: 'rug', roomId: 'home-bedroom-b', x: myX(840), z: myZ(222), w: 1.9, d: 0.6 },
       { id: 'home-bedroom-b-window', kind: 'window', roomId: 'home-bedroom-b', x: myX(1048), y: 0.95, z: myZ(190), w: 1.1, h: 1.3, rotation: 270 },
       { id: 'home-bedroom-b-bay', kind: 'bay-seat', roomId: 'home-bedroom-b', x: myX(1018), z: myZ(190), w: 1.2, d: 0.66, rotation: 270 },
       { id: 'home-bedroom-b-pendant', kind: 'pendant', roomId: 'home-bedroom-b', x: myX(790), y: 1.7, z: myZ(100), light: true },

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { computed } from 'vue'
-import { afterEach, describe, expect, it } from 'vitest'
+import { computed, createSSRApp, ref } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { afterEach, assert, describe, expect, it, vi } from 'vitest'
+import { useHomeEditor } from '~/composables/home-editor'
 import { FURNITURE_KINDS } from '~/constants/furniture'
 import { clearCustomFloorplans, createHomeStateForTemplate, exportCustomFloorplans, getHomeTemplate, getScene3DTemplate, MAX_CUSTOM_FLOORPLANS, registerCustomFloorplan, removeCustomFloorplan, replaceCustomFloorplans } from '~/utils/floorplan-registry'
 import { compileCustomFloorplan, exportHomeToFloorplanJson, SAMPLE_CUSTOM_FLOORPLANS } from '~/utils/floorplan'
@@ -10,6 +12,7 @@ import { projectPlacement } from '~/utils/scene3d/projection'
 
 describe('custom floorplan v1 spec', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     clearCustomFloorplans(false)
   })
 
@@ -81,6 +84,23 @@ describe('custom floorplan v1 spec', () => {
     }
   })
 
+  it('preserves the apartment hall, bathroom fittings and media wall through export', () => {
+    const base = getHomeTemplate('cloud-apartment')
+    const plan = exportHomeToFloorplanJson(base, getScene3DTemplate(base.id))
+    const result = compileCustomFloorplan(plan)
+    assert(result.ok)
+    const bathroom = result.plan.rooms.find(room => room.id === 'bathroom')!
+    expect(bathroom.tiled).toBe(true)
+    expect(plan.height - bathroom.height).toBeGreaterThan(100)
+    const wall = result.plan.walls!.find(item => item.points[0]?.x === bathroom.x && item.points[0]?.y === bathroom.height)
+    expect(wall?.openings?.[0]?.width).toBeGreaterThanOrEqual(80)
+    const fixtures = result.scene3d.furniture.filter(item => item.roomId === bathroom.id)
+    expect(fixtures.map(item => item.kind)).toEqual(expect.arrayContaining(['shower', 'toilet', 'vanity']))
+    const tv = result.defaultPlacements.find(item => item.deviceId === 'television')!
+    const cabinet = result.scene3d.furniture.find(item => item.id === 'living-media-console')!
+    expect(projectPlacement(result.template, tv)?.position.x).toBeCloseTo(cabinet.x)
+  })
+
   it('reactively updates template and scene3d references when overwriting the same custom id', () => {
     const base = {
       schemaVersion: 1,
@@ -114,6 +134,56 @@ describe('custom floorplan v1 spec', () => {
     const schema = JSON.parse(readFileSync(new URL('../public/schemas/floorplan.v1.schema.json', import.meta.url), 'utf8'))
     expect(schema.properties.schemaVersion.const).toBe(1)
     expect([...schema.$defs.furnitureKind.enum].sort()).toEqual(Object.keys(FURNITURE_KINDS).sort())
+  })
+
+  it('saves and reopens layouts after a plan has entered reactive Nuxt state', async () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: {} }))
+    vi.stubGlobal('useCloudSync', () => ({}))
+    vi.stubGlobal('useState', (_key: string, init: () => unknown) => ref(init()))
+    const sample = SAMPLE_CUSTOM_FLOORPLANS[0]!
+    assert(registerCustomFloorplan(sample, false).ok)
+    const app = createSSRApp({
+      setup() {
+        const editor = useHomeEditor()
+        editor.changeTemplate(sample.id)
+        const id = editor.saveLayout('样板间')
+        assert(id)
+        editor.changeTemplate('studio')
+        expect(editor.applyLayout(id)).toBe(true)
+        expect(editor.state.value.templateId).toBe(sample.id)
+        expect(editor.layouts.value[0]?.name).toBe('样板间')
+        return () => null
+      },
+    })
+    await renderToString(app)
+  })
+
+  it('accepts a single AI JSON block without guessing between multiple plans', () => {
+    const json = JSON.stringify(SAMPLE_CUSTOM_FLOORPLANS[0])
+    const block = `\`\`\`json\n${json}\n\`\`\``
+    expect(compileCustomFloorplan(`示例\n${block}\n`).ok).toBe(true)
+    expect(compileCustomFloorplan(block.replace('json', '')).ok).toBe(true)
+    expect(compileCustomFloorplan(`${block}\n${block}`).ok).toBe(false)
+    expect(compileCustomFloorplan(block.replace(json, '{}')).ok).toBe(false)
+  })
+
+  it('keeps the seaview TV clear of the window on new and previously saved samples', () => {
+    const sample = SAMPLE_CUSTOM_FLOORPLANS.find(item => item.id === 'seaview-loft')!
+    const saved = structuredClone(sample)
+    const window = saved.furniture!.find(item => item.kind === 'window')!
+    Object.assign(window, { roomId: 'loft-living', x: -3.4, z: -3.4, y: undefined, w: 2.2, h: 1.5 })
+    for (const input of [sample, saved]) {
+      const result = compileCustomFloorplan(input)
+      assert(result.ok)
+      const tv = result.defaultPlacements.find(item => item.deviceId === 'television')
+      const frame = result.scene3d.furniture.find(item => item.kind === 'window')
+      expect(tv?.roomId).toBe('loft-living')
+      expect(frame).toMatchObject({ roomId: 'loft-study', x: 1, y: 0.88 })
+    }
+    window.x = -4.1
+    const custom = compileCustomFloorplan(saved)
+    assert(custom.ok)
+    expect(custom.scene3d.furniture.find(item => item.kind === 'window')?.x).toBe(-4.1)
   })
 
   it('rejects reserved ids and invalid JSON cleanly', () => {
