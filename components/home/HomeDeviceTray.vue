@@ -67,7 +67,7 @@ function deviceSubtitle(device: typeof devices.value[number]) {
   if (!device.placed)
     return '待安置 · 点击后再点房间'
   if (props.editMode)
-    return `${device.roomName} · 可拖动调整`
+    return '可拖动调整'
   const status = props.deviceStatuses[device.id]
   return props.activeRoomId === null ? `${device.roomName} · ${status}` : status
 }
@@ -167,16 +167,16 @@ function onRoomChange(deviceId: DeviceKind, event: Event) {
 
 <style scoped>
 .device-tray { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 18px; margin: 0 22px 18px; padding: 12px 16px; border: 1px solid var(--brand-line); border-radius: var(--ylf-radius-xl); background: var(--brand-glass); box-shadow: var(--shadow-md), inset 0 1px 0 var(--brand-highlight); backdrop-filter: blur(20px) saturate(1.2); }
-.device-tray__heading { display: grid; gap: 2px; min-width: 112px; padding-left: 4px; }
+.device-tray__heading { display: grid; gap: 2px; min-width: 84px; padding-left: 4px; }
 .device-tray__heading span { font-size: 14px; font-weight: 750; letter-spacing: -0.01em; }
 .device-tray__heading small { color: var(--brand-muted); font-size: 10px; white-space: nowrap; }
 .device-tray__groups { display: flex; align-items: stretch; gap: 14px; min-width: 0; overflow-x: auto; padding: 4px 2px; scrollbar-width: none; }
-.device-tray__group { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; }
+.device-tray__group { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; }
 .device-tray__group + .device-tray__group { padding-left: 14px; border-left: 1px solid var(--brand-line); }
 .device-tray__group-title { display: grid; justify-items: center; gap: 4px; color: var(--brand-muted); font-size: 9px; font-weight: 700; white-space: nowrap; }
 .device-tray__group-title small { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--brand-glass-sunken); color: var(--brand-ink); font-size: 8px; }
 .device-tray__list { display: flex; gap: 9px; min-width: 0; }
-.device-tray__card { position: relative; flex: 0 0 204px; min-width: 0; }
+.device-tray__card { position: relative; flex: 0 0 clamp(166px, 13.4vw, 204px); min-width: 0; }
 
 .device-tray__item {
   --item-tone: var(--tone-active);
@@ -192,7 +192,7 @@ function onRoomChange(deviceId: DeviceKind, event: Event) {
   padding: 6px 9px;
   border: 1px solid transparent;
   border-radius: 18px;
-  background: var(--brand-glass-sunken);
+  background: color-mix(in srgb, var(--brand-glass-sunken) 65%, transparent);
   color: var(--brand-ink);
   text-align: left;
   cursor: pointer;
@@ -214,13 +214,14 @@ function onRoomChange(deviceId: DeviceKind, event: Event) {
 .device-tray__image { display: grid; place-items: center; width: 48px; height: 48px; transition: transform var(--dur-3) var(--ease-spring); }
 .device-tray__item:hover .device-tray__image { transform: rotate(-4deg) scale(1.06); }
 .device-tray__copy { display: grid; min-width: 0; gap: 3px; }
-.device-tray__copy strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.device-tray__copy small { overflow: hidden; color: var(--brand-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.device-tray__copy strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.device-tray__copy small { overflow: hidden; color: var(--brand-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .device-tray__badge { color: var(--brand-faint); font-size: 15px; transition: color var(--dur-2) ease, transform var(--dur-3) var(--ease-spring); }
 .device-tray__item.is-active .device-tray__badge { color: var(--item-tone); transform: scale(1.1); }
 .device-tray__item[data-placed="false"] .device-tray__badge { color: var(--brand-warm); }
-.device-tray__room-select { position: absolute; z-index: 2; right: 7px; bottom: 5px; display: flex; align-items: center; gap: 3px; max-width: 96px; padding: 2px 5px; border: 1px solid var(--brand-line); border-radius: 8px; background: var(--brand-glass-strong); color: var(--brand-muted); font-size: 8px; animation: rise-in var(--dur-2) var(--ease-out); }
-.device-tray__room-select select { min-width: 0; border: 0; outline: 0; appearance: none; background: transparent; color: var(--brand-ink); font: inherit; font-size: 8px; cursor: pointer; }
+.device-tray__room-select { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding-inline: 10px; border: 1px solid var(--brand-line); border-radius: 8px; background: var(--brand-glass-strong); color: var(--brand-muted); font-size: 12px; animation: rise-in var(--dur-2) var(--ease-out); }
+.device-tray__room-select:focus-within { outline: 2px solid var(--brand-primary); }
+.device-tray__room-select select { min-width: 0; flex: 1; min-height: 32px; border: 0; outline: 0; appearance: none; background: transparent; color: var(--brand-ink); font: inherit; cursor: pointer; }
 .device-tray__room-select > span:last-child { font-size: 8px; pointer-events: none; }
 .device-tray__empty { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 64px; color: var(--brand-muted); }
 .device-tray__empty > span:first-child { color: var(--brand-secondary); font-size: 24px; animation: float-y 3s ease-in-out infinite; }
@@ -247,6 +248,19 @@ function onRoomChange(deviceId: DeviceKind, event: Event) {
   70%, 100% { transform: translateX(100%); }
 }
 
+@media (min-width: 721px) {
+  .device-tray:not(.is-editing) .device-tray__groups { container: device-tray / inline-size; }
+  .device-tray:not(.is-editing) .device-tray__group:only-child { display: block; flex: 1; }
+  .device-tray:not(.is-editing) .device-tray__card { flex: 1 0 164px; max-width: 230px; }
+  .device-tray:not(.is-editing) .device-tray__item { gap: 6px; padding-inline: 6px; }
+}
+@container device-tray (max-width: 1040px) {
+  .device-tray:not(.is-editing) .device-tray__card { flex-basis: 132px; }
+  .device-tray:not(.is-editing) .device-tray__item { grid-template-columns: 44px minmax(0, 1fr); }
+  .device-tray__badge { display: none; }
+  .device-tray__image { width: 44px; }
+  .device-tray__copy strong { font-size: 12px; }
+}
 @media (max-width: 980px) {
   .device-tray { grid-template-columns: 1fr; gap: 8px; }
   .device-tray__heading { display: flex; justify-content: space-between; }
@@ -264,11 +278,10 @@ function onRoomChange(deviceId: DeviceKind, event: Event) {
   .device-tray:not(.is-editing) .device-tray__groups,
   .device-tray:not(.is-editing) .device-tray__list { display: grid; }
   .device-tray:not(.is-editing) .device-tray__list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .device-tray__item { grid-template-columns: 44px 1fr; height: 60px; padding: 6px 8px; }
+  .device-tray__item { grid-template-columns: 44px minmax(0, 1fr); height: 60px; padding: 6px 8px; }
   .device-tray__image { width: 42px; height: 42px; }
   .device-tray__image .plugin-icon { --pi-size: 42px !important; }
   .device-tray__badge { display: none; }
-  .device-tray__room-select { right: 5px; bottom: 4px; }
   .device-tray__empty { justify-content: flex-start; }
 }
 </style>

@@ -127,6 +127,8 @@ function applyAnchors(anchors: ScreenAnchor[]) {
     if (!element)
       continue
     element.style.transform = `translate3d(${anchor.x.toFixed(1)}px, ${anchor.y.toFixed(1)}px, 0)`
+    // Keep the label below high-mounted devices, clear of the scene controls.
+    element.toggleAttribute('data-label-below', anchor.y < 126)
     element.dataset.visible = String(anchor.visible)
   }
 }
@@ -606,12 +608,14 @@ watch(phase, value => scene?.setPhase(value))
       @ended="emit('televisionPause')"
       @error="mediaError"
     />
+    <div v-if="ready" class="scene-life" role="group" aria-label="场景操作">
+      <Transition name="toolbar">
+        <button v-if="viewMoved" type="button" class="home-scene3d__reset-view" aria-label="重置视角" title="回到默认视角" @click="resetView">
+          <span class="i-carbon-center-to-fit" /><span>重置视角</span>
+        </button>
+      </Transition>
+    </div>
     <HomeSceneWalls v-if="visibleWalls" v-model:mode="wallMode" :room-name="wallRoomName" :visible="visibleWalls" @toggle="toggleWall" />
-    <Transition name="toolbar">
-      <button v-if="viewMoved" type="button" class="home-scene3d__reset-view" title="回到默认视角" @click="resetView">
-        <span class="i-carbon-center-to-fit" />重置视角
-      </button>
-    </Transition>
     <div v-if="televisionVisible && televisionStatus !== 'idle'" class="home-scene3d__tv-status">
       <button v-if="televisionStatus === 'blocked'" class="ui-chip" type="button" @click="retryTelevision">
         确认播放电视
@@ -729,8 +733,8 @@ watch(phase, value => scene?.setPhase(value))
 <style scoped>
 .home-scene3d {
   position: relative;
-  overflow: hidden;
-  width: min(100%, calc((100dvh - 222px) * 2));
+  overflow: clip;
+  width: 100%;
   margin-inline: auto;
   aspect-ratio: 2 / 1;
   border: 1px solid var(--brand-line);
@@ -859,6 +863,8 @@ watch(phase, value => scene?.setPhase(value))
   transform: translate(-50%, 0) scale(1);
 }
 
+.home-scene3d__hotspot[data-label-below] .home-scene3d__label { top: 30px; bottom: auto; }
+
 .home-scene3d__hotspot[data-invalid="true"] .home-scene3d__label {
   border-color: color-mix(in oklab, var(--tone-danger) 60%, transparent);
   color: var(--tone-danger);
@@ -905,30 +911,6 @@ watch(phase, value => scene?.setPhase(value))
 
 .home-scene3d__toolbar.is-furniture { padding-left: 4px; }
 
-.home-scene3d__reset-view {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--brand-line);
-  border-radius: 999px;
-  background: var(--brand-glass-strong);
-  box-shadow: var(--shadow-sm);
-  color: var(--brand-ink);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 650;
-  cursor: pointer;
-  backdrop-filter: blur(12px);
-}
-
-.home-scene3d__reset-view > span { font-size: 14px; }
-.home-scene3d__reset-view:hover,
-.home-scene3d__reset-view:focus-visible { background: var(--brand-glass-sunken); outline: none; }
 .home-scene3d__hint .is-phone { display: none; }
 
 .home-scene3d__catalogue {
@@ -940,6 +922,9 @@ watch(phase, value => scene?.setPhase(value))
   gap: 2px;
   width: max-content;
   max-width: calc(100vw - 48px);
+  max-height: min(max(200px, 36dvh), 100vw - 152px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--brand-line);
   border-radius: 16px;
@@ -992,15 +977,11 @@ watch(phase, value => scene?.setPhase(value))
 }
 
 @media (max-width: 720px) {
-  .home-scene3d { width: 100%; aspect-ratio: 1 / 1; border-radius: 24px; }
+  .home-scene3d { max-height: max(340px, 100dvh - 300px); aspect-ratio: 1 / 1; border-radius: 24px; }
   /* The furniture bar takes the bottom edge on phones. */
   .home-scene3d__hint.is-edit { display: none; }
   .home-scene3d__hint .is-desktop { display: none; }
   .home-scene3d__hint .is-phone { display: inline; }
-}
-
-@media (min-width: 721px) and (max-height: 850px) {
-  .home-scene3d { width: min(100%, calc((100dvh - 222px) * 2)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1008,4 +989,47 @@ watch(phase, value => scene?.setPhase(value))
   .home-scene3d { transition: none; }
   .toolbar-enter-active, .toolbar-leave-active { transition: none; }
 }
+.scene-life {
+  position: absolute;
+  z-index: 4;
+  inset: 12px 12px auto auto;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--brand-line);
+  border-radius: 24px;
+  background: var(--brand-glass-strong);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px);
+}
+.scene-life:not(:has(button)) { display: none; }
+.scene-life button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  min-width: 34px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  background: transparent;
+  color: var(--brand-ink);
+  border-radius: 20px;
+  border: 0;
+  cursor: pointer;
+}
+.scene-life button:hover { background: var(--brand-glass-sunken); }
+.scene-life button:focus-visible { outline-offset: -2px; }
+.home-scene3d__reset-view span:first-child { font-size: 16px; }
+@media (max-width: 1120px) {
+  .home-scene3d__reset-view span:last-child { display: none; }
+}
+@media (max-width: 480px) {
+  .home-scene3d__toolbar strong { display: none; }
+  .scene-life { inset: 8px 8px auto auto; gap: 2px; padding: 3px; }
+  .scene-life button { padding: 0 6px; }
+}
+
 </style>

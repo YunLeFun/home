@@ -89,7 +89,7 @@ const planRooms = computed(() => props.template.rooms.map((room, index) => ({
 .home-poster {
   position: relative;
   overflow: hidden;
-  width: min(100%, calc((100dvh - 222px) * 2));
+  width: 100%;
   margin: 0 auto;
   aspect-ratio: 2 / 1;
   border: 1px solid var(--brand-line);
@@ -202,11 +202,8 @@ const planRooms = computed(() => props.template.rooms.map((room, index) => ({
 .home-poster__caption > span { flex: none; font-size: 13px; }
 
 @media (max-width: 720px) {
-  .home-poster { width: 100%; aspect-ratio: 1 / 1; border-radius: 24px; }
+  .home-poster { max-height: max(340px, 100dvh - 300px); aspect-ratio: 1 / 1; border-radius: 24px; }
   .home-poster__caption { border-radius: 14px; }
 }
 
-@media (min-width: 721px) and (max-height: 850px) {
-  .home-poster { width: min(100%, calc((100dvh - 222px) * 2)); }
-}
 </style>

@@ -53,12 +53,12 @@
 
   /* Sky above, warm home below */
   --brand-page-background:
-    radial-gradient(circle at 16% 0%, rgba(191, 219, 254, 0.75), transparent 34%),
-    radial-gradient(circle at 86% 6%, rgba(253, 230, 138, 0.32), transparent 26%),
+    radial-gradient(circle at 16% 0%, rgba(191, 219, 254, 0.52), transparent 34%),
+    radial-gradient(circle at 86% 6%, rgba(253, 230, 138, 0.16), transparent 26%),
     linear-gradient(180deg, #eef5ff 0%, #f6f8fb 46%, #faf7f1 100%);
-  --ambient-a: rgba(147, 197, 253, 0.42);
-  --ambient-b: rgba(253, 224, 138, 0.3);
-  --ambient-c: rgba(254, 205, 170, 0.28);
+  --ambient-a: rgba(147, 197, 253, 0.22);
+  --ambient-b: rgba(253, 224, 138, 0.13);
+  --ambient-c: rgba(254, 205, 170, 0.12);
   --foreground-rgb: 15, 23, 42;
   --background-start-rgb: 238, 245, 255;
   --background-end-rgb: 250, 247, 241;

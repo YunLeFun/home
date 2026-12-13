@@ -202,6 +202,10 @@ function savedDate(layout: SavedHomeLayout) {
   .layout-menu__label { display: none; }
   .layout-menu__toggle { width: 38px; padding: 0; justify-content: center; }
 }
+@media (max-width: 720px) {
+  .layout-menu { position: static; }
+  .layout-menu__panel { top: 54px; right: 14px; max-height: calc(100dvh - 68px); overflow-y: auto; }
+}
 @media (prefers-reduced-motion: reduce) {
   .layout-menu-enter-active, .layout-menu-leave-active { transition: none; }
 }

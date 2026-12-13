@@ -457,7 +457,20 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.home-experience { position: relative; isolation: isolate; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 100%; overflow: hidden; background: var(--brand-page-background); color: var(--brand-ink); }
+.home-experience {
+  position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100dvh; align-content: start; overflow: hidden; background: var(--brand-page-background); color: var(--brand-ink);
+}
+@media (min-width: 961px) {
+  .home-experience {
+    /* Fit the 2:1 room between the header and the device tray. */
+    --chrome-height: 222px;
+    grid-template-columns: minmax(0, max(1004px, (100dvh - var(--chrome-height)) * 2 + 44px));
+    justify-content: center;
+  }
+  .home-experience:has(.device-tray.is-editing) {
+    --chrome-height: 260px;
+  }
+}
 .home-experience > :deep(.home-topbar) { animation: rise-in var(--dur-3) var(--ease-out) backwards; }
 .home-stage { position: relative; display: grid; align-items: center; min-height: 0; padding: 0 22px 14px; animation: rise-in var(--dur-4) var(--ease-out) 90ms backwards; }
 .home-experience > :deep(.device-tray) { animation: rise-in var(--dur-3) var(--ease-out) 200ms backwards; }
@@ -485,7 +498,7 @@ onUnmounted(() => {
 .notice-enter-from, .notice-leave-to { opacity: 0; transform: translate(-50%, 14px) scale(0.92); }
 @media (prefers-reduced-motion: reduce) { .poster-leave-active { transition: none; } }
 @keyframes ghost-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } }
-@media (min-width: 721px) and (max-height: 850px) { .home-stage { max-height: calc(100vh - 206px); } }
+
 @media (max-width: 720px) {
   .home-experience { display: block; min-height: 100%; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
   .home-stage { display: block; padding: 0 10px 12px; }

@@ -60,7 +60,7 @@ const modes = [{ value: 'auto', label: '自动' }, { value: 'manual', label: '�
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 32px;
+  min-height: 44px;
   padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
@@ -94,7 +94,11 @@ const modes = [{ value: 'auto', label: '自动' }, { value: 'manual', label: '�
   font-size: 12px;
   cursor: pointer;
 }
-.scene-walls__side[aria-pressed='true'] { color: white; background: var(--brand-primary); border-color: var(--brand-primary); }
+.scene-walls__side[aria-pressed='true'] { color: var(--ylf-c-text-on-accent); background: var(--brand-primary); border-color: var(--brand-primary); }
 .scene-walls__side:disabled { cursor: default; }
 .scene-walls__side:disabled[aria-pressed='true'] { color: var(--brand-ink); background: var(--brand-glass-sunken); border-color: var(--brand-line); }
+@media (max-width: 480px) {
+  .scene-walls { top: 8px; left: 8px; }
+  .scene-walls__trigger { min-height: 42px; }
+}
 </style>

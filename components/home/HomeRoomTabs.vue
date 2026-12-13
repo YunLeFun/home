@@ -75,7 +75,11 @@ useResizeObserver(navRef, measure)
 .room-tabs {
   position: absolute;
   z-index: 9;
-  top: 16px;
+  top: 12px;
+  width: max-content;
+  max-width: calc(100% - 580px);
+  overflow-x: auto;
+  scrollbar-width: none;
   left: 50%;
   display: flex;
   gap: 4px;
@@ -108,13 +112,13 @@ useResizeObserver(navRef, measure)
   justify-content: center;
   gap: 6px;
   min-width: 60px;
-  min-height: 32px;
+  min-height: 34px;
   padding: 0 11px;
   border: 0;
   border-radius: 12px;
   background: transparent;
   color: var(--brand-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   cursor: pointer;
   white-space: nowrap;
@@ -133,7 +137,7 @@ useResizeObserver(navRef, measure)
   border-radius: 999px;
   background: var(--brand-glass-sunken);
   color: var(--brand-muted);
-  font-size: 9px;
+  font-size: 10px;
   transition: background var(--dur-2) ease, color var(--dur-2) ease;
 }
 
@@ -142,7 +146,7 @@ useResizeObserver(navRef, measure)
   color: var(--ylf-c-text-on-accent);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .room-tabs {
     position: relative;
     top: auto;
@@ -150,13 +154,13 @@ useResizeObserver(navRef, measure)
     z-index: 3;
     width: fit-content;
     max-width: 100%;
-    overflow-x: auto;
     overscroll-behavior-x: contain;
-    scrollbar-width: none;
     margin: 4px auto 10px;
     transform: none;
   }
+}
 
+@media (max-width: 720px) {
   .room-tabs__overview { display: none !important; }
   .room-tabs button { min-width: 64px; min-height: 36px; gap: 5px; padding: 0 10px; font-size: 12px; }
   .room-tabs button.is-empty { min-width: 44px; }

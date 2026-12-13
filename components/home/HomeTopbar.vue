@@ -74,15 +74,23 @@ onMounted(refresh)
       <button class="ui-btn home-floorplan-btn" type="button" title="导入或用 AI 生成定制户型" @click="emit('openFloorplan')">
         <span class="i-carbon-magic-wand" /><span class="home-floorplan-btn__label">AI 定制户型</span>
       </button>
+      <div v-if="editMode" class="home-history">
+        <button type="button" title="撤销" aria-label="撤销" :disabled="!canUndo" @click="emit('undo')">
+          <span class="i-carbon-undo" />
+        </button>
+        <button type="button" title="重做" aria-label="重做" :disabled="!canRedo" @click="emit('redo')">
+          <span class="i-carbon-redo" />
+        </button>
+      </div>
+      <span class="home-sync" :data-status="syncStatus" role="status" aria-live="polite" aria-atomic="true">
+        <span class="home-sync__dot" />{{ syncLabel }}
+      </span>
     </div>
 
     <div class="home-topbar__actions">
       <NuxtLink class="ui-btn home-market-link" to="/market" title="家电市场">
         <span class="i-carbon-store" /><span class="home-market-link__text">市场</span>
       </NuxtLink>
-      <span class="home-sync" :data-status="syncStatus" role="status" aria-live="polite" aria-atomic="true">
-        <span class="home-sync__dot" />{{ syncLabel }}
-      </span>
       <HomeLayoutMenu
         :layouts="layouts"
         :active-layout-id="activeLayoutId"
@@ -92,15 +100,7 @@ onMounted(refresh)
         @rename="(id, name) => emit('renameLayout', id, name)"
         @remove="emit('removeLayout', $event)"
       />
-      <div v-if="editMode" class="home-history">
-        <button type="button" title="撤销" aria-label="撤销" :disabled="!canUndo" @click="emit('undo')">
-          <span class="i-carbon-undo" />
-        </button>
-        <button type="button" title="重做" aria-label="重做" :disabled="!canRedo" @click="emit('redo')">
-          <span class="i-carbon-redo" />
-        </button>
-      </div>
-      <button class="ui-btn home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
+      <button class="ui-btn ui-btn--primary home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
         <span v-if="editMode" class="i-carbon-checkmark" />
         <span v-else class="i-carbon-edit" />
         {{ editMode ? '完成摆放' : '编辑家园' }}
@@ -121,21 +121,22 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-.home-topbar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 18px; min-height: 76px; padding: 12px 24px; }
+.home-topbar { display: grid; position: relative; z-index: 20; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 24px; min-height: 76px; padding: 12px 22px; }
 .home-brand { display: inline-flex; align-items: center; justify-self: start; gap: 11px; color: var(--brand-ink); text-decoration: none; }
-.home-brand__mark { display: block; width: 42px; height: 42px; filter: drop-shadow(0 7px 9px rgba(30, 64, 115, 0.18)); transition: transform var(--dur-3) var(--ease-spring); }
+.home-brand__mark { display: block; width: 42px; height: 42px; transition: transform var(--dur-3) var(--ease-spring); }
 .home-brand:hover .home-brand__mark { transform: translateY(-2px) rotate(-6deg); }
 .home-brand > span:last-child { display: grid; gap: 1px; }
 .home-brand strong { font-size: 17px; letter-spacing: -0.02em; }
 .home-brand small { color: var(--brand-muted); font-size: 10px; }
-.home-topbar__templates { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.home-template-select { position: relative; display: flex; align-items: center; gap: 8px; min-width: 178px; padding: 9px 12px; border: 1px solid var(--brand-outline); border-radius: 14px; background: var(--brand-glass); box-shadow: var(--shadow-sm), inset 0 1px 0 var(--brand-highlight); color: var(--brand-muted); backdrop-filter: blur(14px); transition: box-shadow var(--dur-2) ease, transform var(--dur-3) var(--ease-spring); }
+.home-topbar__templates { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 22px; border-left: 1px solid var(--brand-line-strong); }
+.home-template-select { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; width: 172px; min-height: 38px; padding: 0 12px; border: 1px solid var(--brand-outline); border-radius: 14px; background: var(--brand-glass); box-shadow: var(--shadow-sm), inset 0 1px 0 var(--brand-highlight); color: var(--brand-muted); backdrop-filter: blur(14px); transition: box-shadow var(--dur-2) ease, transform var(--dur-3) var(--ease-spring); }
 .home-template-select:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
-.home-template-select select { width: 100%; border: 0; outline: 0; appearance: none; background: transparent; color: var(--brand-ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.home-template-select select { min-width: 0; width: 100%; border: 0; outline: 0; appearance: none; background: transparent; color: var(--brand-ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .home-template-select > span:last-child { font-size: 12px; pointer-events: none; }
+.home-floorplan-btn { color: var(--brand-primary); background: color-mix(in srgb, var(--brand-primary) 9%, var(--brand-glass)); }
 .home-floorplan-btn:hover { border-color: var(--brand-primary); }
 .home-topbar__actions { display: flex; align-items: center; justify-self: end; gap: 10px; }
-.home-sync { display: inline-flex; align-items: center; gap: 7px; color: var(--brand-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.home-sync { margin-left: auto; margin-right: 6px; display: inline-flex; align-items: center; gap: 7px; color: var(--brand-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .home-sync__dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca49f; box-shadow: 0 0 0 4px rgba(105, 113, 109, 0.12); }
 .home-sync[data-status="synced"] .home-sync__dot { background: var(--tone-active); box-shadow: 0 0 0 4px var(--tone-active-soft); }
 .home-sync[data-status="syncing"] .home-sync__dot { background: var(--brand-warm); animation: sync-pulse 1s ease-in-out infinite; }
@@ -149,32 +150,45 @@ onMounted(refresh)
 .home-avatar:hover { transform: scale(1.06); }
 .home-avatar.is-pending { opacity: 0.65; }
 @keyframes sync-pulse { 50% { opacity: 0.35; transform: scale(0.78); } }
+.home-template-select:focus-within { outline: 2px solid var(--brand-primary); }
+.home-template-select > span { flex: none; }
+.home-history, .home-floorplan-btn { flex: none; }
+.home-market-link { background: transparent; border-color: transparent; }
+.home-market-link:hover { background: var(--brand-glass); }
+@media (max-width: 1040px) {
+  .home-topbar { gap: 12px; padding-inline: 14px; }
+  .home-topbar__templates { padding-left: 12px; }
+  /* Keep the live region available to screen readers. */
+  .home-sync {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 @media (max-width: 840px) {
-  .home-topbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; min-height: 60px; padding: 8px 12px; }
-  .home-template-select { justify-self: start; min-width: 0; width: max-content; max-width: 100%; gap: 4px; padding: 7px 8px; border-radius: 10px; }
-  .home-template-select select { width: auto; min-width: 0; min-height: 22px; }
+  .home-topbar { gap: 10px; min-height: 64px; padding: 10px; }
+  .home-topbar__actions { gap: 6px; }
+  .home-brand small, .home-market-link__text { display: none; }
+  .home-brand__mark { width: 34px; height: 34px; }
+  .home-market-link { width: 38px; padding: 0; background: var(--brand-glass); border-color: var(--brand-outline); }
+  .home-edit-button { padding: 0 10px; }
+  .home-template-select { gap: 5px; padding-inline: 8px; }
+}
+@media (max-width: 720px) {
+  .home-topbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .home-topbar__templates { grid-area: 2 / 1 / 3 / -1; border: 0; padding: 0; }
+  .home-template-select { flex: 1; }
+  .home-brand { gap: 6px; }
+  .home-brand strong { font-size: 15px; }
+  .home-avatar { width: 34px; height: 34px; }
+  .home-history button { width: 36px; height: 36px; }
+}
+@media (max-width: 360px) {
+  .home-brand > span:last-child { display: none; }
+  .home-floorplan-btn { padding-inline: 8px; }
   .home-template-select > span:first-child { display: none; }
-  .home-topbar__actions { gap: 5px; }
-  .home-brand small, .home-sync, .home-avatar { display: none; }
-  .home-edit-button { padding: 0 11px; }
-  .home-market-link__text { display: none; }
-  .home-market-link { width: 38px; padding: 0; justify-content: center; }
-  .home-floorplan-btn__label { display: none; }
-  .home-floorplan-btn { width: 36px; min-height: 36px; padding: 0; justify-content: center; }
-}
-@media (max-width: 480px) {
-  .home-topbar { gap: 6px; padding-inline: 8px; }
-  .home-brand { gap: 5px; }
-  .home-brand strong { font-size: 14px; white-space: nowrap; }
-  .home-topbar.is-editing .home-brand > span { display: none; }
-  .home-history button { width: 27px; }
-  .home-edit-button { width: 38px; padding: 0; justify-content: center; font-size: 0; }
-  .home-edit-button span { font-size: 16px; }
-  .home-brand__mark { width: 32px; height: 32px; }
-}
-@media (max-width: 350px) {
-  .home-brand > span { display: none; }
-  .home-topbar.is-editing { gap: 4px; }
-  .home-topbar.is-editing .home-topbar__actions { gap: 2px; }
 }
 </style>
