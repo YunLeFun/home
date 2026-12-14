@@ -1,5 +1,21 @@
 # Yun Home Design QA
 
+## 3D Web release check · 2026-12-14
+
+Tested a local static export in Chromium with SwiftShader, guest data, and reduced motion. The production deployment and authenticated device sync were outside this check.
+
+| Area | Checks that passed |
+| --- | --- |
+| Layout | At 320, 390, 768, 1024 and 1366 px wide, the scene and its visible controls stayed inside the viewport. The bedroom tray displayed the full bedside light name at 320 px. |
+| Scene | Switched rooms, moved Xiaoyun in, and checked the night palette with the bedside light off and on. The resident tests cover repeated tinting, distance falloff and daylight restoration. |
+| Overlays | Opened the furniture menu, wall panel and quick controls. Escape dismissed each. Switching rooms closed the wall panel. |
+| Recovery | Forced WebGL context loss, retried from the preview and verified that Xiaoyun returned. With WebGL2 disabled, the dark preview, touch controls and floor plan dialog still worked. |
+| Static site | Fetched the homepage, market, six device pages, auth callback, manifest, service worker and model. A fresh service worker activated and an offline reload displayed the preview. The optional model is outside the precache. |
+
+To repeat the static check, run `pnpm generate` and serve `.output/public` on localhost. Use a clean browser profile, wait for the service worker to control the page, then reload offline. The precache must exclude the host fallback files because their rewritten URLs `/200` and `/404` can fail installation.
+
+## Archived 2D review · July 2026
+
 > **Historical record.** This QA pass covers the 2D SVG room scene from July 2026. That scene has since been replaced by the 3D diorama (`components/home/HomeScene3D.vue`, `utils/scene3d/`), so the vector layers, `data-*` hooks and screenshots below no longer describe the current app.
 
 ## Source of truth
