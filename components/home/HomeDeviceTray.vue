@@ -284,4 +284,11 @@ function onRoomChange(deviceId: DeviceKind, event: Event) {
   .device-tray__badge { display: none; }
   .device-tray__empty { justify-content: flex-start; }
 }
+
+@media (max-width: 359px) {
+  .device-tray__item { grid-template-columns: 36px minmax(0, 1fr); gap: 5px; padding-inline: 5px; }
+  .device-tray__image { width: 36px; height: 36px; }
+  .device-tray__image .plugin-icon { --pi-size: 36px !important; }
+  .device-tray__copy strong { font-size: 12px; }
+}
 </style>

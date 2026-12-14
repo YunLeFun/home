@@ -11,7 +11,9 @@ const props = defineProps<{
   activeRoomId: string | null
   /** Shown because 3D cannot run here, not just while it starts. */
   fallback?: boolean
+  canRetry?: boolean
 }>()
+const emit = defineEmits<{ retry: [] }>()
 
 // Posters are exported from the 3D diorama by `pnpm scene:posters`.
 const variant = computed(() => props.phase === 'night' ? 'night' : 'day')
@@ -80,7 +82,8 @@ const planRooms = computed(() => props.template.rooms.map((room, index) => ({
     </div>
     <figcaption v-if="fallback" class="home-poster__caption">
       <span class="i-carbon-image" />
-      当前浏览器无法显示 3D，这是家园预览；用下方设备卡片控制和摆放设备
+      <span>{{ canRetry ? '3D 场景暂不可用' : '当前为家园预览' }}，可用下方卡片控制设备</span>
+      <button v-if="canRetry" type="button" @click="emit('retry')">重试 3D</button>
     </figcaption>
   </figure>
 </template>
@@ -186,6 +189,7 @@ const planRooms = computed(() => props.template.rooms.map((room, index) => ({
   display: flex;
   align-items: center;
   gap: 7px;
+  width: max-content;
   max-width: calc(100% - 24px);
   padding: 7px 12px;
   border: 1px solid var(--brand-line);
@@ -199,7 +203,15 @@ const planRooms = computed(() => props.template.rooms.map((room, index) => ({
   backdrop-filter: blur(12px);
 }
 
-.home-poster__caption > span { flex: none; font-size: 13px; }
+.home-poster__caption > span:first-child { flex: none; font-size: 14px; }
+.home-poster__caption button {
+  flex: none;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--brand-primary);
+  color: var(--ylf-c-text-on-accent);
+  cursor: pointer;
+}
 
 @media (max-width: 720px) {
   .home-poster { max-height: max(340px, 100dvh - 300px); aspect-ratio: 1 / 1; border-radius: 24px; }

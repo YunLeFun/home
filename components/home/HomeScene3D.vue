@@ -84,6 +84,14 @@ const draggingFurniture = shallowRef<string | null>(null)
 const hoveredFurniture = shallowRef<string | null>(null)
 /** The open menu of the edit bar, and the reset waiting for a second click. */
 const barMenu = shallowRef<'catalogue' | 'reset' | null>(null)
+const furnitureBar = useTemplateRef<HTMLElement>('furnitureBar')
+onClickOutside(furnitureBar, () => { barMenu.value = null })
+
+function closeFurnitureMenu() {
+  furnitureBar.value?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus()
+  barMenu.value = null
+}
+
 const pendingReset = shallowRef<HomeResetScope | null>(null)
 const RESET_LABELS: Record<HomeResetScope, string> = { furniture: '重置家具', devices: '重置设备', all: '全部重置' }
 const RESET_HINTS: Record<HomeResetScope, string> = {
@@ -335,11 +343,19 @@ function handleWheel(event: WheelEvent) {
   // Trackpad pinches arrive as wheel events with Ctrl held, in finer steps.
   scene.zoomBy(Math.exp(event.deltaY * (event.ctrlKey ? 0.01 : 0.0015)))
   viewMoved.value = true
+  if (!props.editMode)
+    gestureLearned.value = true
 }
 
 function resetView() {
   scene?.resetView()
   viewMoved.value = false
+}
+
+function cancelPointer(event: PointerEvent) {
+  releaseTouch(event)
+  if (press?.id === event.pointerId)
+    handlePointerCancel()
 }
 
 function handlePointerCancel() {
@@ -497,6 +513,12 @@ function insetFor() {
   return window.innerWidth > 720 ? props.insetRight ?? 0 : 0
 }
 
+// Remove the listener before dispose() deliberately releases the WebGL context.
+useEventListener(canvas, 'webglcontextlost', (event) => {
+  event.preventDefault()
+  emit('failed')
+})
+
 onMounted(async () => {
   const element = canvas.value
   if (!element)
@@ -514,10 +536,6 @@ onMounted(async () => {
       reducedMotion: motionQuery.matches,
       onProject: applyAnchors,
       onWallVisibilityChange: (visibility) => { wallVisibility.value = visibility },
-    })
-    element.addEventListener('webglcontextlost', (event) => {
-      event.preventDefault()
-      emit('failed')
     })
     const rect = shell.value!.getBoundingClientRect()
     scene.resize(rect.width, rect.height)
@@ -553,6 +571,8 @@ onMounted(async () => {
     visibilityObserver.observe(shell.value!)
     syncPaused()
     requestAnimationFrame(() => {
+      if (!scene)
+        return
       ready.value = true
       emit('ready')
     })
@@ -591,6 +611,7 @@ watch(() => [props.robotCleaning, props.robotProgress] as const, ([cleaning, pro
 watch(() => [props.activeRoomId, props.overviewMode] as const, ([roomId, overview]) => {
   scene?.setFocus(roomId, overview && (props.handDrawn || window.innerWidth > 720))
   viewMoved.value = false
+  barMenu.value = null
 })
 watch(() => props.selectedDeviceId, selected => scene?.setSelection(selected))
 watch(() => props.editMode, (editing) => {
@@ -619,7 +640,7 @@ watch(phase, value => scene?.setPhase(value))
       @pointerdown="handlePointerDown($event)"
       @pointermove="handlePointerMove"
       @pointerup="handlePointerUp"
-      @pointercancel="releaseTouch($event); handlePointerCancel()"
+      @pointercancel="cancelPointer"
       @pointerleave="handlePointerLeave"
       @wheel.prevent="handleWheel"
       @contextmenu.prevent
@@ -642,7 +663,7 @@ watch(phase, value => scene?.setPhase(value))
           <span class="i-carbon-center-to-fit" /><span>重置视角</span>
         </button>
       </Transition>
-      <button v-if="!editMode" type="button" aria-label="小云入住" :aria-pressed="resident" :disabled="loadingGuest" title="开空调钻被窝，关灯睡觉，扫地时搭便车" @click="toggleGuest">
+      <button v-if="!editMode" type="button" :aria-label="loadingGuest ? '小云搬家中' : failedGuest ? '重试加载小云' : '小云入住'" :aria-busy="loadingGuest" :aria-pressed="resident" :disabled="loadingGuest" title="开空调钻被窝，关灯睡觉，扫地时搭便车" @click="toggleGuest">
         <i class="i-carbon-cloud" />{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}
       </button>
       <button v-if="!editMode" type="button" :aria-label="phase === 'night' ? '开灯' : '关灯'" :title="phase === 'night' ? '开灯' : '关灯'" @click="toggleLighting">
@@ -677,7 +698,7 @@ watch(phase, value => scene?.setPhase(value))
         @pointerdown="editMode && handlePointerDown($event, id)"
         @pointermove="handlePointerMove"
         @pointerup="handlePointerUp"
-        @pointercancel="handlePointerCancel"
+        @pointercancel="cancelPointer"
         @pointerenter="hoverHotspot(id)"
         @pointerleave="hoverHotspot(null)"
       >
@@ -723,19 +744,19 @@ watch(phase, value => scene?.setPhase(value))
       </div>
     </Transition>
     <Transition name="toolbar">
-      <div v-if="showFurnitureBar" class="home-scene3d__toolbar is-furniture" role="toolbar" aria-label="家具">
+      <div v-if="showFurnitureBar" ref="furnitureBar" class="home-scene3d__toolbar is-furniture" role="toolbar" aria-label="家具" @keydown.esc.stop="closeFurnitureMenu">
         <button type="button" :aria-expanded="barMenu === 'catalogue'" aria-haspopup="menu" @click="toggleMenu('catalogue')">
           <span class="i-carbon-add" />添加家具
         </button>
         <button type="button" :aria-expanded="barMenu === 'reset'" aria-haspopup="menu" @click="toggleMenu('reset')">
           <span class="i-carbon-reset" />重置
         </button>
-        <div v-if="barMenu === 'catalogue'" class="home-scene3d__catalogue" role="menu" aria-label="添加到当前房间" @keydown.esc="barMenu = null">
+        <div v-if="barMenu === 'catalogue'" class="home-scene3d__catalogue" role="menu" aria-label="添加到当前房间">
           <button v-for="kind in FURNITURE_CATALOGUE" :key="kind" type="button" role="menuitem" @click="chooseFurniture(kind)">
             {{ FURNITURE_KINDS[kind].name }}
           </button>
         </div>
-        <div v-if="barMenu === 'reset'" class="home-scene3d__catalogue is-list" role="menu" aria-label="重置" @keydown.esc="barMenu = null">
+        <div v-if="barMenu === 'reset'" class="home-scene3d__catalogue is-list" role="menu" aria-label="重置">
           <button
             v-for="scope in (['furniture', 'devices', 'all'] as const)"
             :key="scope"
@@ -757,8 +778,8 @@ watch(phase, value => scene?.setPhase(value))
     <Transition name="gesture-hint">
       <p v-if="!editMode && !gestureLearned" class="home-scene3d__hint">
         <span class="i-carbon-touch-interaction" aria-hidden="true" />
-        <span class="is-desktop">拖动平移 · 右键旋转 · 滚轮缩放 · 点击场景里的设备控制</span>
-        <span class="is-phone">拖动旋转 · 双指缩放 · 点击场景里的设备控制</span>
+        <span class="is-desktop">拖动平移 · 右键旋转 · 滚轮缩放 · 点击设备操控</span>
+        <span class="is-phone">拖动旋转 · 双指缩放 · 轻点设备操控</span>
       </p>
     </Transition>
   </section>
@@ -944,6 +965,7 @@ watch(phase, value => scene?.setPhase(value))
 .home-scene3d__toolbar button:focus-visible { background: var(--brand-glass-sunken); outline: none; }
 
 .home-scene3d__toolbar.is-furniture { padding-left: 4px; }
+.home-scene3d__toolbar button[aria-expanded=true] { color: var(--brand-primary); background: var(--brand-glass-sunken); }
 
 .home-scene3d__hint .is-phone { display: none; }
 
@@ -962,12 +984,11 @@ watch(phase, value => scene?.setPhase(value))
   padding: 6px;
   border: 1px solid var(--brand-line);
   border-radius: 16px;
-  background: var(--brand-glass-strong);
+  background: var(--brand-surface-raised);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(12px);
 }
 
-.home-scene3d__catalogue button { justify-content: center; min-width: 72px; }
+.home-scene3d__catalogue button { justify-content: center; min-width: 72px; min-height: 36px; font-size: 12px; }
 .home-scene3d__catalogue.is-list { grid-template-columns: 1fr; min-width: 200px; }
 .home-scene3d__catalogue.is-list button { display: grid; justify-content: start; gap: 1px; min-height: 44px; padding: 6px 12px; border-radius: 12px; text-align: left; }
 .home-scene3d__catalogue.is-list small { color: var(--brand-muted); font-size: 10px; font-weight: 500; }
@@ -989,7 +1010,7 @@ watch(phase, value => scene?.setPhase(value))
   border-radius: 999px;
   background: var(--brand-glass);
   color: var(--brand-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   pointer-events: none;
   backdrop-filter: blur(10px);
@@ -1065,6 +1086,7 @@ watch(phase, value => scene?.setPhase(value))
   .home-scene3d__toolbar strong { display: none; }
   .scene-life { inset: 8px 8px auto auto; gap: 2px; padding: 3px; }
   .scene-life button { padding: 0 6px; }
+  .home-scene3d__hint { left: 50%; translate: -50% 0; white-space: nowrap; }
 }
 @media (max-width: 720px) {
   .is-drawing .home-scene3d__hint { display: none; }

@@ -2,7 +2,7 @@
 import type { ApartmentWallSide, WallMode } from '~/utils/scene3d/apartment-walls'
 import { APARTMENT_WALL_SIDES } from '~/utils/scene3d/apartment-walls'
 
-defineProps<{
+const props = defineProps<{
   roomName: string
   visible: Record<ApartmentWallSide, boolean>
 }>()
@@ -10,12 +10,25 @@ defineProps<{
 const emit = defineEmits<{ toggle: [side: ApartmentWallSide] }>()
 const mode = defineModel<WallMode>('mode', { required: true })
 
+const panel = useTemplateRef<HTMLDetailsElement>('panel')
+
+function closePanel(restoreFocus = false) {
+  if (!panel.value?.open)
+    return
+  panel.value.open = false
+  if (restoreFocus)
+    panel.value.querySelector('summary')?.focus()
+}
+
+onClickOutside(panel, () => closePanel())
+watch(() => props.roomName, () => closePanel())
+
 const labels: Record<ApartmentWallSide, string> = { back: '后墙', left: '左墙', right: '右墙', front: '前墙' }
 const modes = [{ value: 'auto', label: '自动' }, { value: 'manual', label: '手动' }] as const
 </script>
 
 <template>
-  <details class="scene-walls">
+  <details ref="panel" class="scene-walls" @keydown.esc.stop="closePanel(true)">
     <summary class="scene-walls__trigger">
       <span class="i-carbon-view" aria-hidden="true" />墙面
     </summary>
@@ -68,6 +81,7 @@ const modes = [{ value: 'auto', label: '自动' }, { value: 'manual', label: '�
   cursor: pointer;
   list-style: none;
 }
+.scene-walls[open] .scene-walls__trigger { background: var(--brand-primary); color: var(--ylf-c-text-on-accent); }
 .scene-walls__trigger::-webkit-details-marker { display: none; }
 .scene-walls__panel {
   display: grid;

@@ -120,6 +120,11 @@ function selectDevice(deviceId: DeviceKind) {
   }
 }
 
+onKeyStroke('Escape', (event) => {
+  if (!event.defaultPrevented && !floorplanOpen.value && !editor.editMode.value && editor.selectedDeviceId.value)
+    editor.selectedDeviceId.value = null
+})
+
 function pauseTelevision() {
   const television = deviceStates.television
   if (television.state.value.playing)
@@ -329,7 +334,6 @@ function removeDevice(deviceId: DeviceKind) {
 function handle3dFailed() {
   sceneRenderer.disable3d()
   scene3dReady.value = false
-  showNotice('当前设备无法显示 3D，已换成家园预览')
 }
 
 watch(mount3d, (mounted) => {
@@ -404,6 +408,8 @@ onUnmounted(() => {
           :phase="phase"
           :active-room-id="overviewMode ? null : editor.activeRoomId.value"
           :fallback="sceneRenderer.resolved.value && !mount3d"
+          :can-retry="sceneRenderer.canRetry.value"
+          @retry="sceneRenderer.retry3d"
         />
       </Transition>
       <ClientOnly>
@@ -536,8 +542,15 @@ onUnmounted(() => {
 .home-ambient span:nth-child(2) { top: -12vmax; right: -14vmax; background: var(--ambient-b); animation-duration: 34s; animation-delay: -9s; }
 .home-ambient span:nth-child(3) { bottom: -24vmax; left: 30%; background: var(--ambient-c); animation-duration: 40s; animation-delay: -17s; }
 
-.home-scene-stack { display: grid; min-width: 0; }
-.home-scene-stack > * { grid-area: 1 / 1; }
+.home-scene-stack { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.home-scene-stack > * { grid-area: 1 / 1; min-width: 0; }
+/* Keep the poster and live canvas aligned when a portrait screen has spare height. */
+@media (min-width: 721px) and (max-width: 960px) and (orientation: portrait) {
+  .home-scene-stack > * { min-height: min(68vw, 100dvh - 280px); }
+}
+@media (max-width: 720px) {
+  .home-scene-stack > * { min-height: min(118vw, 100dvh - 382px); }
+}
 .poster-leave-active { transition: opacity 700ms var(--ease-out); }
 .poster-leave-to { opacity: 0; }
 .home-stage__control { position: absolute; z-index: 12; top: 50%; right: 42px; transform: translateY(-50%); }
@@ -554,10 +567,10 @@ onUnmounted(() => {
 @keyframes ghost-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } }
 
 @media (max-width: 720px) {
-  .home-experience { display: block; min-height: 100%; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
+  .home-experience { display: block; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
   .home-stage { display: block; padding: 0 10px 12px; }
   .home-stage__control { position: fixed; z-index: 40; top: auto; right: 0; bottom: 0; left: 0; max-height: 80vh; overflow-y: auto; transform: none; }
-  .home-notice { position: fixed; bottom: 84px; white-space: nowrap; }
+  .home-notice { position: fixed; bottom: 84px; width: max-content; max-width: calc(100vw - 32px); text-align: center; white-space: normal; }
   .control-panel-enter-from, .control-panel-leave-to { filter: none; transform: translateY(100%); }
   .control-panel-enter-active { transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2) ease; }
 }

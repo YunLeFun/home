@@ -32,10 +32,17 @@ export function useSceneRenderer() {
 
   const renderer = computed<SceneRenderer>(() => resolved.value && supported.value ? '3d' : 'poster')
 
-  /** Fall back to the poster for this visit, for example after losing the WebGL context. */
-  function disable3d() {
-    supported.value = false
+  // A lost context or failed chunk can recover without reloading the editor.
+  const canRetry = useState('scene-3d-retry', () => false)
+  function retry3d() {
+    canRetry.value = false
+    supported.value = true
   }
 
-  return { renderer, supported, resolved, disable3d }
+  function disable3d() {
+    supported.value = false
+    canRetry.value = true
+  }
+
+  return { renderer, supported, resolved, disable3d, canRetry, retry3d }
 }
