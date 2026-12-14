@@ -21,77 +21,69 @@ struct HomeWindow: View {
 
   var body: some View {
     NavigationSplitView {
-      List(selection: sidebarSelection) {
-        Section {
-          Label("我的家", systemImage: "house").tag(HomeDestination.overview)
-        }
-        Section("房间") {
-          ForEach(store.rooms) { room in
-            Label(room.name, systemImage: room.symbol)
-              .badge(itemCount(in: room))
-              .tag(HomeDestination.room(room))
+      VStack(spacing: 0) {
+        List(selection: sidebarSelection) {
+          Section {
+            Label("我的家", systemImage: "house").tag(HomeDestination.overview)
           }
-        }
-        Section("设备") {
-          ForEach(store.virtualDevices) { device in
-            HStack {
-              Label(device.name, systemImage: device.symbol)
-              Spacer()
-              if store.isActive(device) {
-                ActiveStatusDot(color: store.tone(for: device).fill)
-              }
-            }.tag(HomeDestination.device(device))
+          Section("房间") {
+            ForEach(store.rooms) { room in
+              Label(room.name, systemImage: room.symbol)
+                .badge(itemCount(in: room))
+                .tag(HomeDestination.room(room))
+            }
           }
-        }
-        if !store.haDevices.isEmpty {
-          Section("真实空调") {
-            ForEach(store.haDevices) { device in
+          Section("设备") {
+            ForEach(store.virtualDevices) { device in
               HStack {
-                Label(device.label, systemImage: "air.conditioner.horizontal")
+                Label(device.name, systemImage: device.symbol)
                 Spacer()
-                if store.isHAActive(device.id) {
-                  ActiveStatusDot(color: (store.haConnections[device.id]?.displayMode == "heat" ? HomeTone.heat : HomeTone.cool).fill)
+                if store.isActive(device) {
+                  ActiveStatusDot(color: store.tone(for: device).fill)
                 }
-              }.tag(HomeDestination.haDevice(device.id))
+              }.tag(HomeDestination.device(device))
             }
           }
-        }
-        Section("插件") {
-          ForEach(store.snapshot.plugins) { instance in
-            HStack {
-              Label(instance.name, systemImage: store.symbol(for: instance))
-              Spacer()
-              if store.isActive(plugin: instance) {
-                ActiveStatusDot(color: PluginTone.color(store.pluginPresentations[instance.id]?.tone))
-                  .transition(.scale.combined(with: .opacity))
+          if !store.haDevices.isEmpty {
+            Section("真实空调") {
+              ForEach(store.haDevices) { device in
+                HStack {
+                  Label(device.label, systemImage: "air.conditioner.horizontal")
+                  Spacer()
+                  if store.isHAActive(device.id) {
+                    ActiveStatusDot(color: (store.haConnections[device.id]?.displayMode == "heat" ? HomeTone.heat : HomeTone.cool).fill)
+                  }
+                }.tag(HomeDestination.haDevice(device.id))
               }
             }
-            .tag(HomeDestination.plugin(instance.id))
-            .transition(.move(edge: .leading).combined(with: .opacity))
           }
-          Label("家电市场", systemImage: "puzzlepiece.extension").tag(HomeDestination.market)
+          Section("插件") {
+            ForEach(store.snapshot.plugins) { instance in
+              HStack {
+                Label(instance.name, systemImage: store.symbol(for: instance))
+                Spacer()
+                if store.isActive(plugin: instance) {
+                  ActiveStatusDot(color: PluginTone.color(store.pluginPresentations[instance.id]?.tone))
+                    .transition(.scale.combined(with: .opacity))
+                }
+              }
+              .tag(HomeDestination.plugin(instance.id))
+              .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+            Label("家电市场", systemImage: "puzzlepiece.extension").tag(HomeDestination.market)
+          }
+          Section {
+            Label("设置", systemImage: "gearshape").tag(HomeDestination.settings)
+          }
         }
-        Section {
-          Label("设置", systemImage: "gearshape").tag(HomeDestination.settings)
-        }
+        .listStyle(.sidebar)
+        .animation(.spring(duration: 0.4, bounce: 0.25), value: store.snapshot.plugins.map(\.id))
+        .animation(.smooth, value: store.pluginPresentations)
+        Divider().padding(.horizontal, 12)
+        sidebarFooter
       }
-      .listStyle(.sidebar)
-      .animation(.spring(duration: 0.4, bounce: 0.25), value: store.snapshot.plugins.map(\.id))
-      .animation(.smooth, value: store.pluginPresentations)
       .navigationTitle("云之彼端")
       .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 260)
-      .safeAreaInset(edge: .bottom) {
-        HStack(spacing: 8) {
-          Image(systemName: store.haBinding == nil ? "internaldrive" : "network")
-            .font(.system(size: 14)).foregroundStyle(.secondary)
-          VStack(alignment: .leading, spacing: 3) {
-            Text(store.haBinding == nil ? "本机家园" : "Home Assistant").font(.caption.weight(.medium))
-            Text(store.haBinding == nil ? "自动保存到此 Mac" : store.homeAssistant.state.name)
-              .font(.caption2).foregroundStyle(.secondary)
-          }
-          Spacer()
-        }.padding(16)
-      }
     } detail: {
       Group {
         switch presentation.selection ?? .overview {
@@ -142,6 +134,25 @@ struct HomeWindow: View {
           .help("设置（⌘,）")
       }
     }
+  }
+
+  private var sidebarFooter: some View {
+    HStack(spacing: 8) {
+      Image(systemName: store.haBinding == nil ? "internaldrive" : "network")
+        .font(.system(size: 14)).foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(store.haBinding == nil ? "本机家园" : "Home Assistant")
+          .font(.caption.weight(.medium))
+          .lineLimit(1)
+        Text(store.haBinding == nil ? "自动保存到此 Mac" : store.homeAssistant.state.name)
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+      Spacer()
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
   }
 
   private var sidebarSelection: Binding<HomeDestination?> {
