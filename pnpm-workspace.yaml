@@ -11,7 +11,7 @@ overrides:
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.2
   fast-uri@<3.1.9: ^3.1.9
   node-forge@<=1.4.3: ^1.4.4
-  readdir-glob@3.0.0>minimatch: ^11.0.9
+  readdir-glob@3.0.0>minimatch: ^11.0.10
   tar@<8.0.2: ^8.1.2
   vue: 3.5.46
   vue-router: 5.5.1
