@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
       window.title = "云之彼端 · Yun Home"
-      window.toolbarStyle = .unifiedCompact
+      window.toolbarStyle = .unified
       window.titlebarAppearsTransparent = true
       window.backgroundColor = .windowBackgroundColor
       window.minSize = NSSize(width: 900, height: 660)
