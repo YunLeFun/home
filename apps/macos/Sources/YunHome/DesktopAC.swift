@@ -71,8 +71,10 @@ struct DesktopACView: View {
     ACPreview(state: store.acState, room: store.haBinding == nil ? store.room : nil, interactive: false).frame(width: 300, height: 190)
       .overlay(alignment: .bottom) {
         if let device = store.selectedHADevice {
-          Text(device.label).font(.caption).lineLimit(1).padding(5)
-            .background(.regularMaterial, in: Capsule()).padding(.horizontal, 10)
+          Text(device.label).font(.caption).lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .homeGlassCapsule()
+            .padding(.horizontal, 10)
         }
       }
   }

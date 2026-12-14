@@ -24,36 +24,9 @@ struct PluginMarketView: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 22) {
-        HStack(alignment: .top) {
-          VStack(alignment: .leading, spacing: 7) {
-            Text("家电市场").font(.system(size: 30, weight: .bold))
-            Text("为家园添加新设备。插件在独立沙箱中运行，控件由系统原生组件呈现。")
-              .font(.callout).foregroundStyle(.secondary)
-          }
-          Spacer()
-          Button("从文件安装…", systemImage: "square.and.arrow.down") { chooseFile() }
-            .help("安装 .yunplugin 插件包")
-        }
-
-        HomeSectionHeading(title: "精选插件", detail: "\(entries.count) 个")
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
-          ForEach(entries) { entry in
-            PluginMarketCard(entry: entry, installed: store.installedPlugins[entry.id] != nil,
-                             updateAvailable: store.pluginUpdates[entry.id] != nil) { selection = entry }
-          }
-        }
-
-        Label("精选插件经过审核并校验完整性；从文件安装的插件未经审核，请只安装你信任的来源。", systemImage: "lock.shield")
-          .font(.caption).foregroundStyle(.secondary)
-        if let message {
-          Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        }
-      }
-      .padding(HomeTheme.contentPadding).frame(maxWidth: 1100).frame(maxWidth: .infinity)
-      .animation(.smooth, value: message)
+      pageBody
     }
+    .homeSoftTopScrollEdge()
     .navigationTitle("家电市场")
     .sheet(item: $selection) { entry in
       PluginMarketDetail(store: store, entry: entry, open: { id in selection = nil; open(id) })
@@ -66,6 +39,38 @@ struct PluginMarketView: View {
     } message: { file in
       Text(fileMessage(file.package))
     }
+  }
+
+  var pageBody: some View {
+    VStack(alignment: .leading, spacing: 22) {
+      HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 7) {
+          Text("家电市场").font(.system(size: 30, weight: .bold))
+          Text("为家园添加新设备。插件在独立沙箱中运行，控件由系统原生组件呈现。")
+            .font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("从文件安装…", systemImage: "square.and.arrow.down") { chooseFile() }
+          .help("安装 .yunplugin 插件包")
+      }
+
+      HomeSectionHeading(title: "精选插件", detail: "\(entries.count) 个")
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
+        ForEach(entries) { entry in
+          PluginMarketCard(entry: entry, installed: store.installedPlugins[entry.id] != nil,
+                           updateAvailable: store.pluginUpdates[entry.id] != nil) { selection = entry }
+        }
+      }
+
+      Label("精选插件经过审核并校验完整性；从文件安装的插件未经审核，请只安装你信任的来源。", systemImage: "lock.shield")
+        .font(.caption).foregroundStyle(.secondary)
+      if let message {
+        InlineWarning(message: message)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+    }
+    .padding(HomeTheme.contentPadding).frame(maxWidth: 1100).frame(maxWidth: .infinity)
+    .animation(.smooth, value: message)
   }
 
   private func fileMessage(_ package: PluginPackage) -> String {
@@ -98,18 +103,19 @@ struct PluginMarketCard: View {
   var updateAvailable = false
   let select: () -> Void
   @State private var hovered = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var tint: Color { Color(pluginHex: entry.tint) ?? HomeTheme.brand }
 
   var body: some View {
     Button(action: select) {
-      HomeCard {
+      HomeCard(accent: hovered ? tint : nil, interactive: true, hovered: hovered) {
         VStack(alignment: .leading, spacing: 14) {
           HStack(alignment: .top) {
             // Hovering previews the icon running, as on the web.
             PluginAppIcon(icon: entry.appIcon, symbol: entry.symbol, tint: tint, active: hovered,
                           tone: entry.previewTone ?? "active", size: 56)
-              .scaleEffect(hovered ? 1.06 : 1)
-              .rotationEffect(.degrees(hovered ? -4 : 0))
+              .scaleEffect(hovered && !reduceMotion ? 1.06 : 1)
+              .rotationEffect(.degrees(hovered && !reduceMotion ? -4 : 0))
             Spacer()
             if updateAvailable {
               Label("有更新", systemImage: "arrow.down.circle.fill").font(.caption.weight(.medium)).foregroundStyle(HomeTheme.brand)
@@ -136,9 +142,6 @@ struct PluginMarketCard: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .overlay(RoundedRectangle(cornerRadius: HomeTheme.cornerRadius).strokeBorder(tint.opacity(hovered ? 0.4 : 0), lineWidth: 1))
-    .shadow(color: tint.opacity(hovered ? 0.18 : 0), radius: 14, y: 6)
-    .offset(y: hovered ? -2 : 0)
     .onHover { hovered = $0 }
     .animation(.spring(duration: 0.3, bounce: 0.35), value: hovered)
     .accessibilityLabel("\(entry.name)，\(updateAvailable ? "有更新" : installed ? "已安装" : "未安装")")
@@ -196,7 +199,7 @@ struct PluginMarketDetail: View {
       } label: { Text("权限与运行方式") }
 
       if let error {
-        Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+        InlineWarning(message: error)
       }
 
       HStack {

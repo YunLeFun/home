@@ -9,22 +9,19 @@ struct DeviceDetail: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        HStack(spacing: 14) {
+        DeviceDetailHeader(title: device == .airConditioner ? store.acDisplayName : device.name,
+                           status: store.status(for: device)) {
           DeviceBadge(device: device, size: 48)
-          VStack(alignment: .leading, spacing: 6) {
-            Text(device == .airConditioner ? store.acDisplayName : device.name).font(.title2.weight(.semibold))
-            Text(store.status(for: device)).foregroundStyle(.secondary)
-          }
-          Spacer()
+        } trailing: {
           if device == .airConditioner, let selected = store.selectedHADevice {
             HARoomPicker(room: selected.room, options: store.rooms) { store.moveHADevice(selected.id, to: $0) }
           } else {
-          Picker("所在房间", selection: Binding(
-            get: { store.snapshot.room(for: device) },
-            set: { store.send(.move(device, $0)) }
-          )) {
-            ForEach(store.rooms) { Text($0.name).tag($0) }
-          }.frame(width: 160)
+            Picker("所在房间", selection: Binding(
+              get: { store.snapshot.room(for: device) },
+              set: { store.send(.move(device, $0)) }
+            )) {
+              ForEach(store.rooms) { Text($0.name).tag($0) }
+            }.frame(width: 160)
           }
         }
         Group {
@@ -41,7 +38,9 @@ struct DeviceDetail: View {
           .font(.caption).foregroundStyle(.secondary)
       }.padding(HomeTheme.contentPadding).frame(maxWidth: 1050)
         .frame(maxWidth: .infinity)
-    }.navigationTitle(device.name)
+    }
+    .homeSoftTopScrollEdge()
+    .navigationTitle(device.name)
   }
 }
 
@@ -85,35 +84,34 @@ struct ACControls: View {
   }
 
   private var modelStage: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text("空调与遥控器").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-        Spacer()
-        HomeStatusBadge(title: stageStatus,
-                        symbol: state.status ? (state.mode == .cold ? "snowflake" : "sun.max.fill") : "power",
-                        tone: state.status ? (state.mode == .cold ? .cool : .heat) : nil)
-      }
-      HStack(spacing: 12) {
-        ACPreview(state: state, room: store.haBinding == nil ? store.room : nil)
-          .frame(maxWidth: .infinity).frame(height: 220)
-        ACRemotePreview(store: store).frame(width: 138, height: 250)
-      }
-      if store.haBinding != nil {
-        if store.homeAssistant.state == .online, let snapshot = store.homeAssistant.snapshot, snapshot.available,
-           let temperature = snapshot.currentTemperature {
-          Label("室温 \(temperature.formatted())\(snapshot.temperatureUnit ?? "") · 空调传感器", systemImage: "thermometer.medium")
-            .font(.caption).foregroundStyle(.secondary)
+    HomeStageCard {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          Text("空调与遥控器").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+          Spacer()
+          HomeStatusBadge(title: stageStatus,
+                          symbol: state.status ? (state.mode == .cold ? "snowflake" : "sun.max.fill") : "power",
+                          tone: state.status ? (state.mode == .cold ? .cool : .heat) : nil)
         }
-      } else if let room = store.room { RoomSummary(room: room) }
-      HStack {
-        Label("拖动空调旋转视角", systemImage: "hand.draw")
-        Spacer()
-        Text("点击遥控器按钮操作")
-      }.font(.caption2).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+          ACPreview(state: state, room: store.haBinding == nil ? store.room : nil)
+            .frame(maxWidth: .infinity).frame(height: 220)
+          ACRemotePreview(store: store).frame(width: 138, height: 250)
+        }
+        if store.haBinding != nil {
+          if store.homeAssistant.state == .online, let snapshot = store.homeAssistant.snapshot, snapshot.available,
+             let temperature = snapshot.currentTemperature {
+            Label("室温 \(temperature.formatted())\(snapshot.temperatureUnit ?? "") · 空调传感器", systemImage: "thermometer.medium")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        } else if let room = store.room { RoomSummary(room: room) }
+        HStack {
+          Label("拖动空调旋转视角", systemImage: "hand.draw")
+          Spacer()
+          Text("点击遥控器按钮操作")
+        }.font(.caption2).foregroundStyle(.secondary)
+      }
     }
-    .padding(16)
-    .background(HomeTheme.modelBackground, in: RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: HomeTheme.cornerRadius).strokeBorder(HomeTheme.edge, lineWidth: 1))
   }
 
   private var controlCard: some View {
@@ -159,7 +157,7 @@ struct ACControls: View {
           if store.homeAssistant.pending {
             HStack { ProgressView().controlSize(.small); Text("等待设备确认…").font(.caption).foregroundStyle(.secondary) }
           } else if let problem = store.homeAssistant.error ?? store.homeAssistant.snapshot?.unsupportedReason {
-            Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            InlineWarning(message: problem)
           } else if store.acCanControl && !state.status {
             Text("待机时调整的温度和模式会在下次开机时应用。").font(.caption).foregroundStyle(.secondary)
           }
@@ -270,10 +268,12 @@ struct DeviceIllustration: View {
   var body: some View {
     VStack(spacing: 20) {
       Image(systemName: symbol).font(.system(size: 100, weight: .ultraLight))
+        .contentTransition(.symbolEffect(.replace))
+        .symbolEffect(.bounce, value: active)
         .foregroundStyle(active ? tone.fill : HomeTheme.textTertiary.opacity(0.5)).accessibilityHidden(true)
       Text(title).font(.title3.weight(.medium))
     }.frame(maxWidth: .infinity).frame(height: 230)
-      .background(active ? tone.soft : HomeTheme.surfaceInset, in: RoundedRectangle(cornerRadius: 16))
+      .background(active ? tone.soft : HomeTheme.surfaceInset, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
   }
 }
 
@@ -356,7 +356,7 @@ struct TelevisionControls: View {
         Text("支持系统可播放的 HTTPS 视频，默认片源为 Sintel 预告片。离开电视页面会暂停播放。")
           .font(.caption).foregroundStyle(.secondary)
         if let playbackError {
-          Label(playbackError, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+          InlineWarning(message: playbackError)
         }
       }
     }

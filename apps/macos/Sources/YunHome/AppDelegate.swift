@@ -98,7 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     popover.performClose(nil)
     if homeWindow == nil {
       let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 780),
-                            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                            backing: .buffered, defer: false)
       window.title = "云之彼端 · Yun Home"
       window.toolbarStyle = .unifiedCompact
       window.titlebarAppearsTransparent = true
@@ -358,6 +359,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
   }
 
   private func captureHome(to url: URL) throws {
+    #if compiler(>=6.2)
+    if #available(macOS 26.0, *) {
+      let appearance = NSApp.appearance ?? homeWindow?.effectiveAppearance ?? NSApp.effectiveAppearance
+      let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      let content: AnyView
+      switch presentation.selection ?? .overview {
+      case .market:
+        content = AnyView(PluginMarketView(store: store, open: { _ in }).pageBody)
+      case .room(let room):
+        content = AnyView(HomeOverview(store: store, room: room, select: { _ in }).pageBody)
+      default:
+        content = AnyView(HomeOverview(store: store, room: nil, select: { _ in }).pageBody)
+      }
+      let rendered = content
+        .frame(width: 900, height: 740, alignment: .top)
+        .foregroundStyle(HomeTheme.text, HomeTheme.textSecondary, HomeTheme.textTertiary)
+        .background(HomeTheme.paper)
+        .tint(HomeTheme.brand)
+        .environment(\.colorScheme, isDark ? .dark : .light)
+        .environment(\.homeCaptureOpaque, true)
+      let renderer = ImageRenderer(content: rendered)
+      renderer.scale = 2
+      var data: Data?
+      appearance.performAsCurrentDrawingAppearance {
+        if let cgImage = renderer.cgImage {
+          data = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])
+        }
+      }
+      guard let data else { throw CocoaError(.fileWriteUnknown) }
+      try data.write(to: url)
+      return
+    }
+    #endif
     guard let view = homeWindow?.contentView,
           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
       throw CocoaError(.fileWriteUnknown)

@@ -31,13 +31,7 @@ struct PluginBadge: View {
   let tint: Color
   var size: CGFloat = 42
   var body: some View {
-    Image(systemName: symbol)
-      .font(.system(size: size * 0.43, weight: .medium))
-      .symbolRenderingMode(.hierarchical)
-      .foregroundStyle(tint)
-      .frame(width: size, height: size)
-      .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-      .accessibilityHidden(true)
+    SymbolBadge(symbol: symbol, customTint: tint, size: size)
   }
 }
 
@@ -74,54 +68,54 @@ struct PluginDeviceTile: View {
   let store: HomeStore
   let instance: PluginInstance
   let select: () -> Void
-  @State private var hovered = false
   private var presentation: PluginPresentation? { store.pluginPresentations[instance.id] }
   private var active: Bool { store.isActive(plugin: instance) }
   private var power: PluginControl? { store.installedPlugin(for: instance)?.package.controls.power }
+  private var tone: HomeTone { PluginTone.tone(presentation?.tone) ?? .running }
 
   var body: some View {
-    HomeCard {
-      VStack(alignment: .leading, spacing: 17) {
-        HStack {
-          Button(action: select) { PluginInstanceIcon(store: store, instance: instance, size: 44) }
-            .buttonStyle(.plain).accessibilityLabel("查看\(instance.name)")
-          Spacer()
-          if let power, let action = power.action {
-            Button { store.send(plugin: instance.id, action: action) } label: {
-              Image(systemName: "power")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(active ? (PluginTone.tone(presentation?.tone) ?? .running).on : HomeTheme.textSecondary)
-                .frame(width: 30, height: 30)
-                .background(active ? (PluginTone.tone(presentation?.tone) ?? .running).fill : HomeTheme.surfaceInset, in: Circle())
-                .symbolEffect(.bounce, value: active)
-            }.buttonStyle(.plain)
-              .help(active ? "关闭设备" : "开启设备")
-              .accessibilityLabel("\(active ? "关闭" : "开启")\(instance.name)")
+    HomeDeviceTile(
+      title: instance.name,
+      status: store.status(for: instance),
+      statusIsWarning: store.pluginErrors[instance.id] != nil,
+      room: instance.room,
+      active: active,
+      tone: tone,
+      powerHelp: active ? "关闭设备" : "开启设备",
+      powerAccessibility: "\(active ? "关闭" : "开启")\(instance.name)",
+      openAccessibility: "查看\(instance.name)",
+      onOpen: select,
+      onToggle: power?.action.map { action in { store.send(plugin: instance.id, action: action) } },
+      icon: {
+        PluginInstanceIcon(store: store, instance: instance, size: 44)
+      },
+      titleBadge: {
+        Image(systemName: "puzzlepiece.extension.fill")
+          .font(.caption2)
+          .foregroundStyle(.tertiary)
+          .help("第三方插件")
+      }
+    )
+    .animation(.smooth, value: presentation)
+    .contextMenu {
+      if let action = power?.action {
+        Button(active ? "关闭" : "开启", systemImage: "power") {
+          store.send(plugin: instance.id, action: action)
+        }
+      }
+      Menu("移动到房间", systemImage: "door.left.hand.open") {
+        ForEach(store.rooms) { room in
+          Button {
+            store.move(plugin: instance.id, to: room)
+          } label: {
+            if room == instance.room { Label(room.name, systemImage: "checkmark") }
+            else { Text(room.name) }
           }
         }
-        Button(action: select) {
-          VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-              Text(instance.name).font(.headline).foregroundStyle(.primary)
-              Image(systemName: "puzzlepiece.extension.fill").font(.caption2).foregroundStyle(.tertiary)
-                .help("第三方插件")
-            }
-            Text(store.status(for: instance)).font(.subheadline).foregroundStyle(.secondary)
-              .lineLimit(1).contentTransition(.numericText())
-            HStack {
-              Label(instance.room.name, systemImage: instance.room.symbol)
-              Spacer()
-              Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-            }.font(.caption).foregroundStyle(.tertiary).padding(.top, 7)
-          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain)
       }
+      Divider()
+      Button("查看详情", systemImage: "info.circle", action: select)
     }
-    .overlay(RoundedRectangle(cornerRadius: HomeTheme.cornerRadius)
-      .strokeBorder(HomeTheme.brand.opacity(hovered ? 0.32 : 0), lineWidth: 1))
-    .onHover { hovered = $0 }
-    .animation(.easeOut(duration: 0.15), value: hovered)
-    .animation(.smooth, value: presentation)
   }
 }
 
@@ -145,7 +139,7 @@ struct PluginDeviceDetail: View {
           Label(PluginPermission.describe(permission), systemImage: "key").font(.callout)
         }
         if let updateError {
-          Label(updateError, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+          InlineWarning(message: updateError)
         }
         HStack {
           Spacer()
@@ -184,13 +178,9 @@ struct PluginDeviceDetail: View {
     let presentation = store.pluginPresentations[instance.id]
     return ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        HStack(spacing: 14) {
+        DeviceDetailHeader(title: instance.name, status: store.status(for: instance)) {
           PluginInstanceIcon(store: store, instance: instance, size: 52)
-          VStack(alignment: .leading, spacing: 6) {
-            Text(instance.name).font(.title2.weight(.semibold))
-            Text(store.status(for: instance)).foregroundStyle(.secondary).contentTransition(.numericText())
-          }
-          Spacer()
+        } trailing: {
           Picker("所在房间", selection: Binding(get: { instance.room }, set: { store.move(plugin: instance.id, to: $0) })) {
             ForEach(store.rooms) { Text($0.name).tag($0) }
           }.frame(width: 160)
@@ -207,7 +197,7 @@ struct PluginDeviceDetail: View {
             }
           }
           if let error = store.pluginErrors[instance.id] {
-            Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            InlineWarning(message: error)
           }
           if let update = store.pluginUpdates[plugin.id] { updateCard(update) }
           PluginProvenance(plugin: plugin)
@@ -225,7 +215,9 @@ struct PluginDeviceDetail: View {
       }.padding(HomeTheme.contentPadding).frame(maxWidth: 1050)
         .frame(maxWidth: .infinity)
         .animation(.smooth, value: presentation)
-    }.navigationTitle(instance.name)
+    }
+    .homeSoftTopScrollEdge()
+    .navigationTitle(instance.name)
   }
 }
 
@@ -265,17 +257,16 @@ struct PluginACStage: View {
             fan: state["fan"]?.stringValue.flatMap(ACFanSpeed.init(rawValue:)) ?? .auto)
   }
   var body: some View {
-    ACPreview(state: acState, room: room)
-      .frame(maxWidth: .infinity).frame(height: 220)
-      .padding(16)
-      .background(HomeTheme.modelBackground, in: RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous))
-      .overlay(alignment: .topTrailing) {
-        HomeStatusBadge(title: acState.status ? (acState.mode == .cold ? "制冷中" : "制热中") : "待机",
-                        symbol: acState.status ? (acState.mode == .cold ? "snowflake" : "sun.max.fill") : "power",
-                        tone: acState.status ? PluginTone.tone(tone) : nil)
-          .padding(12)
-      }
-      .overlay(RoundedRectangle(cornerRadius: HomeTheme.cornerRadius).strokeBorder(HomeTheme.edge, lineWidth: 1))
+    HomeStageCard {
+      ACPreview(state: acState, room: room)
+        .frame(maxWidth: .infinity).frame(height: 220)
+    }
+    .overlay(alignment: .topTrailing) {
+      HomeStatusBadge(title: acState.status ? (acState.mode == .cold ? "制冷中" : "制热中") : "待机",
+                      symbol: acState.status ? (acState.mode == .cold ? "snowflake" : "sun.max.fill") : "power",
+                      tone: acState.status ? PluginTone.tone(tone) : nil)
+        .padding(12)
+    }
   }
 }
 

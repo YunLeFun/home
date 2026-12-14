@@ -79,21 +79,39 @@ private extension NSColor {
 /// tone's paired `on` foreground instead.
 struct HomeFilledButtonStyle: ButtonStyle {
   let tone: HomeTone
-  @Environment(\.controlSize) private var controlSize
-  @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
-    let large = controlSize == .large || controlSize == .extraLarge
-    configuration.label
-      .font(large ? .body.weight(.medium) : .callout.weight(.medium))
-      .foregroundStyle(tone.on)
-      .padding(.horizontal, large ? 14 : 10).padding(.vertical, large ? 7 : 4)
-      .background(tone.fill, in: RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous)
-        .fill(.black.opacity(configuration.isPressed ? 0.12 : 0)))
-      .opacity(isEnabled ? 1 : 0.45)
-      .contentShape(Rectangle())
-      .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    FilledButtonBody(configuration: configuration, tone: tone)
+  }
+
+  private struct FilledButtonBody: View {
+    let configuration: Configuration
+    let tone: HomeTone
+    @State private var hovered = false
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+      let large = controlSize == .large || controlSize == .extraLarge
+      let shape = RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous)
+      let windowActive = controlActiveState != .inactive
+      configuration.label
+        .font(large ? .body.weight(.medium) : .callout.weight(.medium))
+        .foregroundStyle(tone.on)
+        .padding(.horizontal, large ? 14 : 10).padding(.vertical, large ? 7 : 4)
+        .background(tone.fill, in: shape)
+        .overlay { shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75) }
+        .overlay { shape.fill(.black.opacity(configuration.isPressed ? 0.12 : 0)) }
+        .brightness(hovered && isEnabled && !configuration.isPressed ? 0.04 : 0)
+        .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+        .opacity(isEnabled ? (windowActive ? 1 : 0.75) : 0.45)
+        .contentShape(shape)
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        .animation(.easeOut(duration: 0.14), value: hovered)
+    }
   }
 }
 
@@ -101,6 +119,63 @@ extension View {
   /// The filled primary button in a Home tone.
   func homeProminent(_ tone: HomeTone = .brand) -> some View {
     buttonStyle(HomeFilledButtonStyle(tone: tone))
+  }
+
+  @ViewBuilder
+  func homeSoftTopScrollEdge() -> some View {
+    #if compiler(>=6.2)
+    if #available(macOS 26.0, *) {
+      scrollEdgeEffectStyle(.soft, for: .top)
+    } else {
+      self
+    }
+    #else
+    self
+    #endif
+  }
+
+  func homeGlassCapsule(tint: Color? = nil, interactive: Bool = false, fallback: Color? = nil) -> some View {
+    modifier(HomeGlassCapsuleModifier(tint: tint, interactive: interactive, fallback: fallback))
+  }
+}
+
+private struct HomeCaptureOpaqueKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+extension EnvironmentValues {
+  var homeCaptureOpaque: Bool {
+    get { self[HomeCaptureOpaqueKey.self] }
+    set { self[HomeCaptureOpaqueKey.self] = newValue }
+  }
+}
+
+private struct HomeGlassCapsuleModifier: ViewModifier {
+  let tint: Color?
+  let interactive: Bool
+  let fallback: Color?
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.homeCaptureOpaque) private var captureOpaque
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    #if compiler(>=6.2)
+    if #available(macOS 26.0, *), !reduceTransparency, !captureOpaque {
+      let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+      let glass = interactive ? base.interactive() : base
+      content.glassEffect(glass, in: Capsule())
+    } else if let fallback {
+      content.background(fallback, in: Capsule())
+    } else {
+      content.background(.regularMaterial, in: Capsule())
+    }
+    #else
+    if let fallback {
+      content.background(fallback, in: Capsule())
+    } else {
+      content.background(.regularMaterial, in: Capsule())
+    }
+    #endif
   }
 }
 
@@ -131,28 +206,68 @@ extension HomeStore {
 }
 
 struct HomeCard<Content: View>: View {
+  var accent: Color? = nil
+  var interactive = false
+  var hovered = false
+  var padding: CGFloat = 18
   @ViewBuilder var content: Content
+
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.controlActiveState) private var controlActiveState
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var dark: Bool { colorScheme == .dark }
+  private var windowActive: Bool { controlActiveState != .inactive }
+  private var lifted: Bool { interactive && hovered && !reduceMotion }
+
+  private var specularRim: LinearGradient {
+    LinearGradient(stops: [
+      .init(color: .white.opacity(dark ? 0.11 : 0.85), location: 0),
+      .init(color: .clear, location: 0.28),
+    ], startPoint: .top, endPoint: .bottom)
+  }
+
+  private var accentStroke: Color? {
+    guard windowActive else { return nil }
+    if interactive && hovered {
+      return accent?.opacity(0.45) ?? HomeTheme.brand.opacity(0.35)
+    }
+    return accent?.opacity(dark ? 0.30 : 0.24)
+  }
+
+  private var shadowColor: Color {
+    if windowActive && interactive && hovered, let accent {
+      return accent.opacity(dark ? 0.28 : 0.16)
+    }
+    return Color(light: 0x0F172A, dark: 0x02060F, lightAlpha: 0.06, darkAlpha: 0.35)
+  }
+
   var body: some View {
-    content.padding(18)
+    let shape = RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous)
+    content
+      .padding(padding)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(HomeTheme.surface, in: RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous)
-        .strokeBorder(HomeTheme.edge, lineWidth: 1))
-      .shadow(color: Color(light: 0x0F172A, dark: 0x02060F, lightAlpha: 0.06, darkAlpha: 0.35), radius: 8, x: 0, y: 3)
+      .background(HomeTheme.surface, in: shape)
+      .overlay { shape.strokeBorder(specularRim, lineWidth: 0.75) }
+      .overlay {
+        shape.strokeBorder(HomeTheme.edge, lineWidth: 1)
+        if let accentStroke {
+          shape.strokeBorder(accentStroke, lineWidth: interactive && hovered ? 1.25 : 1)
+        }
+      }
+      .shadow(color: shadowColor, radius: lifted ? 13 : 8, x: 0, y: lifted ? 5 : 3)
+      .shadow(color: Color(light: 0x0F172A, dark: 0x02060F, lightAlpha: 0.03, darkAlpha: 0.2), radius: 1, x: 0, y: 1)
+      .offset(y: lifted ? -1.5 : 0)
+      .animation(.easeOut(duration: 0.16), value: hovered)
   }
 }
 
 struct DeviceBadge: View {
   let device: DeviceKind
   var size: CGFloat = 42
+  var active = true
   var body: some View {
-    Image(systemName: device.symbol)
-      .font(.system(size: size * 0.43, weight: .medium))
-      .symbolRenderingMode(.hierarchical)
-      .foregroundStyle(device.tone.text)
-      .frame(width: size, height: size)
-      .background(device.tone.soft, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-      .accessibilityHidden(true)
+    SymbolBadge(symbol: device.symbol, tone: device.tone, size: size, active: active)
   }
 }
 
@@ -166,7 +281,7 @@ struct HomeStatusBadge: View {
       .font(.caption.weight(.medium))
       .foregroundStyle(tone?.text ?? HomeTheme.textSecondary)
       .padding(.horizontal, 10).padding(.vertical, 6)
-      .background(tone?.soft ?? HomeTheme.surfaceInset, in: Capsule())
+      .homeGlassCapsule(tint: tone?.fill.opacity(0.22), fallback: tone?.soft ?? HomeTheme.surfaceInset)
       .accessibilityElement(children: .combine)
   }
 }

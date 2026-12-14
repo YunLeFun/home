@@ -56,8 +56,21 @@ private struct DesktopRemoteContent: View {
         Menu {
           ForEach(store.haDevices) { item in Button(item.label) { store.selectHADevice(item.id) } }
         } label: {
-          Text(device.label).font(.caption).lineLimit(1)
-        }.frame(width: 180).help("当前控制：\(device.label)")
+          HStack(spacing: 4) {
+            Text(device.label).lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+              .font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(.secondary)
+          }
+          .font(.caption)
+          .padding(.horizontal, 10).padding(.vertical, 4)
+          .homeGlassCapsule(interactive: true)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(maxWidth: 180)
+        .help("当前控制：\(device.label)")
       }
       ACRemotePreview(store: store, draggable: true).frame(width: 160, height: 300)
     }.frame(width: 190, height: 330)

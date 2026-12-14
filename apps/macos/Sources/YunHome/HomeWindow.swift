@@ -38,8 +38,7 @@ struct HomeWindow: View {
               Label(device.name, systemImage: device.symbol)
               Spacer()
               if store.isActive(device) {
-                Circle().fill(store.tone(for: device).fill).frame(width: 6, height: 6)
-                  .accessibilityLabel("正在运行")
+                ActiveStatusDot(color: store.tone(for: device).fill)
               }
             }.tag(HomeDestination.device(device))
           }
@@ -47,8 +46,13 @@ struct HomeWindow: View {
         if !store.haDevices.isEmpty {
           Section("真实空调") {
             ForEach(store.haDevices) { device in
-              Label(device.label, systemImage: "air.conditioner.horizontal")
-                .tag(HomeDestination.haDevice(device.id))
+              HStack {
+                Label(device.label, systemImage: "air.conditioner.horizontal")
+                Spacer()
+                if store.isHAActive(device.id) {
+                  ActiveStatusDot(color: (store.haConnections[device.id]?.displayMode == "heat" ? HomeTone.heat : HomeTone.cool).fill)
+                }
+              }.tag(HomeDestination.haDevice(device.id))
             }
           }
         }
@@ -58,9 +62,8 @@ struct HomeWindow: View {
               Label(instance.name, systemImage: store.symbol(for: instance))
               Spacer()
               if store.isActive(plugin: instance) {
-                Circle().fill(PluginTone.color(store.pluginPresentations[instance.id]?.tone)).frame(width: 6, height: 6)
+                ActiveStatusDot(color: PluginTone.color(store.pluginPresentations[instance.id]?.tone))
                   .transition(.scale.combined(with: .opacity))
-                  .accessibilityLabel("正在运行")
               }
             }
             .tag(HomeDestination.plugin(instance.id))
@@ -174,7 +177,14 @@ struct HomeOverview: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 22) {
+      pageBody
+    }
+    .homeSoftTopScrollEdge()
+    .navigationTitle(room?.name ?? "我的家")
+  }
+
+  var pageBody: some View {
+    VStack(alignment: .leading, spacing: 22) {
         HStack(alignment: .top) {
           VStack(alignment: .leading, spacing: 7) {
             Text(room?.name ?? "我的家")
@@ -189,15 +199,11 @@ struct HomeOverview: View {
 
         HomeCard {
           HStack(spacing: 22) {
-            Image(systemName: room?.symbol ?? "house.fill")
-              .font(.system(size: 30, weight: .light)).symbolRenderingMode(.hierarchical)
-              .foregroundStyle(HomeTheme.brand)
-              .frame(width: 62, height: 62)
-              .background(HomeTheme.brandSoft, in: RoundedRectangle(cornerRadius: 16))
-              .accessibilityHidden(true)
+            SymbolBadge(symbol: room?.symbol ?? "house.fill", tone: .brand, size: 62)
             VStack(alignment: .leading, spacing: 6) {
               Text(runningCount == 0 ? "\(room?.name ?? "家里")，一切安静" : "\(runningCount) 台设备正在运行")
                 .font(.title3.weight(.semibold))
+                .contentTransition(.numericText())
               Text(room == nil ? "\(store.rooms.count) 个房间 · \(deviceCount) 台设备" : "房间内共 \(deviceCount) 台设备")
                 .font(.callout).foregroundStyle(.secondary)
             }
@@ -219,7 +225,7 @@ struct HomeOverview: View {
             HADeviceTile(store: store, device: device, select: { selectHA(device.id) })
           }
           ForEach(lights) { light in
-            HomeCard { HALightControl(store: store, light: light) }
+            HALightTile(store: store, light: light)
           }
           ForEach(plugins) { instance in
             PluginDeviceTile(store: store, instance: instance, select: { selectPlugin(instance.id) })
@@ -230,12 +236,10 @@ struct HomeOverview: View {
         Label(store.haBinding == nil ? "设备在本机模拟，可在空调详情中连接真实设备。" : "真实空调和已绑定的灯光通过 Home Assistant 控制。", systemImage: "info.circle")
           .font(.caption).foregroundStyle(.secondary)
         if let message = store.storageMessage {
-          Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+          InlineWarning(message: message)
         }
       }.padding(HomeTheme.contentPadding)
         .frame(maxWidth: 1100).frame(maxWidth: .infinity)
-    }
-    .navigationTitle(room?.name ?? "我的家")
   }
 }
 
@@ -243,45 +247,45 @@ struct DeviceTile: View {
   let store: HomeStore
   let device: DeviceKind
   let select: () -> Void
-  @State private var hovered = false
   private var active: Bool { store.isActive(device) }
+  private var currentRoom: HomeRoom { store.snapshot.room(for: device) }
 
   var body: some View {
-    HomeCard {
-      VStack(alignment: .leading, spacing: 17) {
-        HStack {
-          Button(action: select) { DeviceBadge(device: device, size: 44) }
-            .buttonStyle(.plain).accessibilityLabel("查看\(device.name)")
-          Spacer()
-          Button { store.toggle(device) } label: {
-            Image(systemName: device == .robotVacuum ? (active ? "pause.fill" : "play.fill") : "power")
-              .font(.system(size: 12, weight: .semibold))
-              .foregroundStyle(active ? store.tone(for: device).on : HomeTheme.textSecondary)
-              .frame(width: 30, height: 30)
-              .background(active ? store.tone(for: device).fill : HomeTheme.surfaceInset, in: Circle())
-          }.buttonStyle(.plain)
-            .disabled(device == .airConditioner && !store.acCanControl)
-            .help(active ? "关闭或暂停设备" : "开启设备")
-            .accessibilityLabel("\(active ? "关闭或暂停" : "开启")\(device.name)")
-        }
-        Button(action: select) {
-          VStack(alignment: .leading, spacing: 7) {
-            Text(device.name).font(.headline).foregroundStyle(.primary)
-            Text(store.status(for: device)).font(.subheadline).foregroundStyle(.secondary)
-              .lineLimit(1)
-            HStack {
-              Label(store.snapshot.room(for: device).name, systemImage: store.snapshot.room(for: device).symbol)
-              Spacer()
-              Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-            }.font(.caption).foregroundStyle(.tertiary).padding(.top, 7)
-          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-      }
+    HomeDeviceTile(
+      title: device.name,
+      status: store.status(for: device),
+      room: currentRoom,
+      active: active,
+      tone: store.tone(for: device),
+      powerSymbol: device == .robotVacuum ? (active ? "pause.fill" : "play.fill") : "power",
+      powerDisabled: device == .airConditioner && !store.acCanControl,
+      powerHelp: active ? "关闭或暂停设备" : "开启设备",
+      powerAccessibility: "\(active ? "关闭或暂停" : "开启")\(device.name)",
+      openAccessibility: "查看\(device.name)",
+      onOpen: select,
+      onToggle: { store.toggle(device) }
+    ) {
+      DeviceBadge(device: device, size: 44)
     }
-    .overlay(RoundedRectangle(cornerRadius: HomeTheme.cornerRadius)
-      .strokeBorder(HomeTheme.brand.opacity(hovered ? 0.32 : 0), lineWidth: 1))
-    .onHover { hovered = $0 }
-    .animation(.easeOut(duration: 0.15), value: hovered)
+    .contextMenu {
+      Button(device == .robotVacuum ? (active ? "暂停清扫" : "开始清扫") : (active ? "关闭" : "开启"),
+             systemImage: device == .robotVacuum ? (active ? "pause.fill" : "play.fill") : "power") {
+        store.toggle(device)
+      }
+      .disabled(device == .airConditioner && !store.acCanControl)
+      Menu("移动到房间", systemImage: "door.left.hand.open") {
+        ForEach(store.rooms) { room in
+          Button {
+            store.send(.move(device, room))
+          } label: {
+            if room == currentRoom { Label(room.name, systemImage: "checkmark") }
+            else { Text(room.name) }
+          }
+        }
+      }
+      Divider()
+      Button("查看详情", systemImage: "info.circle", action: select)
+    }
   }
 }
 
