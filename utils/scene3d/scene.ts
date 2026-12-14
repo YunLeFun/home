@@ -34,6 +34,7 @@ export interface HomeScene3DOptions {
 }
 
 interface PhaseLighting {
+  residentTint: string
   hemiSky: string
   hemiGround: string
   hemi: number
@@ -46,10 +47,10 @@ interface PhaseLighting {
 }
 
 const PHASE_LIGHTING: Record<ScenePhase, PhaseLighting> = {
-  dawn: { hemiSky: '#ffe9dc', hemiGround: '#d9bea6', hemi: 1.15, sun: '#ffd2b4', sunIntensity: 1.9, sky: '#f7b9a6', cloud: '#fff1e6', beam: 0.3, lamp: 0.4 },
-  day: { hemiSky: '#f1f6ff', hemiGround: '#e6d2b3', hemi: 1.58, sun: '#fff1dc', sunIntensity: 2.12, sky: '#9fcbf3', cloud: '#ffffff', beam: 0.34, lamp: 0 },
-  dusk: { hemiSky: '#ffd9bb', hemiGround: '#c49e86', hemi: 1, sun: '#ffb27a', sunIntensity: 1.7, sky: '#f39a7f', cloud: '#ffe6d3', beam: 0.3, lamp: 0.75 },
-  night: { hemiSky: '#8299cc', hemiGround: '#3b3a55', hemi: 0.62, sun: '#a9c2ff', sunIntensity: 0.5, sky: '#162a4a', cloud: '#3b5277', beam: 0.05, lamp: 1 },
+  dawn: { residentTint: '#ffe7d8', hemiSky: '#ffe9dc', hemiGround: '#d9bea6', hemi: 1.15, sun: '#ffd2b4', sunIntensity: 1.9, sky: '#f7b9a6', cloud: '#fff1e6', beam: 0.3, lamp: 0.4 },
+  day: { residentTint: '#ffffff', hemiSky: '#f1f6ff', hemiGround: '#e6d2b3', hemi: 1.58, sun: '#fff1dc', sunIntensity: 2.12, sky: '#9fcbf3', cloud: '#ffffff', beam: 0.34, lamp: 0 },
+  dusk: { residentTint: '#efbb9c', hemiSky: '#ffd9bb', hemiGround: '#c49e86', hemi: 1, sun: '#ffb27a', sunIntensity: 1.7, sky: '#f39a7f', cloud: '#ffe6d3', beam: 0.3, lamp: 0.75 },
+  night: { residentTint: '#697fa9', hemiSky: '#8299cc', hemiGround: '#3b3a55', hemi: 0.62, sun: '#a9c2ff', sunIntensity: 0.5, sky: '#162a4a', cloud: '#3b5277', beam: 0.05, lamp: 1 },
 }
 
 const CAMERA_DURATION = 760
@@ -337,6 +338,7 @@ export class HomeScene3D {
 
   private snapshotLighting(lighting: PhaseLighting) {
     return {
+      residentTint: new THREE.Color(lighting.residentTint),
       hemiSky: new THREE.Color(lighting.hemiSky),
       hemiGround: new THREE.Color(lighting.hemiGround),
       hemi: lighting.hemi,
@@ -401,6 +403,7 @@ export class HomeScene3D {
     const to = this.phaseTo
     const mix = (a: number, b: number) => a + (b - a) * t
     this.applyLighting({
+      residentTint: from.residentTint.clone().lerp(to.residentTint, t),
       hemiSky: from.hemiSky.clone().lerp(to.hemiSky, t),
       hemiGround: from.hemiGround.clone().lerp(to.hemiGround, t),
       hemi: mix(from.hemi, to.hemi),
@@ -1350,6 +1353,8 @@ export class HomeScene3D {
     const template = this.home.template
     const room = (!this.overview && this.focusRoomId) || template.defaultRoomId || template.rooms[0]!.id
     guest.update(this.home, room, state, vacuum, this.options.reducedMotion ? 0 : time, this.basePitch, this.duvets)
+    const lamp = this.devices.get('night-light')
+    guest.setLighting(this.current.residentTint, lamp?.holder.visible ? lamp.model.light : undefined)
   }
 
   setVisuals(visuals: Partial<Record<DeviceKind, DeviceVisual>>) {
@@ -1849,7 +1854,8 @@ export class HomeScene3D {
     this.deviceKit.dispose()
     this.resident?.dispose()
     this.renderer.dispose()
-    this.renderer.forceContextLoss()
+    if (!this.renderer.getContext().isContextLost())
+      this.renderer.forceContextLoss()
   }
 
   private updateRouteDispose() {

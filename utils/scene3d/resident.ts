@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { ResolvedHome } from './layout'
 import { furnitureFootprint } from './layout'
@@ -28,7 +29,9 @@ function standingSpot(home: ResolvedHome, roomId: string) {
 }
 
 export async function loadResident() {
-  const { scene: model, animations } = await new GLTFLoader().loadAsync('/scene/xiaoyun.glb?v=q5')
+  const { scene: model, animations } = await new GLTFLoader()
+    .setMeshoptDecoder(MeshoptDecoder)
+    .loadAsync('/scene/xiaoyun.glb?v=q5-59d38d89')
   const root = new THREE.Group()
   const head = model.getObjectByName('head')!
   const sampledHead = head.quaternion.clone()
@@ -43,12 +46,34 @@ export async function loadResident() {
     clip.visible = name === 'Home'
     clip.scale.setScalar(1)
   }
+  const materials = new Set<THREE.Material>()
+  const baseColors = new Map<THREE.MeshBasicMaterial, THREE.Color>()
   model.traverse((part) => {
     if (part instanceof THREE.SkinnedMesh)
       part.frustumCulled = false
-    if (part instanceof THREE.Mesh)
-      part.castShadow = !part.name.startsWith('Ink_')
+    if (!(part instanceof THREE.Mesh))
+      return
+    part.castShadow = !part.name.startsWith('Ink_')
+    for (const material of [part.material].flat()) {
+      materials.add(material)
+      if (material instanceof THREE.MeshBasicMaterial && !baseColors.has(material))
+        baseColors.set(material, material.color.clone())
+    }
   })
+  // Tint the baked cel shading and ink together, sampling the bedside light at face height.
+  const tint = new THREE.Color()
+  const facePosition = new THREE.Vector3()
+  const lampPosition = new THREE.Vector3()
+  function setLighting(ambient: THREE.Color, lamp?: THREE.PointLight) {
+    tint.copy(ambient)
+    if (lamp && lamp.intensity > 0) {
+      const distance = head.getWorldPosition(facePosition).distanceTo(lamp.getWorldPosition(lampPosition))
+      const falloff = 1 - THREE.MathUtils.smoothstep(distance, 0, lamp.distance)
+      tint.lerp(lamp.color, Math.min(0.55, lamp.intensity * 0.22 * falloff) * (1 - ambient.r))
+    }
+    for (const [material, base] of baseColors)
+      material.color.copy(base).multiply(tint)
+  }
   function expression(name: string, amount: number) {
     const index = face.morphTargetDictionary?.[name]
     if (index !== undefined && face.morphTargetInfluences)
@@ -125,17 +150,14 @@ export async function loadResident() {
     mixer.stopAllAction()
     mixer.uncacheRoot(model)
     root.removeFromParent()
-    const materials = new Set<THREE.Material>()
     root.traverse((o) => {
       if (!(o instanceof THREE.Mesh))
         return
       if (o instanceof THREE.SkinnedMesh)
         o.skeleton.dispose()
       o.geometry.dispose()
-      for (const material of [o.material].flat())
-        materials.add(material)
     })
     materials.forEach(m => m.dispose())
   }
-  return { root, update, dispose }
+  return { root, update, setLighting, dispose }
 }

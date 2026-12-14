@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Mesh } from 'three'
-import { Vector3 } from 'three'
+import { Color, MeshBasicMaterial, PointLight, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { expect, it, vi } from 'vitest'
 import { makeDuvet } from '~/utils/scene3d/bedding'
@@ -8,10 +8,52 @@ import { Kit } from '~/utils/scene3d/kit'
 import { resolveHomeLayout } from '~/utils/scene3d/layout'
 import { loadResident } from '~/utils/scene3d/resident'
 
-it('rests on the rotated bed, breathes under the fold and wakes without retaining the sleeping pose', async () => {
+function mockResidentModel() {
   const bytes = readFileSync('public/scene/xiaoyun.glb')
-  const gltf = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '')
-  const loader = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockResolvedValueOnce(gltf)
+  // Mock only the network so parsing uses the application's decoder configuration.
+  return vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementationOnce(function (this: GLTFLoader) {
+    return this.parseAsync(Uint8Array.from(bytes).buffer, '')
+  })
+}
+
+it('tints cel and ink once per frame, falls off with lamp distance and restores the daytime palette', async () => {
+  const loader = mockResidentModel()
+  const guest = await loadResident()
+  try {
+    const materials = new Set<MeshBasicMaterial>()
+    guest.root.traverse((part) => {
+      const material = (part as Mesh).material
+      if (material instanceof MeshBasicMaterial)
+        materials.add(material)
+    })
+    expect(materials.size).toBeGreaterThanOrEqual(2)
+    const original = [...materials].map(m => m.color.clone())
+    const colors = () => [...materials].map(m => m.color.clone())
+    const night = new Color('#697fa9')
+    guest.setLighting(night)
+    const dark = colors()
+    expect(dark).toEqual(original.map(color => color.clone().multiply(night)))
+    const lamp = new PointLight('#ffcb8c', 2.35, 2.8)
+    guest.root.getObjectByName('head')!.getWorldPosition(lamp.position)
+    guest.setLighting(night, lamp)
+    const warm = colors()
+    expect(warm[0]!.r).toBeGreaterThan(dark[0]!.r)
+    guest.setLighting(night, lamp)
+    expect(colors()).toEqual(warm)
+    lamp.position.x += lamp.distance + 1
+    guest.setLighting(night, lamp)
+    expect(colors()).toEqual(dark)
+    guest.setLighting(new Color('#ffffff'))
+    expect(colors()).toEqual(original)
+  }
+  finally {
+    loader.mockRestore()
+    guest.dispose()
+  }
+})
+
+it('rests on the rotated bed, breathes under the fold and wakes without retaining the sleeping pose', async () => {
+  const loader = mockResidentModel()
   const kit = new Kit()
   const guest = await loadResident()
   try {
