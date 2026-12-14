@@ -151,6 +151,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     showHome()
   }
 
+  private func showHA(_ id: String) {
+    store.selectHADevice(id)
+    presentation.selection = .haDevice(id)
+    showHome()
+  }
+
   private func showPlugin(_ id: String) {
     presentation.selection = .plugin(id)
     showHome()
@@ -182,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
       setMainWindowVisible: { [weak self] in self?.setMainWindowVisible($0) },
       openHome: { [weak self] in self?.showHome() },
       openDevice: { [weak self] in self?.showDevice($0) },
+      openHA: { [weak self] in self?.showHA($0) },
       openPlugin: { [weak self] in self?.showPlugin($0) },
       openSettings: { [weak self] in self?.showSettings() }))
   }

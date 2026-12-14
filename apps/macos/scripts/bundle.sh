@@ -46,7 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSLocalNetworkUsageDescription</key><string>查找并连接你家中的 Home Assistant，读取和控制已绑定的空调。</string>
+  <key>NSLocalNetworkUsageDescription</key><string>查找并连接你家中的 Home Assistant，读取和控制已绑定的空调和灯光。</string>
   <key>NSBonjourServices</key><array><string>_home-assistant._tcp</string></array>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

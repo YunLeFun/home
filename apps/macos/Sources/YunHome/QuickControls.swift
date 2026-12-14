@@ -31,6 +31,7 @@ struct QuickControls: View {
   let setMainWindowVisible: (Bool) -> Void
   let openHome: () -> Void
   let openDevice: (DeviceKind) -> Void
+  var openHA: (String) -> Void = { _ in }
   var openPlugin: (String) -> Void = { _ in }
   let openSettings: () -> Void
 
@@ -50,33 +51,38 @@ struct QuickControls: View {
           .buttonStyle(.borderless).help("设置…").accessibilityLabel("打开设置")
       }
       Divider()
-      VStack(spacing: 13) {
-        ForEach(store.virtualDevices) { device in
-          QuickDeviceRow(store: store, device: device, open: { openDevice(device) })
-        }
-        ForEach(store.haDevices) { device in
-          HStack {
-            Button {
-              store.selectHADevice(device.id); openDevice(.airConditioner)
-            } label: {
-              VStack(alignment: .leading, spacing: 3) {
-                Text(device.label).font(.callout.weight(.medium)).lineLimit(1)
-                Text(store.haStatus(device.id)).font(.caption).foregroundStyle(.secondary)
-              }
-            }.buttonStyle(.plain)
-            Spacer()
-            Toggle(device.label, isOn: Binding(
-              get: { store.haDisplayPower(device.id) },
-              set: { store.setHADevicePower($0, for: device.id) }
-            ))
-              .labelsHidden().toggleStyle(.switch).controlSize(.small)
-              .disabled(store.haConnections[device.id]?.canControl != true)
+      ScrollView {
+        VStack(spacing: 13) {
+          ForEach(store.virtualDevices) { device in
+            QuickDeviceRow(store: store, device: device, open: { openDevice(device) })
           }
-        }
-        ForEach(store.snapshot.plugins) { instance in
-          QuickPluginRow(store: store, instance: instance, open: { openPlugin(instance.id) })
-        }
-      }
+          ForEach(store.haDevices) { device in
+            HStack {
+              Button {
+                openHA(device.id)
+              } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                  Text(device.label).font(.callout.weight(.medium)).lineLimit(1)
+                  Text(store.haStatus(device.id)).font(.caption).foregroundStyle(.secondary)
+                }
+              }.buttonStyle(.plain)
+              Spacer()
+              Toggle(device.label, isOn: Binding(
+                get: { store.haDisplayPower(device.id) },
+                set: { store.setHADevicePower($0, for: device.id) }
+              ))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                .disabled(store.haConnections[device.id]?.canControl != true)
+            }
+          }
+          ForEach(store.lights) { light in
+            HALightControl(store: store, light: light)
+          }
+          ForEach(store.snapshot.plugins) { instance in
+            QuickPluginRow(store: store, instance: instance, open: { openPlugin(instance.id) })
+          }
+        }.padding(.trailing, 6)
+      }.frame(height: min(390, CGFloat(store.virtualDevices.count + store.haDevices.count + store.lights.count + store.snapshot.plugins.count) * 53))
       Divider()
       VStack(alignment: .leading, spacing: 11) {
         Text("显示").font(.caption.weight(.medium)).foregroundStyle(.secondary)

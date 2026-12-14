@@ -26,6 +26,9 @@ public enum HAConnectionState: Equatable, Sendable {
   public private(set) var snapshot: HAClimateSnapshot?
   public private(set) var entityRooms: [String: String] = [:]
   public private(set) var roomLookupFailed = false
+  public private(set) var switchPower: [String: Bool] = [:]
+  public private(set) var pendingSwitches: [String: Bool] = [:]
+  public private(set) var switchErrors: [String: String] = [:]
   private var systemTemperatureUnit: String?
   private var active: ClimateIntent?
   private var queued: ClimateIntent?
@@ -47,6 +50,8 @@ public enum HAConnectionState: Equatable, Sendable {
   @ObservationIgnored private var buffering = false
   @ObservationIgnored private var buffered: [String: HAEntity?] = [:]
   @ObservationIgnored private var reconnectAttempt = 0
+  @ObservationIgnored private var switchTasks: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var switchWaiters: [String: (expected: Bool, waiter: CheckedContinuation<Bool, Never>, timeout: Task<Void, Never>)] = [:]
 
   public init(client: HomeAssistantClient? = nil, credentials: (any HACredentialStore)? = nil,
               confirmationTimeout: Duration = .seconds(5), debounce: Duration = .milliseconds(600),
@@ -107,6 +112,8 @@ public enum HAConnectionState: Equatable, Sendable {
     let binding = try HABinding(endpoint: endpoint, entityID: entityID)
     try credentials.save(sessionToken, for: endpoint)
     generation += 1
+    cancelSwitchCommands()
+    switchErrors.removeAll()
     cancelCommands()
     self.binding = binding
     snapshot = entity
@@ -140,6 +147,7 @@ public enum HAConnectionState: Equatable, Sendable {
 
   public func disconnect() {
     generation += 1
+    clearSwitches()
     cancelCommands()
     reconnectTask?.cancel(); reconnectTask = nil
     client.disconnect()
@@ -225,6 +233,11 @@ public enum HAConnectionState: Equatable, Sendable {
     systemTemperatureUnit = config["unit_system"]["temperature"].string
     let states = try await client.request("get_states").decode([HAEntity].self)
     guard generation == current else { throw CancellationError() }
+    switchPower.removeAll()
+    switchErrors.removeAll()
+    for entity in states where entity.entity_id.hasPrefix("switch.") {
+      apply(entity, id: entity.entity_id)
+    }
     entities = states.filter { $0.entity_id.hasPrefix("climate.") }
       .map { HAClimateSnapshot($0, systemTemperatureUnit: systemTemperatureUnit) }
     buffering = false
@@ -258,12 +271,56 @@ public enum HAConnectionState: Equatable, Sendable {
   }
 
   private func receiveEvent(_ data: HAValue) {
-    guard let id = data["entity_id"].string, id.hasPrefix("climate.") else { return }
+    guard let id = data["entity_id"].string, id.hasPrefix("climate.") || id.hasPrefix("switch.") else { return }
     let entity = try? data["new_state"].decode(HAEntity.self)
     if buffering { buffered[id] = .some(entity) }
     else { apply(entity, id: id) }
   }
+  /// Share the authenticated state subscription without treating switches as AC bindings.
+  public func setSwitch(_ id: String, power: Bool) {
+    guard state == .online, switchPower[id] == !power, pendingSwitches[id] == nil else { return }
+    let current = generation
+    pendingSwitches[id] = power
+    switchErrors[id] = nil
+    switchTasks[id] = Task { [weak self] in
+      guard let self, self.generation == current, !Task.isCancelled else { return }
+      defer {
+        if self.generation == current {
+          self.pendingSwitches[id] = nil
+          self.switchTasks[id] = nil
+        }
+      }
+      do {
+        _ = try await self.client.request("call_service", fields: [
+          "domain": .string("switch"), "service": .string(power ? "turn_on" : "turn_off"),
+          "target": .object(["entity_id": .string(id)]),
+        ])
+        guard self.generation == current, !Task.isCancelled, self.switchPower[id] != power else { return }
+        let confirmed = await self.confirmSwitch(id, power: power)
+        guard self.generation == current, !Task.isCancelled else { return }
+        if !confirmed && self.switchPower[id] != power {
+          let states = try await self.client.request("get_states").decode([HAEntity].self)
+          guard self.generation == current, !Task.isCancelled, self.switchPower[id] != power else { return }
+          self.apply(states.first { $0.entity_id == id }, id: id)
+          if self.switchPower[id] != power { throw HAError.unconfirmed }
+        }
+      } catch {
+        guard self.generation == current, !Task.isCancelled else { return }
+        self.switchErrors[id] = (error as? HAError ?? .serviceFailed).localizedDescription
+      }
+    }
+  }
+
   private func apply(_ entity: HAEntity?, id: String) {
+    if id.hasPrefix("switch.") {
+      let power = entity.flatMap { ["on": true, "off": false][$0.state] }
+      switchPower[id] = power
+      switchErrors[id] = nil
+      if let power, switchWaiters[id]?.expected == power {
+        resolveSwitchConfirmation(id, true)
+      }
+      return
+    }
     if let entity {
       let snapshot = HAClimateSnapshot(entity, systemTemperatureUnit: systemTemperatureUnit)
       if let previous = entities.first(where: { $0.id == id }), previous.reportedAt > snapshot.reportedAt { return }
@@ -353,6 +410,33 @@ public enum HAConnectionState: Equatable, Sendable {
     for entity in states where entity.entity_id.hasPrefix("climate.") { apply(entity, id: entity.entity_id) }
     if let binding, !states.contains(where: { $0.entity_id == binding.entityID }) { apply(nil, id: binding.entityID) }
   }
+  private func confirmSwitch(_ id: String, power: Bool) async -> Bool {
+    if switchPower[id] == power { return true }
+    return await withCheckedContinuation { waiter in
+      resolveSwitchConfirmation(id, false)
+      let timeout = Task { [weak self, confirmationTimeout] in
+        do { try await Task.sleep(for: confirmationTimeout) } catch { return }
+        self?.resolveSwitchConfirmation(id, false)
+      }
+      switchWaiters[id] = (power, waiter, timeout)
+    }
+  }
+  private func resolveSwitchConfirmation(_ id: String, _ result: Bool) {
+    guard let entry = switchWaiters.removeValue(forKey: id) else { return }
+    entry.timeout.cancel()
+    entry.waiter.resume(returning: result)
+  }
+  private func cancelSwitchCommands() {
+    for id in Array(switchWaiters.keys) { resolveSwitchConfirmation(id, false) }
+    for task in switchTasks.values { task.cancel() }
+    switchTasks.removeAll()
+    pendingSwitches.removeAll()
+  }
+  private func clearSwitches() {
+    cancelSwitchCommands()
+    switchPower.removeAll()
+    switchErrors.removeAll()
+  }
   private func cancelCommands() {
     revision += 1
     commandTask?.cancel(); commandTask = nil
@@ -363,6 +447,7 @@ public enum HAConnectionState: Equatable, Sendable {
   }
   private func lostConnection(_ failure: HAError) {
     generation += 1
+    clearSwitches()
     cancelCommands()
     client.disconnect()
     state = failure == .invalidToken ? .needsToken : .offline

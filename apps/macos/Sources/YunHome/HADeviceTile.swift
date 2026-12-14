@@ -29,3 +29,29 @@ struct HADeviceTile: View {
     }
   }
 }
+
+struct HALightControl: View {
+  let store: HomeStore
+  let light: HALight
+
+  var body: some View {
+    let connection = store.connection(for: light)
+    let power = store.lightPower(light)
+    let pending = connection?.pendingSwitches[light.entityID]
+    let error = connection?.switchErrors[light.entityID]
+    HStack(spacing: 12) {
+      Image(systemName: power == true ? "lightbulb.fill" : "lightbulb")
+        .font(.title2).foregroundStyle(power == true ? Color.orange : .secondary)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(light.label).font(.callout.weight(.medium))
+        Text(error ?? (pending != nil ? "等待确认" : power.map { $0 ? "已开启" : "已关闭" } ?? "暂不可用"))
+          .font(.caption).foregroundStyle(error == nil ? Color.secondary : .orange)
+      }
+      Spacer()
+      Toggle(light.label, isOn: Binding(get: { pending ?? power ?? false },
+                                        set: { store.setLight(light, power: $0) }))
+        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+        .disabled(power == nil || pending != nil)
+    }
+  }
+}

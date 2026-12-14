@@ -10,6 +10,7 @@ public final class HomeStore {
   public private(set) var haDevices: [HADeviceBinding] = []
   public private(set) var selectedHAID: String?
   public private(set) var haConnections: [String: HomeAssistantClimate] = [:]
+  let configuredLights: [HALight]
   private let virtualConnection: HomeAssistantClimate
   public var selectedHADevice: HADeviceBinding? { haDevices.first { $0.id == selectedHAID } }
   public var haBinding: HABinding? { selectedHADevice?.binding }
@@ -53,6 +54,7 @@ public final class HomeStore {
               connectionFactory: (() -> HomeAssistantClimate)? = nil,
               sharedBindings: (any HABindingCatalogStore)? = nil) {
     self.defaults = defaults
+    configuredLights = HALight.load(from: defaults)
     self.sharedBindings = sharedBindings
     pluginInstaller = PluginInstaller(root: pluginRoot ?? PluginInstaller.defaultRoot())
     pluginHost = PluginHostClient(executable: pluginHostExecutable ?? PluginHostClient.bundledExecutable())
@@ -108,6 +110,7 @@ public final class HomeStore {
   }
   public var activeCount: Int {
     virtualDevices.filter(isActive).count + haDevices.filter { isHAActive($0.id) }.count
+      + lights.filter { lightPower($0) == true }.count
       + snapshot.plugins.filter { isActive(plugin: $0) }.count
   }
   public func status(for device: DeviceKind) -> String {
@@ -130,6 +133,7 @@ public final class HomeStore {
     }
     if case .allOff = action {
       for connection in haConnections.values where connection.canControl { connection.request(.power(false)) }
+      for light in lights { setLight(light, power: false) }
       turnOffPlugins()
     }
     snapshot.apply(action, at: now)
@@ -162,7 +166,7 @@ public final class HomeStore {
   public var virtualDevices: [DeviceKind] { DeviceKind.allCases.filter { $0 != .airConditioner || haDevices.isEmpty } }
   public var rooms: [HomeRoom] {
     var result = HomeRoom.allCases
-    for room in haDevices.map(\.room) + Array(snapshot.rooms.values) + snapshot.plugins.map(\.room) {
+    for room in lights.map(\.room) + haDevices.map(\.room) + Array(snapshot.rooms.values) + snapshot.plugins.map(\.room) {
       if !result.contains(room) { result.append(room) }
     }
     return result

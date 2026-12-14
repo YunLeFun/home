@@ -217,3 +217,75 @@ import Testing
   #expect(controller.state == .needsToken && controller.binding == binding)
   #expect(server.sockets.isEmpty && !controller.canControl)
 }
+
+@MainActor @Test func switchCommandsUseExplicitTargetsAndReportedPower() async throws {
+  let server = MockHAServer()
+  let id = "switch.left"
+  func lamp(_ state: String) -> HAEntity {
+    HAEntity(entityID: id, state: state, attributes: [:], lastUpdated: "now")
+  }
+  server.entity = lamp("off")
+  server.confirmCommands = false
+  let controller = server.controller()
+  try await controller.connect(to: HAEndpoint("http://localhost:8123"), token: "test")
+  #expect(controller.entities.isEmpty)
+  #expect(controller.switchPower[id] == false)
+  #expect(server.commands.isEmpty)
+  controller.setSwitch("switch.missing", power: true)
+  controller.setSwitch(id, power: true)
+  controller.setSwitch(id, power: true)
+  #expect(controller.switchPower[id] == false)
+  try await Task.sleep(for: .milliseconds(10))
+  server.report(lamp("on"))
+  try await Task.sleep(for: .milliseconds(80))
+  #expect(server.commands.count == 1)
+  let command = try #require(server.commands.first)
+  #expect(command["domain"].string == "switch")
+  #expect(command["service"].string == "turn_on")
+  #expect(command["target"]["entity_id"].string == id)
+  #expect(controller.switchPower[id] == true)
+  #expect(controller.pendingSwitches.isEmpty)
+  controller.setSwitch(id, power: false)
+  try await Task.sleep(for: .milliseconds(90))
+  #expect(server.commands.last?["service"].string == "turn_off")
+  #expect(controller.switchErrors[id] != nil)
+  #expect(controller.switchPower[id] == true)
+  server.report(lamp("unavailable"))
+  try await Task.sleep(for: .milliseconds(15))
+  #expect(controller.switchPower[id] == nil)
+  controller.disconnect()
+}
+
+@MainActor @Test func bindPreservesSwitchesWhileClearingPendingAndErrorsAndDisconnectClearsAll() async throws {
+  let server = MockHAServer()
+  let switchID = "switch.left"
+  let lamp = HAEntity(entityID: switchID, state: "off", attributes: [:], lastUpdated: "now")
+  server.confirmCommands = false
+  server.readingEvent = lamp
+  let controller = server.controller()
+  try await controller.connect(to: HAEndpoint("http://localhost:8123"), token: "test")
+  // Make sure both climate and switch entities are loaded via get_states.
+  server.report(lamp)
+  #expect(await waitUntil { controller.switchPower[switchID] == false })
+
+  // Trigger an unconfirmed error first.
+  controller.setSwitch(switchID, power: true)
+  #expect(await waitUntil { controller.switchErrors[switchID] != nil })
+
+  // Start another pending switch toggle, then bind an AC before it finishes.
+  server.serviceDelay = .milliseconds(80)
+  controller.setSwitch(switchID, power: true)
+  #expect(controller.pendingSwitches[switchID] == true)
+  _ = try controller.bind(entityID: "climate.test_ac")
+  #expect(controller.switchPower[switchID] == false)
+  #expect(controller.pendingSwitches.isEmpty)
+  #expect(controller.switchErrors.isEmpty)
+
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(controller.switchErrors.isEmpty)
+
+  controller.disconnect()
+  #expect(controller.switchPower.isEmpty)
+  #expect(controller.pendingSwitches.isEmpty)
+  #expect(controller.switchErrors.isEmpty)
+}

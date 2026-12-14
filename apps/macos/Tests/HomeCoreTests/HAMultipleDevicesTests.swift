@@ -174,7 +174,9 @@ import HomeDeviceKit
       let old = entities[id]!
       var attributes = old.attributes
       if let temperature = message["service_data"]["temperature"].number { attributes["temperature"] = .number(temperature) }
-      let entity = HAEntity(entityID: id, state: message["service_data"]["hvac_mode"].string ?? old.state,
+      let state = message["domain"].string == "switch" ? (message["service"].string == "turn_on" ? "on" : "off")
+        : message["service_data"]["hvac_mode"].string ?? old.state
+      let entity = HAEntity(entityID: id, state: state,
                             attributes: attributes, lastUpdated: "2026-10-18T00:00:10Z")
       entities[id] = entity
       for client in sockets {
@@ -216,4 +218,36 @@ import HomeDeviceKit
     try? await Task.sleep(for: .milliseconds(5))
   }
   return predicate()
+}
+
+@MainActor @Test func lightBindingsStaySeparateFromClimateSelectionAndSettings() async throws {
+  let suite = "fun.yunle.home.lights-test.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let endpoint = try HAEndpoint("http://localhost:8123")
+  let fixture = FleetFixture()
+  let lights = ["left", "right", "ceiling", "balcony"].map {
+    HALight(endpoint: endpoint, entityID: "switch." + $0, name: $0,
+            room: HomeRoom(name: $0 == "balcony" ? "阳台" : $0 == "ceiling" ? "主卧" : "客厅"))
+  }
+  for id in lights.map(\.entityID) + ["switch.anti_flicker"] {
+    fixture.entities[id] = HAEntity(entityID: id, state: "on", attributes: [:], lastUpdated: "now")
+  }
+  defaults.set(try JSONEncoder().encode(lights + [lights[0]]), forKey: "yun-home:ha-lights:v1")
+  let store = HomeStore(defaults: defaults, connectionFactory: fixture.controller)
+  let candidate = fixture.controller()
+  try await candidate.connect(to: endpoint, token: "fixture")
+  try store.bindHomeAssistant(candidate, entityID: "climate.living")
+  defer { for device in store.haDevices { store.removeHADevice(device.id) } }
+  #expect(store.lights == lights)
+  #expect(store.rooms.contains(HomeRoom(name: "阳台")))
+  #expect(store.activeCount == 5 && fixture.commands.isEmpty)
+  store.setLight(lights[1], power: false)
+  #expect(await eventually { store.lightPower(lights[1]) == false })
+  #expect(store.lightPower(lights[0]) == true)
+  #expect(store.activeCount == 4)
+  store.send(.allOff)
+  #expect(await eventually { store.activeCount == 0 })
+  #expect(fixture.commands.count == 5)
+  #expect(fixture.entities["switch.anti_flicker"]?.state == "on")
 }

@@ -17,9 +17,6 @@ enum HomeTheme {
   static let surface = Color(light: 0xFFFFFF, dark: 0x141D2B)
   static let surfaceInset = Color(light: 0xEDF2F8, dark: 0x080D16)
   static let edge = Color(light: 0x1E4073, dark: 0x02060F, lightAlpha: 0.12, darkAlpha: 0.55)
-  static let highlight = Color(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.9, darkAlpha: 0.06)
-  static let card = surface
-  static let separator = Color(nsColor: .separatorColor)
   static let cornerRadius: CGFloat = 16
   static let contentPadding: CGFloat = 24
   /// Sky above, warm home below; a moonlit night in dark mode.
@@ -119,7 +116,6 @@ extension DeviceKind {
     case .nightLight: .warm
     }
   }
-  var tint: Color { tone.fill }
 }
 
 extension HomeStore {
@@ -139,7 +135,7 @@ struct HomeCard<Content: View>: View {
   var body: some View {
     content.padding(18)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(HomeTheme.card, in: RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous))
+      .background(HomeTheme.surface, in: RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: HomeTheme.cornerRadius, style: .continuous)
         .strokeBorder(HomeTheme.edge, lineWidth: 1))
       .shadow(color: Color(light: 0x0F172A, dark: 0x02060F, lightAlpha: 0.06, darkAlpha: 0.35), radius: 8, x: 0, y: 3)

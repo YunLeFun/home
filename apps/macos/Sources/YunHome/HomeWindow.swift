@@ -153,7 +153,7 @@ struct HomeWindow: View {
   private func itemCount(in room: HomeRoom) -> Int {
     let devices = store.virtualDevices.filter { store.snapshot.room(for: $0) == room }.count
     let plugins = store.snapshot.plugins.filter { $0.room == room }.count
-    return devices + plugins + store.haDevices.filter { $0.room == room }.count
+    return devices + plugins + store.lights.filter { $0.room == room }.count + store.haDevices.filter { $0.room == room }.count
   }
 }
 
@@ -168,8 +168,9 @@ struct HomeOverview: View {
   }
   private var plugins: [PluginInstance] { store.snapshot.plugins.filter { room == nil || $0.room == room } }
   private var realDevices: [HADeviceBinding] { store.haDevices.filter { room == nil || $0.room == room } }
-  private var deviceCount: Int { devices.count + plugins.count + realDevices.count }
-  private var runningCount: Int { devices.filter { store.isActive($0) }.count + plugins.filter { store.isActive(plugin: $0) }.count + realDevices.filter { store.isHAActive($0.id) }.count }
+  private var lights: [HALight] { store.lights.filter { room == nil || $0.room == room } }
+  private var deviceCount: Int { lights.count + devices.count + plugins.count + realDevices.count }
+  private var runningCount: Int { lights.filter { store.lightPower($0) == true }.count + devices.filter { store.isActive($0) }.count + plugins.filter { store.isActive(plugin: $0) }.count + realDevices.filter { store.isHAActive($0.id) }.count }
 
   var body: some View {
     ScrollView {
@@ -217,13 +218,16 @@ struct HomeOverview: View {
           ForEach(realDevices) { device in
             HADeviceTile(store: store, device: device, select: { selectHA(device.id) })
           }
+          ForEach(lights) { light in
+            HomeCard { HALightControl(store: store, light: light) }
+          }
           ForEach(plugins) { instance in
             PluginDeviceTile(store: store, instance: instance, select: { selectPlugin(instance.id) })
               .transition(.scale(scale: 0.92).combined(with: .opacity))
           }
         }
         .animation(.spring(duration: 0.4, bounce: 0.25), value: plugins.map(\.id))
-        Label(store.haBinding == nil ? "设备在本机模拟，可在空调详情中连接真实设备。" : "空调通过 Home Assistant 连接，其余设备在本机模拟。", systemImage: "info.circle")
+        Label(store.haBinding == nil ? "设备在本机模拟，可在空调详情中连接真实设备。" : "真实空调和已绑定的灯光通过 Home Assistant 控制。", systemImage: "info.circle")
           .font(.caption).foregroundStyle(.secondary)
         if let message = store.storageMessage {
           Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
@@ -298,7 +302,7 @@ struct HomeSettings: View {
       }
       Section("家园数据") {
         LabeledContent("保存位置", value: "此 Mac · 自动保存")
-        LabeledContent("设备连接", value: store.haBinding == nil ? "本机虚拟设备" : "Home Assistant 真实空调")
+        LabeledContent("设备连接", value: store.haBinding == nil ? "本机虚拟设备" : (store.lights.isEmpty ? "Home Assistant 真实空调" : "Home Assistant 真实空调与灯光"))
         Text("原生版的存档与网页版独立。账号登录和云端同步请使用网页版。")
           .font(.callout).foregroundStyle(.secondary)
         Link("打开 Home 网页版", destination: URL(string: "https://home.yunle.fun")!)
