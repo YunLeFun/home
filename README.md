@@ -120,7 +120,7 @@ Local validation evidence and the two remaining upstream dependency-audit blocke
 
 ## EdgeOne Pages Deployment
 
-`home.yunle.fun` runs on EdgeOne Pages as a pure static site (`pnpm generate` -> `.output/public`, with zero Cloud Functions) so mainland visitors reach it reliably without MU / function-execution overhead. The project is connected to this GitHub repository: every push to `main` builds a production deployment and other branches get preview URLs. `edgeone.json` configures Node `24.22.3`, `pnpm generate`, and static cache headers for `.output/public`.
+`home.yunle.fun` runs on EdgeOne Pages as a pure static site (`pnpm generate` -> `.output/public`, with zero Cloud Functions) so mainland visitors reach it reliably without MU / function-execution overhead. The project is connected to this GitHub repository: every push to `main` builds a production deployment and other branches get preview URLs. `edgeone.json` pins the EdgeOne build to its available Node `24.18.0` independently of `.node-version` for local development and CI. It configures `pnpm generate`, and static cache headers for `.output/public`.
 
 Set the same `NUXT_PUBLIC_*` variables as in the Cloudflare section under the EdgeOne project's environment variables; they are baked into the generated client bundle and prerendered pages at build time, so they must not include secrets.
 
