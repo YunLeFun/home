@@ -35,7 +35,7 @@ The application owns device instances, runtime state, room placement, authentica
 
 The production build has no sibling-repository `link:` dependencies and no runtime font/image proxy. The air-conditioner detail uses the public `@yunlefun-home/air-conditioner` renderer while Home continues to own the device instance and state. Its canvas thumbnail stays consistent with the other home devices, and the detail page links to the standalone experience at `https://ac.yunyoujun.cn/`.
 
-Development loads `@cloudbase/js-sdk` from npm. Production loads the same pinned version from the CloudBase CDN. Local guest controls need no SDK. SSO callbacks and previously signed-in browsers load the core and auth scripts, and cloud document access loads the database module. Device and layout records are written directly to user-private CloudBase collections; the Worker never receives a CloudBase administrator key or proxies business-data writes.
+Device and layout records are synchronized through `https://api.yunle.fun` (`/v1/home/*` PostgreSQL endpoints) using the signed-in user's OIDC Bearer token; local guest controls work without authentication or network requests.
 
 ## Device Plugins
 
@@ -65,48 +65,35 @@ The home is a 3D diorama (`components/home/HomeScene3D.vue`, `utils/scene3d/`, t
 
 Templates: `cloud-apartment`, `studio`, and `my-home` (云端小家), a real two-bedroom flat whose six rooms are unrolled west to east along the back wall at about three quarters of their true widths. Users can also import custom `layout: 'plan'` homes via YunHome Floorplan JSON v1 (`docs/floorplan-spec.md`).
 
-## YunLe / CloudBase Auth
+## YunLe OIDC Auth & Platform API
 
-CloudBase Web SDK sessions are origin-scoped and are never shared through `localStorage` or a host app. Home uses Web SSO v3:
+Home uses top-level Authorization Code + S256 PKCE via `@yunlefun/sso` against the self-hosted OIDC issuer at `https://auth.yunle.fun`:
 
-- Login happens on `www.yunle.fun` with CloudBase Web Auth.
-- `home-web` is registered to the exact `https://home.yunle.fun/` redirect and `identity:bootstrap` scope.
-- Login is a top-level Authorization Code + S256 PKCE redirect; the callback validates issuer and nonce.
-- Home atomically exchanges the one-time code and passes the transient custom ticket only inside `signInWithCustomTicket`.
-- No iframe, popup, session forwarding, native host bridge, access token forwarding, or refresh token forwarding is supported.
-- Auth guards must use CloudBase `auth.getSession()`, not deprecated `getLoginState()`.
+- Login happens on `https://auth.yunle.fun` (phone, email, or password).
+- `home-web` exchanges the one-time authorization code at the OIDC token endpoint and calls `https://api.yunle.fun` with the Bearer Access Token for layout, device state, and HA binding synchronization.
+- No iframe, popup, session forwarding, or legacy custom-ticket exchange is required.
 
 Useful environment variables:
 
 ```bash
 NUXT_PUBLIC_SITE_ORIGIN=https://home.yunle.fun
 NUXT_PUBLIC_SSO_CLIENT_ID=home-web
-NUXT_PUBLIC_SSO_ORIGIN=https://www.yunle.fun
-NUXT_PUBLIC_SSO_EXCHANGE_URL=https://api.yunle.fun/sso-ticket
+NUXT_PUBLIC_SSO_ORIGIN=https://auth.yunle.fun
 NUXT_PUBLIC_SSO_REDIRECT_URI=https://home.yunle.fun/
-NUXT_PUBLIC_CLOUDBASE_ENV_ID=your-full-env-id
-NUXT_PUBLIC_CLOUDBASE_REGION=ap-shanghai
-NUXT_PUBLIC_CLOUDBASE_ACCESS_KEY=your-publishable-key
-NUXT_PUBLIC_CLOUDBASE_DEVICE_STATES_COLLECTION=home_device_states
-NUXT_PUBLIC_CLOUDBASE_DEVICE_BINDINGS_COLLECTION=home_device_bindings
-NUXT_PUBLIC_CLOUDBASE_HOME_LAYOUTS_COLLECTION=home_layouts
+NUXT_PUBLIC_API_ORIGIN=https://api.yunle.fun
 NUXT_PUBLIC_DEVICE_SYNC_ENABLED=true
 NUXT_PUBLIC_HOME_SYNC_ENABLED=true
 ```
-
-CloudBase provider setup must enable the required login methods and expose a Publishable Key through `NUXT_PUBLIC_CLOUDBASE_ACCESS_KEY`. A Publishable Key identifies the browser application; collection rules enforce data access. Do not add an administrator API Key to Home.
-
-Create `home_layouts` and `home_device_states` with `PRIVATE` permissions. Add unique compound indexes `_openid + slot` and `_openid + deviceId`, respectively. The Web SDK automatically associates client-created documents with the authenticated user via `_openid`; anonymous sessions are ignored.
 
 ## Home Assistant Air Conditioners
 
 The air-conditioner panel can bind a virtual device to a Home Assistant `climate.*` entity. Home Assistant must already expose and control the actual air conditioner; verify its integration and model support in HA first. Home uses the official `home-assistant-js-websocket` client, with one shared connection per HA address in each page. The Worker does not proxy device commands, states, or HA credentials.
 
-Create `home_device_bindings` with `PRIVATE` permissions and a unique compound index on `_openid + deviceId`. The configured collection name is `NUXT_PUBLIC_CLOUDBASE_DEVICE_BINDINGS_COLLECTION`. This collection and index have been provisioned in the existing `yunlefun-8g7ybcxc7345c490` environment. Binding records contain `state: { binding: { provider, baseUrl, entityId } }`; unbinding writes a timestamped `state: { binding: null }` tombstone. Cached bindings are only pulled from the cloud, so an old browser cannot upload its cache to resurrect a removed binding.
+Device bindings are stored per authenticated user in `https://api.yunle.fun/v1/home/device-bindings` (PostgreSQL). Binding records contain `state: { binding: { provider, baseUrl, entityId } }`; unbinding writes a timestamped `state: { binding: null }` tombstone. Cached bindings are only pulled from the API, so an old browser cannot upload its cache to resurrect a removed binding.
 
 To connect, sign in to YunLe, open **空调控制 → 绑定真实设备**, enter the HA base address and a long-lived access token, test the connection, select an entity, and save. Use a dedicated non-administrator HA account. HTTPS Home pages require an HTTPS HA base URL with a valid certificate and reachable WSS endpoint. HTTP local development can use `http://localhost:8123`. A publicly reachable HA endpoint also enables control outside the home while this page is running. Proxy or tunnel authentication must allow the WebSocket handshake.
 
-HA tokens are stored only in this browser's localStorage, isolated by YunLe user ID and normalized HA origin. They are never included in CloudBase records, Nuxt state/payloads, Worker requests, or logs. A different browser loads the binding and prompts for its own token. LocalStorage remains accessible to scripts on the same origin. Unbinding retains the host token for other devices; **删除此 HA 的本机令牌** removes it and disconnects all devices using that host on this browser. Revoking a token in HA requires entering a new token.
+HA tokens are stored only in this browser's localStorage, isolated by YunLe user ID and normalized HA origin. They are never included in cloud records, Nuxt state/payloads, Worker requests, or logs. A different browser loads the binding and prompts for its own token. LocalStorage remains accessible to scripts on the same origin. Unbinding retains the host token for other devices; **删除此 HA 的本机令牌** removes it and disconnects all devices using that host on this browser. Revoking a token in HA requires entering a new token.
 
 Only explicit user actions issue device commands. Temperature changes are debounced for 600 ms; commands are serialized per device. Off-state mode and temperature preferences stay local until the next user power-on, which applies both settings. The interface shows optimistic values until HA reports the requested fields. After a five-second confirmation deadline, or a service failure, Home rereads HA; it reports uncertainty if the desired state is still unconfirmed. A HA report confirms HA's state and does not independently verify physical hardware execution.
 
@@ -138,10 +125,4 @@ pnpm wrangler dev
 pnpm deploy
 ```
 
-`apps.yunle.fun` includes `Yun Home` as a first-party fallback app. To make it the CloudBase catalog source of truth, run the admin seeding flow after deploying:
-
-```bash
-cd ../admin
-pnpm seed:apps
-pnpm gen:apps-snapshot
-```
+`apps.yunle.fun` includes `Yun Home` as a first-party fallback app. To update the PostgreSQL catalog entry after deploying, use the Admin console or seed script in `../admin`.
