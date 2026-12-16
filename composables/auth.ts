@@ -54,6 +54,8 @@ export function useYunleSession() {
   }
 
   async function login() {
+    if (pending.value)
+      return
     pending.value = true
     error.value = null
     try {

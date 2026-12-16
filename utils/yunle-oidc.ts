@@ -1,12 +1,14 @@
+import type { AuthTokenResponse } from '@yunlefun/auth/client'
+import { AuthTokenError, consumeAuthCallback, exchangeAuthCode, fetchUserInfo, refreshAuthToken, startAuthLogin } from '@yunlefun/auth/client'
+import { sanitizeReturnPath } from '@yunlefun/auth/protocol'
 import type { YunleSession, YunleSessionUser } from '~/types'
 
-export const HOME_OIDC_STORAGE_KEY = 'ylf_home_oidc_session_v1'
-export const HOME_OIDC_TX_STORAGE_KEY = 'ylf_home_oidc_tx_v1'
+export const HOME_OIDC_STORAGE_KEY = 'ylf_home_oidc_session_v2'
+export const HOME_OIDC_TX_STORAGE_KEY = 'ylf_home_oidc_tx_v2'
 
-const OIDC_TX_TTL_MS = 10 * 60 * 1000
 const REFRESH_SKEW_MS = 60 * 1000
 const FETCH_TIMEOUT_MS = 10 * 1000
-const OIDC_SCOPES = 'openid profile email offline_access'
+const OIDC_SCOPES = 'openid profile offline_access'
 
 export interface HomeOidcConfig {
   authOrigin: string
@@ -22,42 +24,26 @@ export interface StoredHomeOidcSession {
   user: YunleSessionUser
 }
 
-interface OidcTransaction {
-  state: string
-  codeVerifier: string
-  returnTo: string
-  createdAt: number
-}
-
-let inFlightRefresh: Promise<StoredHomeOidcSession | null> | null = null
+let inFlightRefresh: { token: string, task: Promise<StoredHomeOidcSession | null> } | undefined
+let generation = 0
 
 function trimTrailingSlash(value: string) {
   return value.replace(/\/+$/, '')
 }
 
-function toBase64Url(bytes: Uint8Array) {
-  let binary = ''
-  for (const byte of bytes)
-    binary += String.fromCharCode(byte)
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+function sanitizeReturnTo(value?: string) {
+  const path = sanitizeReturnPath(value, { blockedPaths: ['/auth/callback'] })
+  return path.startsWith('//') ? '/' : path
 }
 
-function randomBase64Url(byteLength: number) {
-  const bytes = new Uint8Array(byteLength)
-  crypto.getRandomValues(bytes)
-  return toBase64Url(bytes)
+function issuer(config: HomeOidcConfig) {
+  return new URL('/api/auth', config.authOrigin).href
 }
 
-async function createCodeChallenge(codeVerifier: string) {
-  const encoded = new TextEncoder().encode(codeVerifier)
-  const digest = await crypto.subtle.digest('SHA-256', encoded)
-  return toBase64Url(new Uint8Array(digest))
-}
-
-function sanitizeReturnTo(value: string | undefined) {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.length > 4096)
-    return '/'
-  return value
+function expiresAt(tokens: AuthTokenResponse) {
+  if (!tokens.expiresIn || !Number.isFinite(tokens.expiresIn) || tokens.expiresIn <= 0)
+    throw new Error('令牌有效期无效，请重新登录')
+  return Date.now() + tokens.expiresIn * 1000
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -66,45 +52,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function getString(value: unknown) {
   return typeof value === 'string' && value.length > 0 ? value : undefined
-}
-
-function parseUserinfo(payload: unknown): YunleSessionUser {
-  if (!isRecord(payload))
-    throw new Error('用户信息响应无效')
-  if (payload.is_anonymous === true)
-    throw new Error('不支持匿名账号登录')
-
-  const sub = getString(payload.sub)
-  if (!sub)
-    throw new Error('用户信息缺少用户标识')
-
-  return {
-    id: sub,
-    name: getString(payload.name) ?? getString(payload.preferred_username),
-    avatarUrl: getString(payload.picture),
-  }
-}
-
-async function fetchUserinfo(authOrigin: string, accessToken: string): Promise<YunleSessionUser> {
-  const response = await fetch(`${trimTrailingSlash(authOrigin)}/api/auth/oauth2/userinfo`, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      Accept: 'application/json',
-    },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  })
-  if (!response.ok)
-    throw new Error(`获取用户信息失败 (${response.status})`)
-
-  return parseUserinfo(await response.json())
-}
-
-function parseExpiresAt(expiresIn: unknown) {
-  const seconds = typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0
-    ? expiresIn
-    : 3600
-  return Date.now() + seconds * 1000
 }
 
 export function buildHomeLogoutUrl(options: {
@@ -122,6 +69,7 @@ export function loadStoredHomeOidcSession(): StoredHomeOidcSession | null {
   if (typeof window === 'undefined')
     return null
   try {
+    window.localStorage.removeItem('ylf_home_oidc_session_v1')
     const raw = window.localStorage.getItem(HOME_OIDC_STORAGE_KEY)
     if (!raw)
       return null
@@ -154,6 +102,7 @@ export function saveStoredHomeOidcSession(session: StoredHomeOidcSession) {
   if (typeof window === 'undefined')
     return
   try {
+    generation++
     window.localStorage.setItem(HOME_OIDC_STORAGE_KEY, JSON.stringify(session))
   }
   catch {
@@ -165,6 +114,9 @@ export function clearStoredHomeOidcSession() {
   if (typeof window === 'undefined')
     return
   try {
+    generation++
+    inFlightRefresh = undefined
+    window.localStorage.removeItem('ylf_home_oidc_session_v1')
     window.localStorage.removeItem(HOME_OIDC_STORAGE_KEY)
   }
   catch {
@@ -173,184 +125,74 @@ export function clearStoredHomeOidcSession() {
 }
 
 export async function startHomeOidcLogin(config: HomeOidcConfig & { returnTo?: string }) {
-  if (typeof window === 'undefined')
-    return
-
-  const authOrigin = trimTrailingSlash(config.authOrigin)
-  const state = randomBase64Url(24)
-  const codeVerifier = randomBase64Url(32)
-  const codeChallenge = await createCodeChallenge(codeVerifier)
-
-  const tx: OidcTransaction = {
-    state,
-    codeVerifier,
-    returnTo: sanitizeReturnTo(config.returnTo),
-    createdAt: Date.now(),
-  }
-  window.sessionStorage.setItem(HOME_OIDC_TX_STORAGE_KEY, JSON.stringify(tx))
-
-  const authorizeUrl = new URL('/api/auth/oauth2/authorize', authOrigin)
-  authorizeUrl.searchParams.set('response_type', 'code')
-  authorizeUrl.searchParams.set('client_id', config.clientId)
-  authorizeUrl.searchParams.set('redirect_uri', config.redirectUri)
-  authorizeUrl.searchParams.set('scope', OIDC_SCOPES)
-  authorizeUrl.searchParams.set('resource', config.resource)
-  authorizeUrl.searchParams.set('code_challenge', codeChallenge)
-  authorizeUrl.searchParams.set('code_challenge_method', 'S256')
-  authorizeUrl.searchParams.set('state', state)
-
-  window.location.assign(authorizeUrl.toString())
-}
-
-function consumeTransaction(): OidcTransaction {
-  const raw = window.sessionStorage.getItem(HOME_OIDC_TX_STORAGE_KEY)
-  window.sessionStorage.removeItem(HOME_OIDC_TX_STORAGE_KEY)
-  if (!raw)
-    throw new Error('登录状态已过期，请重新登录')
-
-  const parsed = JSON.parse(raw) as unknown
-  if (!isRecord(parsed))
-    throw new Error('登录校验信息无效')
-
-  const state = getString(parsed.state)
-  const codeVerifier = getString(parsed.codeVerifier)
-  const createdAt = typeof parsed.createdAt === 'number' ? parsed.createdAt : 0
-  if (!state || !codeVerifier || Date.now() - createdAt > OIDC_TX_TTL_MS)
-    throw new Error('登录已超时，请重新登录')
-
-  return {
-    state,
-    codeVerifier,
-    returnTo: sanitizeReturnTo(getString(parsed.returnTo)),
-    createdAt,
-  }
-}
-
-export async function completeHomeOidcCallback(
-  config: HomeOidcConfig & { search?: string },
-): Promise<{ session: StoredHomeOidcSession, returnTo: string }> {
-  const params = new URLSearchParams(config.search ?? (typeof window !== 'undefined' ? window.location.search : ''))
-  const error = getString(params.get('error'))
-  if (error) {
-    window.sessionStorage.removeItem(HOME_OIDC_TX_STORAGE_KEY)
-    const description = getString(params.get('error_description'))
-    throw new Error(description || error)
-  }
-
-  const code = getString(params.get('code'))
-  const state = getString(params.get('state'))
-  if (!code || !state)
-    throw new Error('缺少登录回调参数')
-
-  const tx = consumeTransaction()
-  if (tx.state !== state)
-    throw new Error('登录状态校验失败，请重试')
-
-  const authOrigin = trimTrailingSlash(config.authOrigin)
-  const body = new URLSearchParams({
-    grant_type: 'authorization_code',
-    client_id: config.clientId,
-    code,
-    code_verifier: tx.codeVerifier,
-    redirect_uri: config.redirectUri,
+  await startAuthLogin({
+    issuer: issuer(config),
+    clientId: config.clientId,
+    redirectUri: config.redirectUri,
     resource: config.resource,
+    returnTo: sanitizeReturnTo(config.returnTo),
+    scope: OIDC_SCOPES,
+    storageKey: HOME_OIDC_TX_STORAGE_KEY,
   })
+}
 
-  const tokenResponse = await fetch(`${authOrigin}/api/auth/oauth2/token`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Accept': 'application/json',
-    },
-    body: body.toString(),
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+export async function completeHomeOidcCallback(config: HomeOidcConfig & { search?: string }) {
+  const current = generation
+  const callback = consumeAuthCallback({
+    expectedIssuer: issuer(config),
+    search: config.search,
+    storageKey: HOME_OIDC_TX_STORAGE_KEY,
   })
+  if (!callback?.ok || callback.issuer !== issuer(config) || callback.clientId !== config.clientId
+    || callback.resource !== config.resource || callback.redirectUri !== config.redirectUri)
+    throw new Error('登录已取消或已过期，请重新登录')
 
-  if (!tokenResponse.ok)
-    throw new Error(`换取登录令牌失败 (${tokenResponse.status})`)
-
-  const tokenPayload = await tokenResponse.json() as unknown
-  if (!isRecord(tokenPayload))
-    throw new Error('令牌响应格式无效')
-
-  const accessToken = getString(tokenPayload.access_token)
-  if (!accessToken)
-    throw new Error('未返回访问令牌')
-
-  const user = await fetchUserinfo(authOrigin, accessToken)
-  const session: StoredHomeOidcSession = {
-    accessToken,
-    refreshToken: getString(tokenPayload.refresh_token),
-    expiresAt: parseExpiresAt(tokenPayload.expires_in),
-    user,
+  const tokens = await exchangeAuthCode(callback, { timeoutMs: FETCH_TIMEOUT_MS })
+  const expiry = expiresAt(tokens)
+  const profile = await fetchUserInfo(tokens.accessToken, { issuer: issuer(config), timeoutMs: FETCH_TIMEOUT_MS })
+  if (current !== generation)
+    throw new Error('登录状态已变更，请重试')
+  const session = {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: expiry,
+    user: { id: profile.userId, name: profile.name ?? profile.preferredUsername, avatarUrl: profile.picture },
   }
   saveStoredHomeOidcSession(session)
-
-  return {
-    session,
-    returnTo: tx.returnTo,
-  }
+  return { session, returnTo: sanitizeReturnTo(callback.returnTo) }
 }
 
-async function performRefresh(config: HomeOidcConfig, stored: StoredHomeOidcSession): Promise<StoredHomeOidcSession | null> {
-  if (!stored.refreshToken) {
-    clearStoredHomeOidcSession()
-    return null
-  }
-
-  const authOrigin = trimTrailingSlash(config.authOrigin)
-  const body = new URLSearchParams({
-    grant_type: 'refresh_token',
-    client_id: config.clientId,
-    refresh_token: stored.refreshToken,
-    resource: config.resource,
-  })
-
+async function performRefresh(config: HomeOidcConfig, stored: StoredHomeOidcSession, refreshToken: string) {
+  const current = generation
+  const unchanged = () => current === generation && loadStoredHomeOidcSession()?.refreshToken === refreshToken
   try {
-    const response = await fetch(`${authOrigin}/api/auth/oauth2/token`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'application/json',
-      },
-      body: body.toString(),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    const tokens = await refreshAuthToken({
+      issuer: issuer(config),
+      clientId: config.clientId,
+      resource: config.resource,
+      refreshToken,
+      timeoutMs: FETCH_TIMEOUT_MS,
     })
-
-    if (response.status === 400 || response.status === 401) {
-      clearStoredHomeOidcSession()
+    if (!unchanged())
       return null
-    }
-    if (!response.ok)
-      return stored
-
-    const payload = await response.json() as unknown
-    if (!isRecord(payload))
-      return stored
-
-    const accessToken = getString(payload.access_token)
-    if (!accessToken)
-      return stored
-
-    let user = stored.user
-    try {
-      user = await fetchUserinfo(authOrigin, accessToken)
-    }
-    catch {
-      // Keep cached user profile on transient userinfo failure.
-    }
-
-    const updated: StoredHomeOidcSession = {
-      accessToken,
-      refreshToken: getString(payload.refresh_token) ?? stored.refreshToken,
-      expiresAt: parseExpiresAt(payload.expires_in),
-      user,
+    // Rotation preserves the subject. Reuse display data until the next interactive login.
+    const updated = {
+      ...stored,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken ?? refreshToken,
+      expiresAt: expiresAt(tokens),
     }
     saveStoredHomeOidcSession(updated)
     return updated
   }
-  catch {
-    return stored
+  catch (error) {
+    if (!unchanged())
+      return null
+    if (error instanceof AuthTokenError && [400, 401, 403].includes(error.statusCode)) {
+      clearStoredHomeOidcSession()
+      return null
+    }
+    return stored.expiresAt > Date.now() ? stored : null
   }
 }
 
@@ -358,16 +200,19 @@ export async function refreshHomeOidcSession(config: HomeOidcConfig): Promise<St
   const stored = loadStoredHomeOidcSession()
   if (!stored)
     return null
-
   if (stored.expiresAt > Date.now() + REFRESH_SKEW_MS)
     return stored
-
-  if (!inFlightRefresh) {
-    inFlightRefresh = performRefresh(config, stored).finally(() => {
-      inFlightRefresh = null
+  const token = stored.refreshToken
+  if (!token)
+    return stored.expiresAt > Date.now() ? stored : null
+  if (inFlightRefresh?.token !== token) {
+    const task = performRefresh(config, stored, token).finally(() => {
+      if (inFlightRefresh?.task === task)
+        inFlightRefresh = undefined
     })
+    inFlightRefresh = { token, task }
   }
-  return await inFlightRefresh
+  return inFlightRefresh.task
 }
 
 export function createGuestYunleSession(options: {

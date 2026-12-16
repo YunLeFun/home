@@ -57,7 +57,7 @@ export default defineNuxtConfig({
       authOrigin,
       authClientId: process.env.NUXT_PUBLIC_AUTH_CLIENT_ID || 'home-web',
       authRedirectUri: process.env.NUXT_PUBLIC_AUTH_REDIRECT_URI || `${siteOrigin}/auth/callback`,
-      authResource: process.env.NUXT_PUBLIC_AUTH_RESOURCE || 'https://api.yunle.fun',
+      authResource: process.env.NUXT_PUBLIC_AUTH_RESOURCE || 'https://home.yunle.fun',
     },
   },
 

@@ -14,9 +14,7 @@ describe('home oidc consumer', () => {
     expect(auth).toContain('authOrigin')
     expect(auth).toContain('authResource')
     expect(callback).toContain('completeHomeOidcCallback')
-    expect(oidc).toContain('/api/auth/oauth2/authorize')
-    expect(oidc).toContain('/api/auth/oauth2/token')
-    expect(oidc).toContain('/api/auth/oauth2/userinfo')
+    expect(oidc).toContain('@yunlefun/auth/client')
   })
 
   it('removes legacy CloudBase and SSO bridge files', () => {

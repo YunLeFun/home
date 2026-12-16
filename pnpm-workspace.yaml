@@ -33,3 +33,4 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@yunlefun/ui@0.0.7'
   - tar@8.1.2
+  - '@yunlefun/auth@0.3.1'

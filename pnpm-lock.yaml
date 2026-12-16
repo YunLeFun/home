@@ -206,6 +206,9 @@ importers:
       '@yunlefun-home/air-conditioner-core':
         specifier: ^0.4.3
         version: 0.4.3
+      '@yunlefun/auth':
+        specifier: 0.3.1
+        version: 0.3.1
       '@yunlefun/ui':
         specifier: ^0.0.7
         version: 0.0.7(sass@1.108.2)
@@ -2556,6 +2559,9 @@ packages:
     resolution: {integrity: sha512-crElScOzia9oxndfndK62xLUtJHKDhN1bqWpLgSfWBLBR81jwcx2GjhK+rlgZZYTEKwilf7pz3YaVgaJDdycSQ==}
     peerDependencies:
       vue: 3.5.46
+
+  '@yunlefun/auth@0.3.1':
+    resolution: {integrity: sha512-HghKWUiWUrWC1iOaCg3aubMLszpRd3CsTcm+r5Z5PWZTGxiHCMG1NKQcgH5/JcYJY+/dmJ9k0AKbaAzIFH4ENA==}
 
   '@yunlefun/ui@0.0.7':
     resolution: {integrity: sha512-YWV04EDTA5LS0Tr4ervVBEEgotCZC7n71hiG84zRToc/HL8o35ie2VeR13mP1qjJnqFvgA8QWN8m5/y5Ax1ZEw==}
@@ -8044,6 +8050,10 @@ snapshots:
     dependencies:
       '@yunlefun-home/air-conditioner-core': 0.4.3
       vue: 3.5.46(typescript@6.0.3)
+
+  '@yunlefun/auth@0.3.1':
+    dependencies:
+      jose: 6.2.18
 
   '@yunlefun/ui@0.0.7(sass@1.108.2)':
     optionalDependencies:
