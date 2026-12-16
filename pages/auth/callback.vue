@@ -4,6 +4,7 @@ import { receiveWebsiteLogin } from '~/utils/ylf-host-pkce.generated'
 import { completeHomeOidcCallback } from '~/utils/yunle-oidc'
 
 const config = useRuntimeConfig()
+const app = useNuxtApp()
 const { refresh } = useYunleSession()
 const notice = useState<string | null>('sso-notice', () => null)
 const statusText = shallowRef('正在完成 YunLe 登录…')
@@ -12,7 +13,7 @@ useHead({ title: 'YunLe 登录确认' })
 
 onMounted(async () => {
   try {
-    const callback = receiveWebsiteLogin()
+    const callback = app.$takeHomeCallback ? app.$takeHomeCallback() : receiveWebsiteLogin()
     if (!callback)
       return
     const result = await completeHomeOidcCallback({
