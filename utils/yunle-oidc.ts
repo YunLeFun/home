@@ -1,7 +1,8 @@
 import type { AuthTokenResponse } from '@yunlefun/auth/client'
-import { AuthTokenError, consumeAuthCallback, exchangeAuthCode, fetchUserInfo, refreshAuthToken, startAuthLogin } from '@yunlefun/auth/client'
+import { AuthTokenError, consumeAuthCallback, exchangeAuthCode, fetchUserInfo, refreshAuthToken } from '@yunlefun/auth/client'
 import { sanitizeReturnPath } from '@yunlefun/auth/protocol'
 import type { YunleSession, YunleSessionUser } from '~/types'
+import { matchesWebsiteAccount, startWebsiteLogin } from './ylf-host-pkce.generated'
 
 export const HOME_OIDC_STORAGE_KEY = 'ylf_home_oidc_session_v2'
 export const HOME_OIDC_TX_STORAGE_KEY = 'ylf_home_oidc_tx_v2'
@@ -125,7 +126,7 @@ export function clearStoredHomeOidcSession() {
 }
 
 export async function startHomeOidcLogin(config: HomeOidcConfig & { returnTo?: string }) {
-  await startAuthLogin({
+  await startWebsiteLogin({
     issuer: issuer(config),
     clientId: config.clientId,
     redirectUri: config.redirectUri,
@@ -136,7 +137,7 @@ export async function startHomeOidcLogin(config: HomeOidcConfig & { returnTo?: s
   })
 }
 
-export async function completeHomeOidcCallback(config: HomeOidcConfig & { search?: string }) {
+export async function completeHomeOidcCallback(config: HomeOidcConfig & { search?: string, binding?: string }) {
   const current = generation
   const callback = consumeAuthCallback({
     expectedIssuer: issuer(config),
@@ -150,6 +151,8 @@ export async function completeHomeOidcCallback(config: HomeOidcConfig & { search
   const tokens = await exchangeAuthCode(callback, { timeoutMs: FETCH_TIMEOUT_MS })
   const expiry = expiresAt(tokens)
   const profile = await fetchUserInfo(tokens.accessToken, { issuer: issuer(config), timeoutMs: FETCH_TIMEOUT_MS })
+  if (!await matchesWebsiteAccount(config.binding, callback.code, profile.userId))
+    throw new Error('account_mismatch')
   if (current !== generation)
     throw new Error('登录状态已变更，请重试')
   const session = {

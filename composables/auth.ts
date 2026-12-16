@@ -70,7 +70,9 @@ export function useYunleSession() {
     }
     catch (cause) {
       pending.value = false
-      error.value = cause instanceof Error ? cause.message : 'Unable to start YunLe OIDC'
+      if (cause instanceof Error && cause.message === 'authorization_cancelled')
+        return
+      error.value = '暂时无法登录，请重试。'
       throw cause
     }
   }

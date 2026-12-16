@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, shallowRef } from 'vue'
+import { receiveWebsiteLogin } from '~/utils/ylf-host-pkce.generated'
 import { completeHomeOidcCallback } from '~/utils/yunle-oidc'
 
 const config = useRuntimeConfig()
@@ -11,7 +12,11 @@ useHead({ title: 'YunLe 登录确认' })
 
 onMounted(async () => {
   try {
+    const callback = receiveWebsiteLogin()
+    if (!callback)
+      return
     const result = await completeHomeOidcCallback({
+      ...callback,
       authOrigin: String(config.public.authOrigin),
       clientId: String(config.public.authClientId),
       redirectUri: String(config.public.authRedirectUri),
@@ -20,8 +25,10 @@ onMounted(async () => {
     await refresh()
     await navigateTo(result.returnTo || '/', { replace: true })
   }
-  catch {
-    notice.value = '登录未完成，可重新登录。本地家电仍可使用。'
+  catch (error) {
+    notice.value = error instanceof Error && error.message === 'account_mismatch'
+      ? '浏览器和 App 账号不同，请切换为同一账号后重试。'
+      : '登录未完成，可重新登录。本地家电仍可使用。'
     statusText.value = '正在返回家园…'
     await navigateTo('/', { replace: true })
   }
