@@ -1,3 +1,4 @@
+import asset from '../../scripts/xiaoyun/asset.json'
 import * as THREE from 'three'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -31,7 +32,7 @@ function standingSpot(home: ResolvedHome, roomId: string) {
 export async function loadResident() {
   const { scene: model, animations } = await new GLTFLoader()
     .setMeshoptDecoder(MeshoptDecoder)
-    .loadAsync('/scene/xiaoyun.glb?v=q5-59d38d89')
+    .loadAsync(`/scene/xiaoyun-${asset.version}.glb?v=${asset.sha256.slice(0, 12)}`)
   const root = new THREE.Group()
   const head = model.getObjectByName('head')!
   const sampledHead = head.quaternion.clone()

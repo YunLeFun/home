@@ -1,3 +1,4 @@
+import asset from '../scripts/xiaoyun/asset.json'
 import { readFileSync } from 'node:fs'
 import type { Mesh } from 'three'
 import { Color, MeshBasicMaterial, PointLight, Vector3 } from 'three'
@@ -9,7 +10,7 @@ import { resolveHomeLayout } from '~/utils/scene3d/layout'
 import { loadResident } from '~/utils/scene3d/resident'
 
 function mockResidentModel() {
-  const bytes = readFileSync('public/scene/xiaoyun.glb')
+  const bytes = readFileSync(`public/scene/xiaoyun-${asset.version}.glb`)
   // Mock only the network so parsing uses the application's decoder configuration.
   return vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementationOnce(function (this: GLTFLoader) {
     return this.parseAsync(Uint8Array.from(bytes).buffer, '')

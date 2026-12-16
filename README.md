@@ -126,3 +126,7 @@ pnpm deploy
 ```
 
 `apps.yunle.fun` includes `Yun Home` as a first-party fallback app. To update the PostgreSQL catalog entry after deploying, use the Admin console or seed script in `../admin`.
+
+### Xiaoyun model
+
+The [yun model directory](https://github.com/YunYouJun/yun/tree/main/models/xiaoyun) owns the model sources and release lock. Run `pnpm scene:assets` to prepare the verified GLB before invoking Nuxt or Vitest directly. The standard dev, test, build and generate scripts do this automatically. The file under public/scene is generated and read-only. Set `YUN_ASSET_CACHE` for a shared cache or `YUN_ASSET_CDN` for an HTTPS mirror. To adopt a new version, run yun’s `models/xiaoyun/sync.mjs` with this repository’s `scripts/xiaoyun` directory as the destination. Keep the lock and runner together.

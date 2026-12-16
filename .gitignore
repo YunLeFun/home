@@ -13,3 +13,6 @@ dist
 .edgeone
 .edgeone-nitro-config.mjs
 .claude/
+
+# Verified runtime model from scripts/xiaoyun/asset.json
+/public/scene/xiaoyun-*.glb
