@@ -1,4 +1,4 @@
-import { receiveWebsiteLogin } from '~/utils/ylf-host-pkce.generated'
+import { receiveWebsiteLogin } from '@yunlefun/auth/host'
 
 // Prerendered routes may replace the query and fragment during hydration.
 // Capture them before the router starts and keep the one-use result out of Nuxt state.

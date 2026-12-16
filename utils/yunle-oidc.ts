@@ -2,7 +2,7 @@ import type { AuthTokenResponse } from '@yunlefun/auth/client'
 import { AuthTokenError, consumeAuthCallback, exchangeAuthCode, fetchUserInfo, refreshAuthToken } from '@yunlefun/auth/client'
 import { sanitizeReturnPath } from '@yunlefun/auth/protocol'
 import type { YunleSession, YunleSessionUser } from '~/types'
-import { matchesWebsiteAccount, startWebsiteLogin } from './ylf-host-pkce.generated'
+import { matchesWebsiteAccount, startWebsiteLogin } from '@yunlefun/auth/host'
 
 export const HOME_OIDC_STORAGE_KEY = 'ylf_home_oidc_session_v2'
 export const HOME_OIDC_TX_STORAGE_KEY = 'ylf_home_oidc_tx_v2'

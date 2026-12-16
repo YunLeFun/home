@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.stubGlobal('window', {
     localStorage: storage,
     sessionStorage: storage,
-    location: { assign: (url: string) => { destination = url } },
+    location: { hostname: new URL(config.resource).hostname, origin: config.resource, assign: (url: string) => { destination = url } },
   })
 })
 afterEach(() => vi.unstubAllGlobals())

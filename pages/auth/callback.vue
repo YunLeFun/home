@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, shallowRef } from 'vue'
-import { receiveWebsiteLogin } from '~/utils/ylf-host-pkce.generated'
+import { receiveWebsiteLogin } from '@yunlefun/auth/host'
 import { completeHomeOidcCallback } from '~/utils/yunle-oidc'
 
 const config = useRuntimeConfig()
