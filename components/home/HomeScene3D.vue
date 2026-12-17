@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import HaStatus from './HaStatus.vue'
+import HaQuick from './HaQuick.vue'
 import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import type { DeviceKind, DevicePlacement, FurnitureKind, SurfaceTarget, TelevisionState } from '~/types'
 import type { ApartmentWallSide, WallMode, WallVisibility } from '~/utils/scene3d/apartment-walls'
@@ -6,11 +8,13 @@ import type { DeviceVisual } from '~/utils/scene3d/devices'
 import type { HomeResetScope } from '~/composables/home-editor'
 import type { FurniturePose, ResolvedHome } from '~/utils/scene3d/layout'
 import type { HomeScene3D, ScreenAnchor } from '~/utils/scene3d/scene'
-import { FURNITURE_CATALOGUE, FURNITURE_KINDS } from '~/constants/furniture'
+import { FURNITURE_CATALOGUE, FURNITURE_KINDS, PHOTO_LABELS } from '~/constants/furniture'
 import { HOME_DEVICES } from '~/constants/home'
 import { apartmentWallKeys, placedDeviceIsVisible, wallIsVisible } from '~/utils/scene3d/apartment-walls'
 import { FURNITURE_SNAP } from '~/utils/scene3d/layout'
 import HomeSceneWalls from './HomeSceneWalls.vue'
+import RoomLights from './RoomLights.vue'
+import { defaultLighting, normaliseLighting, type RoomLighting } from '~/utils/scene3d/home-lights'
 
 const props = defineProps<{
   /** The home as the user furnished it. */
@@ -51,29 +55,422 @@ const emit = defineEmits<{
   failed: []
 }>()
 
+const lightingMenu = shallowRef(false)
+const bedroomViews = [
+  ['plan', '俯瞰'],
+  ['door', '门口看床'],
+  ['window', '看向飘窗'],
+] as const
+const bedroomView = shallowRef<'plan' | 'door' | 'window'>('plan')
+const showBedroomViews = computed(
+  () => !props.editMode && !props.overviewMode && props.home.template.id === 'my-home' && props.activeRoomId === 'home-bedroom-a',
+)
+function lookFrom(mode: typeof bedroomView.value) {
+  if (bedroomView.value === mode) scene?.resetView()
+  else scene?.setBedroomView(mode)
+  bedroomView.value = mode
+  viewMoved.value = false
+}
+watch(showBedroomViews, (visible) => {
+  if (!visible && bedroomView.value !== 'plan') lookFrom('plan')
+})
+const roomSettings = shallowRef<RoomLighting>(defaultLighting)
+const settingsKey = 'yun-home:my-home:simulated-lighting:v1'
+onMounted(() => {
+  try {
+    const saved = localStorage.getItem(settingsKey)
+    if (saved) roomSettings.value = normaliseLighting(JSON.parse(saved))
+  } catch {
+    /* Storage may be unavailable in a private window. */
+  }
+})
+watch(roomSettings, (settings) => {
+  scene?.setRoomLighting(settings)
+  try {
+    localStorage.setItem(settingsKey, JSON.stringify(settings))
+  } catch {
+    /* Session only. */
+  }
+})
+function switchHub(tab: string) {
+  remoteOpen.value = false
+  lightingMenu.value = tab === 'lights'
+}
+function closeLights() {
+  switchHub('devices')
+  document.querySelector<HTMLButtonElement>('#house-hub .hub-tabs button')?.focus({ preventScroll: true })
+}
+function revealHub() {
+  if (window.innerWidth <= 960) document.getElementById('house-hub')?.scrollIntoView({ block: 'nearest' })
+}
+watch([() => props.home.template.id, () => props.editMode], () => {
+  lightingMenu.value = false
+})
 const { phase: clockPhase } = useSceneTime()
 const lighting = shallowRef<'night' | 'day' | null>(null)
 const phase = computed(() => lighting.value ?? (props.handDrawn ? 'day' : clockPhase.value))
+const timeToggleLabel = computed(() =>
+  props.home.template.id === 'my-home'
+    ? phase.value === 'night'
+      ? '切换到白天'
+      : '切换到夜晚'
+    : phase.value === 'night'
+      ? '开灯'
+      : '关灯',
+)
 function toggleLighting() {
   lighting.value = phase.value === 'night' ? 'day' : 'night'
   scene?.wakeResident()
 }
+const washerInfo = shallowRef<HTMLDialogElement | null>(null)
 const resident = shallowRef(false)
+
+interface Reading {
+  state: string
+  brightness?: number
+  kelvin?: number
+  pos?: number
+  target?: number
+  unit?: string
+  temp?: number
+}
+interface Snapshot {
+  items: Record<string, Reading>
+  actions?: Record<string, string[]>
+}
+const localBridge =
+  import.meta.client && location.hostname === '127.0.0.1' && !!document.querySelector('meta[name=local-home-bridge]')
+const linkOn = shallowRef(false),
+  report = shallowRef<Snapshot | null>(null),
+  failed = shallowRef(false)
+const live = computed(() => linkOn.value && props.home.template.id === 'my-home' && !props.editMode)
+const names: Record<string, string> = {
+  'night-light': '主卧米家台灯',
+  washer: '阳台洗烘机',
+  curtain: '电动窗帘',
+  'robot-vacuum': '扫地机器人',
+  television: '主卧电视',
+  'air-conditioner': '客厅空调',
+  main: '主卧空调',
+  second: '次卧空调',
+  fan: '两季扇',
+}
+const known = (r?: Reading): r is Reading => !!r && !['unknown', 'unavailable', 'unbound'].includes(r.state)
+function textFor(k: string) {
+  const all = report.value?.items,
+    r = all?.[k]
+  if (!all || !r) return failed.value ? '未连接' : '读取中…'
+  const translated: Record<string, string> = {
+    off: '关闭',
+    on: '开启',
+    idle: '待机',
+    docked: '已回充',
+    cleaning: '清扫中',
+    returning: '回充中',
+    open: '打开',
+    closed: '关闭',
+    opening: '打开中',
+    closing: '关闭中',
+    heat: '制热',
+    cool: '制冷',
+    auto: '自动',
+    dry: '除湿',
+    fan_only: '送风',
+    playing: '播放中',
+    paused: '已暂停',
+    standby: '待机',
+    unavailable: '离线',
+    unbound: '未绑定',
+    unknown: '状态未知',
+  }
+  let s = translated[r.state] || r.state
+  if (k === 'night-light' && r.state === 'on') {
+    if (Number.isFinite(r.brightness)) s += ' · ' + Math.round(((r.brightness ?? 0) * 100) / 255) + '%'
+    if (Number.isFinite(r.kelvin)) s += ' · ' + r.kelvin + ' K'
+  }
+  if (k === 'curtain' && known(all.left) && known(all.right)) {
+    if (all.left.state === all.right.state && ['closed', 'open'].includes(all.left.state))
+      return all.left.state === 'closed' ? '两侧已合上' : '两侧已打开'
+    return [all.left, all.right]
+      .map((v, i) => (i ? '右 ' : '左 ') + (v.pos != null ? v.pos + '%' : translated[v.state] || v.state))
+      .join(' · ')
+  }
+  if (k === 'washer' && known(r) && known(all.remaining) && Number(all.remaining.state) > 0 && r.state !== '已关机')
+    s += ' · 剩余 ' + all.remaining.state + (all.remaining.unit === 'min' ? ' 分钟' : all.remaining.unit || '')
+  if (r.temp != null) s += ' · ' + r.temp + '°C'
+  return s
+}
+function applyHA() {
+  if (!scene || !live.value) return
+  const data = report.value?.items
+  const visual = { ...props.visuals }
+  const deskLamp = data?.['night-light']
+  visual['night-light'] = {
+    active: deskLamp?.state === 'on',
+    tone: deskLamp?.state === 'on' ? 'active' : 'idle',
+    brightness: deskLamp?.brightness,
+    kelvin: deskLamp?.kelvin,
+  }
+  for (const k of ['air-conditioner', 'fan', 'television', 'robot-vacuum'] as const) {
+    const r = data?.[k]
+    const active = !!known(r) && !['off', 'idle', 'standby', 'docked', 'paused'].includes(r.state)
+    visual[k] = {
+      ...visual[k],
+      active,
+      tone: !active ? 'idle' : k === 'air-conditioner' ? (r.state === 'heat' ? 'heat' : 'cool') : 'active',
+      display: active && r.target != null ? String(r.target) : '',
+    }
+  }
+  scene.setVisuals(visual)
+  const running = data?.['robot-vacuum']?.state === 'cleaning'
+  if (scene.robotCleaning !== running) scene.setRobot(running, 0)
+  const fraction = (r?: Reading) =>
+    !known(r) ? null : r.state === 'closed' ? 1 : r.pos != null ? 1 - r.pos / 100 : r.state === 'open' ? 0 : null
+  const fallback = fraction(data?.curtain) ?? 0
+  scene.setCurtainFraction?.(fraction(data?.left) ?? fallback, fraction(data?.right) ?? fallback)
+  scene.invalidate()
+}
+
+const controlSession = shallowRef(''),
+  selectedHA = shallowRef('washer'),
+  notice = shallowRef(''),
+  sending = shallowRef(false)
+const remoteOpen = shallowRef(false)
+function chooseRemote(k: string) {
+  if (!localBridge) {
+    if (k === 'curtain') cycleCurtain()
+    else if (k === 'washer') washerInfo.value?.showModal()
+    else if (k === 'main' || k === 'second') emit('roomSelect', k === 'main' ? 'home-bedroom-a' : 'home-bedroom-b')
+    else if (k in HOME_DEVICES) emit('select', k as DeviceKind)
+    return
+  }
+  if (sending.value) return
+  lightingMenu.value = false
+  revealHub()
+  selectedHA.value = k
+  notice.value = ''
+  remoteOpen.value = true
+}
+const controls = computed(() => (controlSession.value ? report.value?.actions : undefined))
+const actions = computed(() => controls.value?.[selectedHA.value] || [])
+const rememberKey = 'yunhome.ha.browser.v1'
+const remembered = shallowRef(''),
+  restoring = shallowRef(false)
+function remember(value: string) {
+  remembered.value = value
+  try {
+    if (value) localStorage.setItem(rememberKey, value)
+    else localStorage.removeItem(rememberKey)
+  } catch {
+    notice.value = '浏览器无法保存授权，本次会话可用'
+  }
+}
+onMounted(() => {
+  try {
+    if (!localBridge) return
+    remembered.value = localStorage.getItem(rememberKey) || ''
+    if (remembered.value && localStorage.getItem(rememberKey + '.paused') !== 'yes' && !location.search.includes('filming'))
+      linkOn.value = true
+  } catch {
+    /* Storage can be unavailable in private browsing. */
+  }
+})
+function toggleHA() {
+  if (!localBridge) return
+  linkOn.value = !linkOn.value
+  try {
+    localStorage.setItem(rememberKey + '.paused', linkOn.value ? 'no' : 'yes')
+  } catch {
+    /* Storage can be unavailable in private browsing. */
+  }
+}
+let rerun = () => {}
+async function api(op: string, data = {}) {
+  const res = await fetch('/__home/control/' + op, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Home-Preview': 'control' },
+    body: JSON.stringify({ session: controlSession.value, ...data }),
+    signal: AbortSignal.timeout(12500),
+    keepalive: op === 'release',
+  })
+  if (!res.ok) throw Error(String(res.status))
+  return res.json()
+}
+function releaseHA() {
+  if (controlSession.value) api('release').catch(() => {})
+  controlSession.value = ''
+  report.value = null
+  notice.value = ''
+}
+onUnmounted(releaseHA)
+async function authorizeHA() {
+  if (restoring.value) return
+  if (remembered.value) {
+    if (!window.confirm('解除此浏览器的自动授权？下次控制需要重新授权。')) return
+    restoring.value = true
+    try {
+      const result = await api('forget', { binding: remembered.value })
+      remember('')
+      releaseHA()
+      notice.value = result.revoked ? '已解除授权' : '已清除本机授权，请在 HA 个人资料中核对令牌撤销情况'
+      rerun()
+    } catch {
+      notice.value = '解除授权失败，请重试'
+    } finally {
+      restoring.value = false
+    }
+    return
+  }
+  if (controlSession.value) {
+    releaseHA()
+    rerun()
+    return
+  }
+  const popup = window.open('about:blank', '_blank', 'popup,width=550,height=730')
+  if (!popup) {
+    notice.value = '请允许本机预览打开授权窗口'
+    return
+  }
+  popup.opener = null
+  try {
+    const result = await api('authorize', { remember: true })
+    if (!live.value || popup.closed) {
+      popup.close()
+      return
+    }
+    controlSession.value = result.session
+    popup.location.href = result.url
+    notice.value = '请在 Home Assistant 窗口完成授权'
+    rerun()
+  } catch {
+    popup.close()
+    notice.value = '无法打开授权，请检查本机服务'
+  }
+}
+async function sendHA(label: string) {
+  const key = selectedHA.value
+  if (!live.value || !actions.value.includes(label) || sending.value) return
+  if (!window.confirm('将操作真实设备「' + names[key] + '」：' + label + '。确认执行？')) return
+  sending.value = true
+  notice.value = '发送中…'
+  try {
+    await api('send', { key, label })
+    notice.value = 'HA 已接收，请查看设备上报状态'
+  } catch (e) {
+    notice.value = e instanceof Error && e.message === '409' ? '状态已变化，本次未执行' : '未确认执行结果，请先核对设备状态'
+  } finally {
+    sending.value = false
+    rerun()
+  }
+}
+watch(live, (on, _, cleanup) => {
+  report.value = null
+  failed.value = false
+  if (!on) {
+    remoteOpen.value = false
+    releaseHA()
+    scene?.setVisuals(props.visuals)
+    scene?.setRobot(props.robotCleaning, props.robotProgress)
+    scene?.setCurtainFraction?.(scene.curtainFraction ?? 0)
+    scene?.invalidate()
+    return
+  }
+  let done = false,
+    timer: ReturnType<typeof setTimeout> | undefined,
+    generation = 0
+  cleanup(() => {
+    done = true
+    clearTimeout(timer)
+  })
+  async function sync() {
+    clearTimeout(timer)
+    const version = ++generation
+    const sid = controlSession.value
+    try {
+      if (!sid && remembered.value) {
+        const binding = remembered.value
+        restoring.value = true
+        try {
+          const result = await api('resume', { binding })
+          if (done || version !== generation || binding !== remembered.value) {
+            api('release', { session: result.session }).catch(() => {})
+            return
+          }
+          controlSession.value = result.session
+        } finally {
+          restoring.value = false
+        }
+        return sync()
+      }
+      if (sid) {
+        const payload = await api('read')
+        if (done || version !== generation || controlSession.value !== sid) return
+        if (payload.waiting) {
+          timer = setTimeout(sync, 1500)
+          return
+        }
+        if (!controls.value) notice.value = payload.binding ? '已自动授权 · 操作前会再次确认' : '仅本次授权 · 未能记住此浏览器'
+        if (payload.binding && payload.binding !== remembered.value) remember(payload.binding)
+        report.value = payload
+        failed.value = false
+      } else {
+        const response = await fetch('/__home/ha', {
+          headers: { 'X-Home-Preview': 'state' },
+          signal: AbortSignal.timeout(4000),
+          cache: 'no-store',
+        })
+        if (!response.ok) throw Error()
+        const payload = await response.json()
+        if (done || version !== generation) return
+        report.value = payload
+        failed.value = false
+      }
+    } catch (e) {
+      if (done || version !== generation) return
+      if (e instanceof Error && e.message === '401') {
+        releaseHA()
+        if (!sid) remember('')
+        notice.value = remembered.value ? '正在恢复授权' : '授权已失效，请重新授权'
+        timer = setTimeout(sync, 300)
+        return
+      }
+      if (!sid && remembered.value) notice.value = '自动连接失败，将重试。请检查 HA 和钥匙串。'
+      report.value = null
+      failed.value = true
+    }
+    applyHA()
+    timer = setTimeout(sync, 5000)
+  }
+  rerun = sync
+  sync()
+})
+const curtain = shallowRef(0)
+function cycleCurtain() {
+  if (!scene?.setCurtainFraction) return
+  curtain.value = (curtain.value + 1) % 3
+  scene.curtainFraction = [0, 0.66, 1][curtain.value] ?? 0
+  scene.setCurtainFraction(scene.curtainFraction)
+  scene.invalidate()
+}
 const loadingGuest = shallowRef(false)
 const failedGuest = shallowRef(false)
 async function toggleGuest() {
-  if (!scene || loadingGuest.value)
-    return
+  if (!scene || loadingGuest.value) return
   failedGuest.value = false
   loadingGuest.value = true
   try {
     await scene.setResident(!resident.value)
     resident.value = !resident.value
-    try { localStorage.setItem('home:resident', String(resident.value)) }
-    catch { /* Storage may be blocked. */ }
+    try {
+      localStorage.setItem('home:resident', String(resident.value))
+    } catch {
+      /* Storage may be blocked. */
+    }
+  } catch {
+    failedGuest.value = true
+  } finally {
+    loadingGuest.value = false
   }
-  catch { failedGuest.value = true }
-  finally { loadingGuest.value = false }
 }
 const shell = shallowRef<HTMLElement | null>(null)
 const canvas = shallowRef<HTMLCanvasElement | null>(null)
@@ -86,7 +483,9 @@ const hoveredFurniture = shallowRef<string | null>(null)
 /** The open menu of the edit bar, and the reset waiting for a second click. */
 const barMenu = shallowRef<'catalogue' | 'reset' | null>(null)
 const furnitureBar = useTemplateRef<HTMLElement>('furnitureBar')
-onClickOutside(furnitureBar, () => { barMenu.value = null })
+onClickOutside(furnitureBar, () => {
+  barMenu.value = null
+})
 
 function closeFurnitureMenu() {
   furnitureBar.value?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus()
@@ -112,15 +511,16 @@ const wallMode = shallowRef<WallMode>('auto')
 const manualWalls = shallowRef<WallVisibility>({})
 const wallVisibility = shallowRef<WallVisibility>({})
 
-const placed = computed(() => props.placements.filter(placement => placement.surfaceId).map(placement => placement.deviceId))
-const selectedPlacement = computed(() => props.placements.find(placement => placement.deviceId === props.selectedDeviceId && placement.surfaceId))
+const placed = computed(() => props.placements.filter((placement) => placement.surfaceId).map((placement) => placement.deviceId))
+const selectedPlacement = computed(() =>
+  props.placements.find((placement) => placement.deviceId === props.selectedDeviceId && placement.surfaceId),
+)
 const template = computed(() => props.home.template)
 const wallKeys = computed(() => apartmentWallKeys(template.value, props.activeRoomId))
-const wallRoomName = computed(() => template.value.rooms.find(room => room.id === props.activeRoomId)?.name ?? '')
+const wallRoomName = computed(() => template.value.rooms.find((room) => room.id === props.activeRoomId)?.name ?? '')
 const visibleWalls = computed(() => {
   const keys = wallKeys.value
-  if (!keys)
-    return null
+  if (!keys) return null
   const visibility = wallMode.value === 'auto' ? wallVisibility.value : manualWalls.value
   return {
     back: wallIsVisible(keys.back, visibility),
@@ -130,34 +530,43 @@ const visibleWalls = computed(() => {
   }
 })
 const televisionVisible = computed(() => {
-  const placement = props.placements.find(item => item.deviceId === 'television')
-  const surface = template.value.surfaces.find(item => item.id === placement?.surfaceId)
+  const placement = props.placements.find((item) => item.deviceId === 'television')
+  const surface = template.value.surfaces.find((item) => item.id === placement?.surfaceId)
   return placedDeviceIsVisible(surface, props.overviewMode ? null : props.activeRoomId)
 })
-const { frameSource, status: televisionStatus, play: retryTelevision, loadedFrame, mediaError } = useSceneTelevision(
+const {
+  frameSource,
+  status: televisionStatus,
+  play: retryTelevision,
+  loadedFrame,
+  mediaError,
+} = useSceneTelevision(
   () => props.television,
   () => ready.value && onScreen.value && documentVisibility.value === 'visible' && televisionVisible.value,
   () => emit('televisionPause'),
 )
-const selectedFurniture = computed(() => props.home.furniture.find(item => item.id === props.selectedFurnitureId) ?? null)
+const selectedFurniture = computed(() => props.home.furniture.find((item) => item.id === props.selectedFurnitureId) ?? null)
 const showToolbar = computed(() => Boolean(props.editMode && selectedPlacement.value && !draggingId.value))
-const showFurnitureToolbar = computed(() => Boolean(props.editMode && !showToolbar.value && selectedFurniture.value && !draggingFurniture.value))
-const showFurnitureBar = computed(() => Boolean(props.editMode && !showToolbar.value && !showFurnitureToolbar.value && !draggingId.value && !draggingFurniture.value))
+const showFurnitureToolbar = computed(() =>
+  Boolean(props.editMode && !showToolbar.value && selectedFurniture.value && !draggingFurniture.value),
+)
+const showFurnitureBar = computed(() =>
+  Boolean(props.editMode && !showToolbar.value && !showFurnitureToolbar.value && !draggingId.value && !draggingFurniture.value),
+)
 // Wall devices always face the room, so turning them changes nothing.
-const canRotate = computed(() => template.value.surfaces.find(surface => surface.id === selectedPlacement.value?.surfaceId)?.kind !== 'wall')
+const canRotate = computed(
+  () => template.value.surfaces.find((surface) => surface.id === selectedPlacement.value?.surfaceId)?.kind !== 'wall',
+)
 
 function setHotspot(id: DeviceKind, element: unknown) {
-  if (element instanceof HTMLElement)
-    hotspots.set(id, element)
-  else
-    hotspots.delete(id)
+  if (element instanceof HTMLElement) hotspots.set(id, element)
+  else hotspots.delete(id)
 }
 
 function applyAnchors(anchors: ScreenAnchor[]) {
   for (const anchor of anchors) {
     const element = hotspots.get(anchor.id)
-    if (!element)
-      continue
+    if (!element) continue
     element.style.transform = `translate3d(${anchor.x.toFixed(1)}px, ${anchor.y.toFixed(1)}px, 0)`
     // Keep the label below high-mounted devices, clear of the scene controls.
     element.toggleAttribute('data-label-below', anchor.y < 126)
@@ -171,8 +580,7 @@ function syncPaused() {
 
 function toggleWall(side: ApartmentWallSide) {
   const key = wallKeys.value?.[side]
-  if (key)
-    manualWalls.value = { ...manualWalls.value, [key]: !wallIsVisible(key, manualWalls.value) }
+  if (key) manualWalls.value = { ...manualWalls.value, [key]: !wallIsVisible(key, manualWalls.value) }
 }
 
 function onTelevisionPlaying() {
@@ -185,15 +593,25 @@ function onTelevisionPlaying() {
 // one finger turns the home (vertical swipes still scroll the page) and two
 // fingers slide and zoom. While editing, a drag that starts on a device or a
 // piece of furniture moves it instead, and one finger slides the view.
-let press: { id: number, x: number, y: number, lastX: number, lastY: number, dragging: boolean, deviceId: DeviceKind | null, furnitureId: string | null, gesture: 'pan' | 'rotate' } | null = null
-const touches = new Map<number, { x: number, y: number }>()
-let pinch: { distance: number, x: number, y: number } | null = null
+let press: {
+  id: number
+  x: number
+  y: number
+  lastX: number
+  lastY: number
+  dragging: boolean
+  deviceId: DeviceKind | null
+  furnitureId: string | null
+  gesture: 'pan' | 'rotate'
+} | null = null
+const touches = new Map<number, { x: number; y: number }>()
+let pinch: { distance: number; x: number; y: number } | null = null
 const viewMoved = shallowRef(false)
 const gestureLearned = useLocalStorage('yun-home:scene-gesture-learned', false, { writeDefaults: false })
 let dropTarget: SurfaceTarget | null = null
 let furnitureDrop: FurniturePose | null = null
 
-function localPoint(event: { clientX: number, clientY: number }) {
+function localPoint(event: { clientX: number; clientY: number }) {
   const rect = canvas.value!.getBoundingClientRect()
   return { x: event.clientX - rect.left, y: event.clientY - rect.top }
 }
@@ -210,16 +628,13 @@ function handlePointerDown(event: PointerEvent, deviceId: DeviceKind | null = nu
       // A second finger turns the gesture into a slide and pinch.
       handlePointerCancel()
       pinch = pinchState()
-      for (const id of touches.keys())
-        canvas.value?.setPointerCapture(id)
+      for (const id of touches.keys()) canvas.value?.setPointerCapture(id)
       return
     }
-    if (touches.size > 2)
-      return
+    if (touches.size > 2) return
   }
   const rotating = event.button === 2 || (event.button === 0 && (event.shiftKey || event.altKey))
-  if (event.button !== 0 && !rotating)
-    return
+  if (event.button !== 0 && !rotating) return
   const gesture = rotating || (event.pointerType === 'touch' && !props.editMode) ? 'rotate' : 'pan'
   let device = deviceId
   let furniture: string | null = null
@@ -230,7 +645,17 @@ function handlePointerDown(event: PointerEvent, deviceId: DeviceKind | null = nu
     furniture = device ? null : hit.furnitureId
   }
   barMenu.value = null
-  press = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, dragging: false, deviceId: props.editMode && !rotating ? device : null, furnitureId: props.editMode ? furniture : null, gesture }
+  press = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    lastX: event.clientX,
+    lastY: event.clientY,
+    dragging: false,
+    deviceId: props.editMode && !rotating ? device : null,
+    furnitureId: props.editMode ? furniture : null,
+    gesture,
+  }
   if ((press.deviceId || press.furnitureId) && event.currentTarget instanceof Element)
     event.currentTarget.setPointerCapture(event.pointerId)
 }
@@ -241,11 +666,9 @@ function handlePointerMove(event: PointerEvent) {
     const next = pinch && pinchState()
     if (pinch && next && scene) {
       scene.panBy(next.x - pinch.x, next.y - pinch.y)
-      if (next.distance > 0)
-        scene.zoomBy(pinch.distance / next.distance)
+      if (next.distance > 0) scene.zoomBy(pinch.distance / next.distance)
       pinch = next
-      if (!props.editMode)
-        gestureLearned.value = true
+      if (!props.editMode) gestureLearned.value = true
       viewMoved.value = true
       return
     }
@@ -255,27 +678,19 @@ function handlePointerMove(event: PointerEvent) {
     const dy = event.clientY - press.lastY
     if (!press.dragging && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) {
       press.dragging = true
-      if (!props.editMode && scene)
-        gestureLearned.value = true
-      if (!press.deviceId)
-        canvas.value?.setPointerCapture(event.pointerId)
+      if (!props.editMode && scene) gestureLearned.value = true
+      if (!press.deviceId) canvas.value?.setPointerCapture(event.pointerId)
     }
-    if (press.dragging && press.deviceId)
-      previewDrop(press.deviceId, event.clientX, event.clientY)
-    else if (press.dragging && press.furnitureId)
-      previewFurniture(press.furnitureId, event.clientX, event.clientY)
-    else if (press.dragging && press.gesture === 'pan')
-      scene?.panBy(dx, dy)
-    else if (press.dragging)
-      scene?.rotateBy(dx, event.pointerType === 'touch' ? 0 : dy)
-    if (press.dragging && !press.deviceId && !press.furnitureId)
-      viewMoved.value = true
+    if (press.dragging && press.deviceId) previewDrop(press.deviceId, event.clientX, event.clientY)
+    else if (press.dragging && press.furnitureId) previewFurniture(press.furnitureId, event.clientX, event.clientY)
+    else if (press.dragging && press.gesture === 'pan') scene?.panBy(dx, dy)
+    else if (press.dragging) scene?.rotateBy(dx, event.pointerType === 'touch' ? 0 : dy)
+    if (press.dragging && !press.deviceId && !press.furnitureId) viewMoved.value = true
     press.lastX = event.clientX
     press.lastY = event.clientY
     return
   }
-  if (event.pointerType !== 'mouse' || !scene)
-    return
+  if (event.pointerType !== 'mouse' || !scene) return
   const point = localPoint(event)
   const hit = scene.pick(point.x, point.y)
   if (hit.deviceId !== hovered.value) {
@@ -288,23 +703,20 @@ function handlePointerMove(event: PointerEvent) {
 
 function releaseTouch(event: PointerEvent) {
   touches.delete(event.pointerId)
-  if (touches.size < 2)
-    pinch = null
+  if (touches.size < 2) pinch = null
 }
 
 function handlePointerUp(event: PointerEvent) {
   const pinching = Boolean(pinch)
   releaseTouch(event)
-  if (!press || press.id !== event.pointerId || pinching)
-    return
+  if (!press || press.id !== event.pointerId || pinching) return
   const { dragging, deviceId, furnitureId, gesture } = press
   press = null
   if (furnitureId) {
     const pose = furnitureDrop
     endFurnitureDrag()
     emit('selectFurniture', furnitureId)
-    if (dragging && pose)
-      emit('moveFurniture', furnitureId, pose)
+    if (dragging && pose) emit('moveFurniture', furnitureId, pose)
     return
   }
   if (deviceId) {
@@ -316,39 +728,48 @@ function handlePointerUp(event: PointerEvent) {
     endDrag()
     // Select first, so a turned-down drop still leaves the dragged device in hand.
     emit('select', deviceId)
-    if (target)
-      emit('place', deviceId, target)
+    if (target) emit('place', deviceId, target)
     return
   }
-  if (dragging || (gesture === 'rotate' && event.button === 2) || !scene)
-    return
+  if (dragging || (gesture === 'rotate' && event.button === 2) || !scene) return
   const point = localPoint(event)
   // A tap on a surface places the selected device when it has no spot yet.
   if (props.editMode && props.selectedDeviceId && !selectedPlacement.value) {
     const target = scene.surfacePointAt(props.selectedDeviceId, point.x, point.y)
-    if (target)
-      emit('place', props.selectedDeviceId, target)
+    if (target) emit('place', props.selectedDeviceId, target)
     return
   }
   const hit = scene.pick(point.x, point.y)
-  if (props.editMode && props.selectedFurnitureId)
-    emit('selectFurniture', null)
-  if (!props.editMode && hit.doorId)
+  if (!props.editMode && !hit.deviceId && hit.furnitureId === 'home-glass-cabinet' && scene?.setOfficeDoors) {
+    scene.officeDoorsOpen = !scene.officeDoorsOpen
+    scene.setOfficeDoors(scene.officeDoorsOpen ? 1 : 0)
+    scene.invalidate()
+    return
+  }
+  if (!props.editMode && !hit.deviceId && hit.furnitureId === 'home-balcony-laundry') {
+    if (live.value) chooseRemote('washer')
+    else washerInfo.value?.showModal()
+    return
+  }
+  if (props.editMode && props.selectedFurnitureId) emit('selectFurniture', null)
+  if (!props.editMode && hit.doorId) {
     scene.toggleDoor(hit.doorId)
-  else if (hit.deviceId)
-    emit('select', hit.deviceId)
-  else if (hit.roomId)
-    emit('roomSelect', hit.roomId)
+    return
+  }
+  if (live.value && hit.deviceId && names[hit.deviceId]) {
+    chooseRemote(hit.deviceId)
+    return
+  }
+  if (hit.deviceId) emit('select', hit.deviceId)
+  else if (hit.roomId) emit('roomSelect', hit.roomId)
 }
 
 function handleWheel(event: WheelEvent) {
-  if (!scene)
-    return
+  if (!scene) return
   // Trackpad pinches arrive as wheel events with Ctrl held, in finer steps.
   scene.zoomBy(Math.exp(event.deltaY * (event.ctrlKey ? 0.01 : 0.0015)))
   viewMoved.value = true
-  if (!props.editMode)
-    gestureLearned.value = true
+  if (!props.editMode) gestureLearned.value = true
 }
 
 function resetView() {
@@ -358,21 +779,17 @@ function resetView() {
 
 function cancelPointer(event: PointerEvent) {
   releaseTouch(event)
-  if (press?.id === event.pointerId)
-    handlePointerCancel()
+  if (press?.id === event.pointerId) handlePointerCancel()
 }
 
 function handlePointerCancel() {
-  if (press?.deviceId)
-    endDrag()
-  if (press?.furnitureId)
-    endFurnitureDrag()
+  if (press?.deviceId) endDrag()
+  if (press?.furnitureId) endFurnitureDrag()
   press = null
 }
 
 function previewFurniture(id: string, clientX: number, clientY: number) {
-  if (!scene)
-    return
+  if (!scene) return
   draggingFurniture.value = id
   const point = localPoint({ clientX, clientY })
   const result = scene.dragFurniture(id, point.x, point.y)
@@ -389,25 +806,16 @@ function endFurnitureDrag() {
 
 function handleFurnitureKeydown(event: KeyboardEvent) {
   const id = selectedFurniture.value?.id
-  if (!id)
-    return
+  if (!id) return
   const step = FURNITURE_SNAP * (event.shiftKey ? 4 : 1)
-  if (event.key === 'ArrowLeft')
-    emit('nudgeFurniture', id, -step, 0)
-  else if (event.key === 'ArrowRight')
-    emit('nudgeFurniture', id, step, 0)
-  else if (event.key === 'ArrowUp')
-    emit('nudgeFurniture', id, 0, -step)
-  else if (event.key === 'ArrowDown')
-    emit('nudgeFurniture', id, 0, step)
-  else if (event.key.toLowerCase() === 'r')
-    emit('rotateFurniture', id)
-  else if (event.key === 'Delete' || event.key === 'Backspace')
-    emit('removeFurniture', id)
-  else if (event.key === 'Escape')
-    emit('selectFurniture', null)
-  else
-    return
+  if (event.key === 'ArrowLeft') emit('nudgeFurniture', id, -step, 0)
+  else if (event.key === 'ArrowRight') emit('nudgeFurniture', id, step, 0)
+  else if (event.key === 'ArrowUp') emit('nudgeFurniture', id, 0, -step)
+  else if (event.key === 'ArrowDown') emit('nudgeFurniture', id, 0, step)
+  else if (event.key.toLowerCase() === 'r') emit('rotateFurniture', id)
+  else if (event.key === 'Delete' || event.key === 'Backspace') emit('removeFurniture', id)
+  else if (event.key === 'Escape') emit('selectFurniture', null)
+  else return
   event.preventDefault()
 }
 
@@ -442,8 +850,7 @@ function insideCanvas(clientX: number, clientY: number) {
  * tray. Outside the canvas the device stays where it was.
  */
 function previewDrop(deviceId: DeviceKind, clientX: number, clientY: number) {
-  if (!scene)
-    return
+  if (!scene) return
   draggingId.value = deviceId
   if (!insideCanvas(clientX, clientY)) {
     scene.endDrag()
@@ -466,36 +873,30 @@ function endDrag() {
 
 /** The surface point under a point of the page, for dropping a device there. */
 function getWorldPoint(clientX: number, clientY: number, deviceId: DeviceKind): SurfaceTarget | null {
-  if (!scene || !insideCanvas(clientX, clientY))
-    return null
+  if (!scene || !insideCanvas(clientX, clientY)) return null
   const point = localPoint({ clientX, clientY })
   return scene.surfacePointAt(deviceId, point.x, point.y)
 }
 
 function handleHotspotClick(id: DeviceKind, event: MouseEvent) {
   // While editing, pointer presses are handled on pointer up; keyboard clicks still select.
-  if (!props.editMode || event.detail === 0)
-    emit('select', id)
+  if (live.value && names[id]) {
+    chooseRemote(id)
+    return
+  }
+  if (!props.editMode || event.detail === 0) emit('select', id)
 }
 
 function handleHotspotKeydown(id: DeviceKind, event: KeyboardEvent) {
-  if (!props.editMode)
-    return
+  if (!props.editMode) return
   const step = event.shiftKey ? 0.05 : 0.018
-  if (event.key === 'ArrowLeft')
-    emit('nudge', id, -step, 0)
-  else if (event.key === 'ArrowRight')
-    emit('nudge', id, step, 0)
-  else if (event.key === 'ArrowUp')
-    emit('nudge', id, 0, -step)
-  else if (event.key === 'ArrowDown')
-    emit('nudge', id, 0, step)
-  else if (event.key.toLowerCase() === 'r')
-    emit('rotate', id)
-  else if (event.key === 'Delete' || event.key === 'Backspace')
-    emit('remove', id)
-  else
-    return
+  if (event.key === 'ArrowLeft') emit('nudge', id, -step, 0)
+  else if (event.key === 'ArrowRight') emit('nudge', id, step, 0)
+  else if (event.key === 'ArrowUp') emit('nudge', id, 0, -step)
+  else if (event.key === 'ArrowDown') emit('nudge', id, 0, step)
+  else if (event.key.toLowerCase() === 'r') emit('rotate', id)
+  else if (event.key === 'Delete' || event.key === 'Backspace') emit('remove', id)
+  else return
   event.preventDefault()
 }
 
@@ -515,7 +916,7 @@ function hoverHotspot(id: DeviceKind | null) {
 }
 
 function insetFor() {
-  return window.innerWidth > 720 ? props.insetRight ?? 0 : 0
+  return window.innerWidth > 720 ? (props.insetRight ?? 0) : 0
 }
 
 // Remove the listener before dispose() deliberately releases the WebGL context.
@@ -526,12 +927,10 @@ useEventListener(canvas, 'webglcontextlost', (event) => {
 
 onMounted(async () => {
   const element = canvas.value
-  if (!element)
-    return
+  if (!element) return
   try {
     const { HomeScene3D } = await import('~/utils/scene3d/scene')
-    if (!canvas.value)
-      return
+    if (!canvas.value) return
     const mobile = window.innerWidth <= 720
     motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
     motionQuery.addEventListener('change', syncMotion)
@@ -540,10 +939,13 @@ onMounted(async () => {
       mobile,
       reducedMotion: motionQuery.matches,
       onProject: applyAnchors,
-      onWallVisibilityChange: (visibility) => { wallVisibility.value = visibility },
+      onWallVisibilityChange: (visibility) => {
+        wallVisibility.value = visibility
+      },
     })
     const rect = shell.value!.getBoundingClientRect()
     scene.resize(rect.width, rect.height)
+    scene.setRoomLighting(roomSettings.value)
     scene.setPhase(phase.value, true)
     scene.setPlacements(props.placements)
     scene.setHome(props.home)
@@ -551,21 +953,23 @@ onMounted(async () => {
     scene.setFurnitureSelection(props.selectedFurnitureId ?? null)
     scene.setVisuals(props.visuals)
     scene.setRobot(props.robotCleaning, props.robotProgress)
-    scene.setFocus(props.activeRoomId, props.overviewMode && (props.handDrawn || !mobile))
+    scene.setFocus(props.activeRoomId, props.overviewMode && (props.home.template.id === 'my-home' || props.handDrawn || !mobile))
     scene.setSelection(props.selectedDeviceId)
     scene.setEditing(Boolean(props.editMode))
     scene.setInsetRight(insetFor())
     try {
-      if (localStorage.getItem('home:resident') === 'true')
-        void toggleGuest()
+      if (!location.search.includes('filming') && localStorage.getItem('home:resident') !== 'false') void toggleGuest()
+    } catch {
+      /* The button remains available without storage. */
     }
-    catch { /* The button remains available without storage. */ }
     resizeObserver = new ResizeObserver(([entry]) => {
-      if (!entry || !scene)
-        return
+      if (!entry || !scene) return
       const phone = window.innerWidth <= 720
       scene.setMobile(phone)
-      scene.setFocus(props.activeRoomId, props.overviewMode && (props.handDrawn || !phone))
+      scene.setFocus(
+        props.activeRoomId,
+        props.overviewMode && (props.home.template.id === 'my-home' || props.handDrawn || !phone),
+      )
       scene.setInsetRight(insetFor())
       scene.resize(entry.contentRect.width, entry.contentRect.height)
     })
@@ -576,13 +980,11 @@ onMounted(async () => {
     visibilityObserver.observe(shell.value!)
     syncPaused()
     requestAnimationFrame(() => {
-      if (!scene)
-        return
+      if (!scene) return
       ready.value = true
       emit('ready')
     })
-  }
-  catch (error) {
+  } catch (error) {
     console.error('[home] 3D scene failed to start', error)
     emit('failed')
   }
@@ -600,44 +1002,142 @@ onUnmounted(() => {
   scene = null
 })
 
-watch(() => props.home, home => scene?.setHome(home))
+watch(
+  () => props.home,
+  (home) => {
+    scene?.setHome(home)
+    applyHA()
+  },
+)
 watch([wallMode, manualWalls], ([mode, visibility]) => scene?.setWallVisibility(mode, visibility))
-watch(frameSource, video => scene?.setTelevisionVideo(video))
+watch(frameSource, (video) => scene?.setTelevisionVideo(video))
 watch([onScreen, documentVisibility], syncPaused)
-watch(() => props.selectedFurnitureId, id => scene?.setFurnitureSelection(id ?? null))
-watch(() => props.placements, placements => scene?.setPlacements(placements), { deep: true })
-watch(() => props.visuals, visuals => scene?.setVisuals(visuals), { deep: true })
-watch(() => [props.robotCleaning, props.robotProgress] as const, ([cleaning, progress], previous) => {
-  // Progress ticks while cleaning; the scene extrapolates between ticks, so
-  // only resync on a state change or a large jump.
-  if (!previous || cleaning !== previous[0] || Math.abs(progress - previous[1]) > 0.05 || !cleaning)
-    scene?.setRobot(cleaning, progress)
-})
-watch(() => [props.activeRoomId, props.overviewMode] as const, ([roomId, overview]) => {
-  scene?.setFocus(roomId, overview && (props.handDrawn || window.innerWidth > 720))
-  viewMoved.value = false
-  barMenu.value = null
-})
-watch(() => props.selectedDeviceId, selected => scene?.setSelection(selected))
-watch(() => props.editMode, (editing) => {
-  if (!editing && (press?.deviceId || press?.furnitureId))
-    handlePointerCancel()
-  if (!editing)
+watch(
+  () => props.selectedFurnitureId,
+  (id) => scene?.setFurnitureSelection(id ?? null),
+)
+watch(
+  () => props.placements,
+  (placements) => scene?.setPlacements(placements),
+  { deep: true },
+)
+watch(
+  () => props.visuals,
+  (visuals) => (live.value ? applyHA() : scene?.setVisuals(visuals)),
+  { deep: true },
+)
+watch(
+  () => [props.robotCleaning, props.robotProgress] as const,
+  ([cleaning, progress], previous) => {
+    // Progress ticks while cleaning; the scene extrapolates between ticks, so
+    // only resync on a state change or a large jump.
+    if (!previous || cleaning !== previous[0] || Math.abs(progress - previous[1]) > 0.05 || !cleaning)
+      if (live.value) applyHA()
+      else scene?.setRobot(cleaning, progress)
+  },
+)
+watch(
+  () => [props.activeRoomId, props.overviewMode] as const,
+  ([roomId, overview]) => {
+    scene?.setFocus(roomId, overview && (props.home.template.id === 'my-home' || props.handDrawn || window.innerWidth > 720))
+    viewMoved.value = false
     barMenu.value = null
-  scene?.setEditing(Boolean(editing))
-})
-watch(() => props.insetRight, () => scene?.setInsetRight(insetFor()))
-watch(phase, value => scene?.setPhase(value))
+  },
+)
+watch(
+  () => props.selectedDeviceId,
+  (selected) => scene?.setSelection(selected),
+)
+watch(
+  () => props.editMode,
+  (editing) => {
+    if (!editing && (press?.deviceId || press?.furnitureId)) handlePointerCancel()
+    if (!editing) barMenu.value = null
+    scene?.setEditing(Boolean(editing))
+  },
+)
+watch(
+  () => props.insetRight,
+  () => scene?.setInsetRight(insetFor()),
+)
+watch(phase, (value) => scene?.setPhase(value))
 </script>
 
 <template>
   <section
     ref="shell"
     class="home-scene3d home-sky"
-    :class="{ 'is-ready': ready, 'is-drawing': handDrawn, 'is-editing': editMode, 'is-dragging': draggingId || draggingFurniture, 'is-over-furniture': hoveredFurniture, 'is-over-door': overDoor && !editMode }"
+    :class="{
+      'is-ready': ready,
+      'is-drawing': handDrawn,
+      'is-editing': editMode,
+      'is-dragging': draggingId || draggingFurniture,
+      'is-over-furniture': hoveredFurniture,
+      'is-over-door': overDoor && !editMode,
+    }"
     :data-phase="phase"
     aria-label="云之彼端 3D 家园"
   >
+    <Teleport v-if="ready && home.template.id === 'my-home' && !editMode" to="#house-hub">
+      <HaStatus
+        :local="localBridge"
+        :live="live"
+        :lights="lightingMenu"
+        :phase="phase"
+        :names="names"
+        :report="report ?? undefined"
+        :failed="failed"
+        :selected="remoteOpen ? selectedHA : undefined"
+        :pending="sending"
+        :restoring="restoring"
+        :remembered="!!remembered"
+        :session="controlSession"
+        :controls="controls"
+        :notice="notice"
+        :text-for="textFor"
+        @toggle="toggleHA"
+        @choose="chooseRemote"
+        @authorize="authorizeHA"
+        @tab="switchHub"
+      >
+        <RoomLights v-if="lightingMenu" v-model="roomSettings" :phase="phase" @close="closeLights" />
+        <HaQuick
+          v-else-if="remoteOpen"
+          :key="selectedHA"
+          :name="names[selectedHA]"
+          :target="selectedHA"
+          :report="report ?? undefined"
+          :summary="live ? textFor(selectedHA) : '未同步'"
+          :remembered="!!remembered"
+          :pending="sending || restoring"
+          :authorized="!!controls"
+          :connecting="!!controlSession"
+          :live="live"
+          @choose="chooseRemote"
+          @close="remoteOpen = false"
+          @send="sendHA"
+        />
+      </HaStatus>
+    </Teleport>
+    <dialog ref="washerInfo" class="washer-card" @click.self="washerInfo?.close()">
+      <section>
+        <small>阳台 / Home Assistant 设备记录</small>
+        <h2>米家洗衣机 Pro</h2>
+        <p>蓝氧洗烘 10 kg · mibx5.washer.f56</p>
+        <p class="offline">{{ live ? textFor('washer') : '模拟模式' }}</p>
+        <p>
+          已登记工作状态、剩余时间、洗涤结束提醒，以及开始、暂停和停止洗涤。真机操作需在本机授权。<button
+            v-if="live"
+            type="button"
+            class="ha-action"
+            @click="washerInfo?.close(); chooseRemote('washer')"
+          >
+            洗衣机控制
+          </button>
+        </p>
+        <form method="dialog"><button class="ui-btn ui-btn--primary">关闭</button></form>
+      </section>
+    </dialog>
     <canvas
       ref="canvas"
       class="home-scene3d__canvas"
@@ -662,31 +1162,70 @@ watch(phase, value => scene?.setPhase(value))
       @ended="emit('televisionPause')"
       @error="mediaError"
     />
+    <div v-if="ready && showBedroomViews" class="bedroom-angles" role="group" aria-label="主卧视角">
+      <button v-for="[id, name] in bedroomViews" :key="id" type="button" :aria-pressed="bedroomView === id" @click="lookFrom(id)">
+        {{ name }}
+      </button>
+    </div>
+
     <div v-if="ready" class="scene-life" role="group" aria-label="场景操作">
       <Transition name="toolbar">
-        <button v-if="viewMoved" type="button" class="home-scene3d__reset-view" aria-label="重置视角" title="回到默认视角" @click="resetView">
+        <button
+          v-if="viewMoved"
+          type="button"
+          class="home-scene3d__reset-view"
+          aria-label="重置视角"
+          title="回到默认视角"
+          @click="resetView"
+        >
           <span class="i-carbon-center-to-fit" /><span>重置视角</span>
         </button>
       </Transition>
-      <button v-if="!editMode" type="button" :aria-label="loadingGuest ? '小云搬家中' : failedGuest ? '重试加载小云' : '小云入住'" :aria-busy="loadingGuest" :aria-pressed="resident" :disabled="loadingGuest" title="开空调钻被窝，关灯睡觉，扫地时搭便车" @click="toggleGuest">
+      <button v-if="!editMode && home.template.id === 'my-home'" class="hub-jump" type="button" @click="revealHub">
+        <i class="i-carbon-settings-adjust" aria-hidden="true" />控制
+      </button>
+      <button
+        v-if="!live && !editMode && home.template.id === 'my-home'"
+        type="button"
+        aria-label="模拟电动窗帘"
+        title="仅切换模型，不会操作真机"
+        @click="cycleCurtain"
+      >
+        窗帘 · {{ ['全开', '半开', '合上'][curtain] }}
+      </button>
+      <button
+        v-if="!editMode"
+        type="button"
+        :aria-label="loadingGuest ? '小云搬家中' : failedGuest ? '重试加载小云' : '小云入住'"
+        :aria-busy="loadingGuest"
+        :aria-pressed="resident"
+        :disabled="loadingGuest"
+        title="开空调钻被窝，关灯睡觉，扫地时搭便车"
+        @click="toggleGuest"
+      >
         <i class="i-carbon-cloud" />{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}
       </button>
-      <button v-if="!editMode" type="button" :aria-label="phase === 'night' ? '开灯' : '关灯'" :title="phase === 'night' ? '开灯' : '关灯'" @click="toggleLighting">
+      <button v-if="!editMode" type="button" :aria-label="timeToggleLabel" :title="timeToggleLabel" @click="toggleLighting">
         <i :class="phase === 'night' ? 'i-carbon-asleep' : 'i-carbon-sun'" />
+        <span v-if="home.template.id === 'my-home'">{{ phase === 'night' ? '夜景' : '日景' }}</span>
       </button>
     </div>
-    <HomeSceneWalls v-if="visibleWalls" v-model:mode="wallMode" :room-name="wallRoomName" :visible="visibleWalls" @toggle="toggleWall" />
+    <HomeSceneWalls
+      v-if="visibleWalls"
+      v-model:mode="wallMode"
+      :room-name="wallRoomName"
+      :visible="visibleWalls"
+      @toggle="toggleWall"
+    />
     <div v-if="televisionVisible && televisionStatus !== 'idle'" class="home-scene3d__tv-status">
-      <button v-if="televisionStatus === 'blocked'" class="ui-chip" type="button" @click="retryTelevision">
-        确认播放电视
-      </button>
+      <button v-if="televisionStatus === 'blocked'" class="ui-chip" type="button" @click="retryTelevision">确认播放电视</button>
       <span v-else class="ui-chip" role="status">这个片源无法在场景中播放，可在完整控制中打开</span>
     </div>
     <div class="home-scene3d__hotspots">
       <button
         v-for="id in placed"
         :key="id"
-        :ref="element => setHotspot(id, element)"
+        :ref="(element) => setHotspot(id, element)"
         type="button"
         class="home-scene3d__hotspot"
         :data-selected="selectedDeviceId === id"
@@ -695,9 +1234,11 @@ watch(phase, value => scene?.setPhase(value))
         :data-dragging="draggingId === id"
         :data-invalid="draggingId === id && !dropValid"
         :aria-pressed="selectedDeviceId === id"
-        :aria-label="editMode
-          ? `${HOME_DEVICES[id].name}，可拖动摆放，方向键微调，R 旋转，Delete 移出房间`
-          : `${HOME_DEVICES[id].name}${activeDevices.includes(id) ? '，运行中' : '，已关闭'}`"
+        :aria-label="
+          editMode
+            ? `${id === 'night-light' && home.template.id === 'my-home' ? names[id] : HOME_DEVICES[id].name}，可拖动摆放，方向键微调，R 旋转，Delete 移出房间`
+            : `${id === 'night-light' && home.template.id === 'my-home' ? names[id] : HOME_DEVICES[id].name}${live && names[id] ? '，' + textFor(id) : activeDevices.includes(id) ? '，运行中' : '，已关闭'}`
+        "
         @click="handleHotspotClick(id, $event)"
         @keydown="handleHotspotKeydown(id, $event)"
         @pointerdown="editMode && handlePointerDown($event, id)"
@@ -708,7 +1249,7 @@ watch(phase, value => scene?.setPhase(value))
         @pointerleave="hoverHotspot(null)"
       >
         <span class="home-scene3d__label">
-          <i />{{ HOME_DEVICES[id].name }}
+          <i />{{ id === 'night-light' && home.template.id === 'my-home' ? names[id] : HOME_DEVICES[id].name }}
         </span>
       </button>
     </div>
@@ -733,10 +1274,10 @@ watch(phase, value => scene?.setPhase(value))
         v-if="showFurnitureToolbar && selectedFurniture"
         class="home-scene3d__toolbar"
         role="toolbar"
-        :aria-label="`${FURNITURE_KINDS[selectedFurniture.kind].name}摆放操作，方向键移动，R 旋转，Delete 移除`"
+        :aria-label="`${PHOTO_LABELS[selectedFurniture.id] ?? FURNITURE_KINDS[selectedFurniture.kind].name}摆放操作，方向键移动，R 旋转，Delete 移除`"
         @keydown="handleFurnitureKeydown"
       >
-        <strong>{{ FURNITURE_KINDS[selectedFurniture.kind].name }}</strong>
+        <strong>{{ PHOTO_LABELS[selectedFurniture.id] ?? FURNITURE_KINDS[selectedFurniture.kind].name }}</strong>
         <button type="button" title="旋转 (R)" @click="emit('rotateFurniture', selectedFurniture.id)">
           <span class="i-carbon-rotate-clockwise" />旋转
         </button>
@@ -749,7 +1290,14 @@ watch(phase, value => scene?.setPhase(value))
       </div>
     </Transition>
     <Transition name="toolbar">
-      <div v-if="showFurnitureBar" ref="furnitureBar" class="home-scene3d__toolbar is-furniture" role="toolbar" aria-label="家具" @keydown.esc.stop="closeFurnitureMenu">
+      <div
+        v-if="showFurnitureBar"
+        ref="furnitureBar"
+        class="home-scene3d__toolbar is-furniture"
+        role="toolbar"
+        aria-label="家具"
+        @keydown.esc.stop="closeFurnitureMenu"
+      >
         <button type="button" :aria-expanded="barMenu === 'catalogue'" aria-haspopup="menu" @click="toggleMenu('catalogue')">
           <span class="i-carbon-add" />添加家具
         </button>
@@ -763,7 +1311,7 @@ watch(phase, value => scene?.setPhase(value))
         </div>
         <div v-if="barMenu === 'reset'" class="home-scene3d__catalogue is-list" role="menu" aria-label="重置">
           <button
-            v-for="scope in (['furniture', 'devices', 'all'] as const)"
+            v-for="scope in ['furniture', 'devices', 'all'] as const"
             :key="scope"
             type="button"
             role="menuitem"
@@ -799,12 +1347,68 @@ watch(phase, value => scene?.setPhase(value))
   aspect-ratio: 2 / 1;
   border: 1px solid var(--brand-line);
   border-radius: var(--ylf-radius-xl);
-  box-shadow: var(--shadow-lg), inset 0 1px var(--brand-highlight);
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px var(--brand-highlight);
   opacity: 0;
-  transition: opacity 700ms var(--ease-out), background 1.6s ease;
+  transition:
+    opacity 700ms var(--ease-out),
+    background 1.6s ease;
 }
 
-.home-scene3d.is-ready { opacity: 1; }
+.home-scene3d.is-ready {
+  opacity: 1;
+}
+.ha-dock {
+  position: absolute;
+  right: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 17;
+  max-height: calc(100% - 80px);
+  overflow: auto;
+  border-radius: 24px;
+  box-shadow: 0 14px 50px #25477622;
+}
+@media (max-width: 720px) {
+  .ha-dock {
+    inset: auto 0 0;
+    transform: none;
+    z-index: 50;
+    max-height: 85%;
+    border-radius: 24px 24px 0 0;
+  }
+}
+.washer-card {
+  margin: auto;
+  border: 0;
+  padding: 0;
+  border-radius: 22px;
+  max-width: min(90vw, 410px);
+  color: #213b51;
+  background: #fff;
+}
+.washer-card section {
+  padding: 26px;
+  line-height: 1.6;
+  font-size: 14px;
+}
+.washer-card h2 {
+  margin: 14px 0 0;
+  font-size: 24px;
+}
+.washer-card p {
+  margin: 6px 0 16px;
+}
+.washer-card::backdrop {
+  background: #192e4855;
+}
+.washer-card .offline {
+  color: #8d5822;
+  background: #fff3df;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
 .home-scene3d__canvas {
   position: absolute;
   inset: 0;
@@ -814,10 +1418,28 @@ watch(phase, value => scene?.setPhase(value))
   touch-action: pan-y;
 }
 
-.home-scene3d__canvas:active { cursor: grabbing; }
-.home-scene3d__video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.home-scene3d__tv-status { position: absolute; z-index: 4; bottom: 45px; left: 12px; right: 12px; display: flex; justify-content: flex-start; }
-.home-scene3d__tv-status button { cursor: pointer; }
+.home-scene3d__canvas:active {
+  cursor: grabbing;
+}
+.home-scene3d__video {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.home-scene3d__tv-status {
+  position: absolute;
+  z-index: 4;
+  bottom: 45px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  justify-content: flex-start;
+}
+.home-scene3d__tv-status button {
+  cursor: pointer;
+}
 
 .home-scene3d__hotspots {
   position: absolute;
@@ -838,16 +1460,34 @@ watch(phase, value => scene?.setPhase(value))
   cursor: pointer;
 }
 
-.home-scene3d__hotspot[data-visible="false"] { visibility: hidden; }
+.home-scene3d__hotspot[data-visible='false'] {
+  visibility: hidden;
+}
 
 /* Dragging a device needs every touch move, so nothing pans the page while editing. */
-.is-editing .home-scene3d__canvas { touch-action: none; }
-.is-editing .home-scene3d__hotspot { cursor: grab; touch-action: none; }
-.is-editing .home-scene3d__hotspot::before { top: -32px; left: -32px; width: 64px; height: 64px; }
+.is-editing .home-scene3d__canvas {
+  touch-action: none;
+}
+.is-editing .home-scene3d__hotspot {
+  cursor: grab;
+  touch-action: none;
+}
+.is-editing .home-scene3d__hotspot::before {
+  top: -32px;
+  left: -32px;
+  width: 64px;
+  height: 64px;
+}
 .is-dragging .home-scene3d__canvas,
-.is-dragging .home-scene3d__hotspot { cursor: grabbing; }
-.is-over-door .home-scene3d__canvas { cursor: pointer; }
-.is-over-furniture .home-scene3d__canvas { cursor: move; }
+.is-dragging .home-scene3d__hotspot {
+  cursor: grabbing;
+}
+.is-over-door .home-scene3d__canvas {
+  cursor: pointer;
+}
+.is-over-furniture .home-scene3d__canvas {
+  cursor: move;
+}
 
 /* A generous invisible hit target around the device. */
 .home-scene3d__hotspot::before {
@@ -873,13 +1513,22 @@ watch(phase, value => scene?.setPhase(value))
   content: '';
   opacity: 0;
   transform: scale(0.6);
-  transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-spring);
+  transition:
+    opacity var(--dur-2) ease,
+    transform var(--dur-3) var(--ease-spring);
 }
 
-.home-scene3d__hotspot[data-selected="true"]::after,
-.home-scene3d__hotspot:focus-visible::after { opacity: 1; transform: scale(1); }
-.home-scene3d__hotspot[data-selected="true"]::after { animation: hotspot-pulse 2.4s ease-in-out infinite; }
-.home-scene3d__hotspot:focus-visible { outline: none; }
+.home-scene3d__hotspot[data-selected='true']::after,
+.home-scene3d__hotspot:focus-visible::after {
+  opacity: 1;
+  transform: scale(1);
+}
+.home-scene3d__hotspot[data-selected='true']::after {
+  animation: hotspot-pulse 2.4s ease-in-out infinite;
+}
+.home-scene3d__hotspot:focus-visible {
+  outline: none;
+}
 
 .home-scene3d__label {
   position: absolute;
@@ -900,7 +1549,9 @@ watch(phase, value => scene?.setPhase(value))
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, 6px) scale(0.92);
-  transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-spring);
+  transition:
+    opacity var(--dur-2) ease,
+    transform var(--dur-3) var(--ease-spring);
   backdrop-filter: blur(12px);
 }
 
@@ -911,22 +1562,25 @@ watch(phase, value => scene?.setPhase(value))
   background: var(--brand-faint);
 }
 
-.home-scene3d__hotspot[data-active="true"] .home-scene3d__label > i {
+.home-scene3d__hotspot[data-active='true'] .home-scene3d__label > i {
   background: var(--tone-active);
   box-shadow: 0 0 0 3px var(--tone-active-soft);
 }
 
 .is-editing .home-scene3d__label,
-.home-scene3d__hotspot[data-hovered="true"] .home-scene3d__label,
-.home-scene3d__hotspot[data-selected="true"] .home-scene3d__label,
+.home-scene3d__hotspot[data-hovered='true'] .home-scene3d__label,
+.home-scene3d__hotspot[data-selected='true'] .home-scene3d__label,
 .home-scene3d__hotspot:focus-visible .home-scene3d__label {
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
 }
 
-.home-scene3d__hotspot[data-label-below] .home-scene3d__label { top: 30px; bottom: auto; }
+.home-scene3d__hotspot[data-label-below] .home-scene3d__label {
+  top: 30px;
+  bottom: auto;
+}
 
-.home-scene3d__hotspot[data-invalid="true"] .home-scene3d__label {
+.home-scene3d__hotspot[data-invalid='true'] .home-scene3d__label {
   border-color: color-mix(in oklab, var(--tone-danger) 60%, transparent);
   color: var(--tone-danger);
 }
@@ -948,7 +1602,10 @@ watch(phase, value => scene?.setPhase(value))
   backdrop-filter: blur(12px);
 }
 
-.home-scene3d__toolbar strong { margin-right: 6px; font-weight: 700; }
+.home-scene3d__toolbar strong {
+  margin-right: 6px;
+  font-weight: 700;
+}
 
 .home-scene3d__toolbar button {
   display: inline-flex;
@@ -966,14 +1623,26 @@ watch(phase, value => scene?.setPhase(value))
   transition: background var(--dur-1) ease;
 }
 
-.home-scene3d__toolbar button > span { font-size: 14px; }
+.home-scene3d__toolbar button > span {
+  font-size: 14px;
+}
 .home-scene3d__toolbar button:hover,
-.home-scene3d__toolbar button:focus-visible { background: var(--brand-glass-sunken); outline: none; }
+.home-scene3d__toolbar button:focus-visible {
+  background: var(--brand-glass-sunken);
+  outline: none;
+}
 
-.home-scene3d__toolbar.is-furniture { padding-left: 4px; }
-.home-scene3d__toolbar button[aria-expanded=true] { color: var(--brand-primary); background: var(--brand-glass-sunken); }
+.home-scene3d__toolbar.is-furniture {
+  padding-left: 4px;
+}
+.home-scene3d__toolbar button[aria-expanded='true'] {
+  color: var(--brand-primary);
+  background: var(--brand-glass-sunken);
+}
 
-.home-scene3d__hint .is-phone { display: none; }
+.home-scene3d__hint .is-phone {
+  display: none;
+}
 
 .home-scene3d__catalogue {
   position: absolute;
@@ -994,15 +1663,50 @@ watch(phase, value => scene?.setPhase(value))
   box-shadow: var(--shadow-md);
 }
 
-.home-scene3d__catalogue button { justify-content: center; min-width: 72px; min-height: 36px; font-size: 12px; }
-.home-scene3d__catalogue.is-list { grid-template-columns: 1fr; min-width: 200px; }
-.home-scene3d__catalogue.is-list button { display: grid; justify-content: start; gap: 1px; min-height: 44px; padding: 6px 12px; border-radius: 12px; text-align: left; }
-.home-scene3d__catalogue.is-list small { color: var(--brand-muted); font-size: 10px; font-weight: 500; }
-.home-scene3d__catalogue.is-list button.is-confirm { background: color-mix(in oklab, var(--tone-danger) 12%, transparent); color: var(--tone-danger); }
+.home-scene3d__catalogue button {
+  justify-content: center;
+  min-width: 72px;
+  min-height: 36px;
+  font-size: 12px;
+}
+.home-scene3d__catalogue.is-list {
+  grid-template-columns: 1fr;
+  min-width: 200px;
+}
+.home-scene3d__catalogue.is-list button {
+  display: grid;
+  justify-content: start;
+  gap: 1px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+.home-scene3d__catalogue.is-list small {
+  color: var(--brand-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+.home-scene3d__catalogue.is-list button.is-confirm {
+  background: color-mix(in oklab, var(--tone-danger) 12%, transparent);
+  color: var(--tone-danger);
+}
 
-.toolbar-enter-active { transition: opacity var(--dur-2) ease, translate var(--dur-3) var(--ease-spring); }
-.toolbar-leave-active { transition: opacity var(--dur-1) ease, translate var(--dur-2) ease; }
-.toolbar-enter-from, .toolbar-leave-to { opacity: 0; translate: 0 8px; }
+.toolbar-enter-active {
+  transition:
+    opacity var(--dur-2) ease,
+    translate var(--dur-3) var(--ease-spring);
+}
+.toolbar-leave-active {
+  transition:
+    opacity var(--dur-1) ease,
+    translate var(--dur-2) ease;
+}
+.toolbar-enter-from,
+.toolbar-leave-to {
+  opacity: 0;
+  translate: 0 8px;
+}
 
 .home-scene3d__hint {
   position: absolute;
@@ -1023,11 +1727,17 @@ watch(phase, value => scene?.setPhase(value))
 }
 
 @keyframes hotspot-pulse {
-  50% { box-shadow: 0 0 0 11px rgba(var(--brand-focus-rgb), 0.06); }
+  50% {
+    box-shadow: 0 0 0 11px rgba(var(--brand-focus-rgb), 0.06);
+  }
 }
 
-.gesture-hint-leave-active { transition: opacity 220ms ease-out; }
-.gesture-hint-leave-to { opacity: 0; }
+.gesture-hint-leave-active {
+  transition: opacity 220ms ease-out;
+}
+.gesture-hint-leave-to {
+  opacity: 0;
+}
 
 .home-scene3d__hint.is-edit {
   background: var(--brand-glass-strong);
@@ -1038,17 +1748,32 @@ watch(phase, value => scene?.setPhase(value))
 }
 
 @media (max-width: 720px) {
-  .home-scene3d { max-height: max(340px, 100dvh - 300px); aspect-ratio: 1 / 1; border-radius: 24px; }
+  .home-scene3d {
+    max-height: max(340px, 100dvh - 300px);
+    aspect-ratio: 1 / 1;
+    border-radius: 24px;
+  }
   /* The furniture bar takes the bottom edge on phones. */
-  .home-scene3d__hint.is-edit { display: none; }
-  .home-scene3d__hint .is-desktop { display: none; }
-  .home-scene3d__hint .is-phone { display: inline; }
+  .home-scene3d__hint.is-edit {
+    display: none;
+  }
+  .home-scene3d__hint .is-desktop {
+    display: none;
+  }
+  .home-scene3d__hint .is-phone {
+    display: inline;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .home-scene3d__hotspot[data-selected="true"]::after,
-  .home-scene3d { transition: none; }
-  .toolbar-enter-active, .toolbar-leave-active { transition: none; }
+  .home-scene3d__hotspot[data-selected='true']::after,
+  .home-scene3d {
+    transition: none;
+  }
+  .toolbar-enter-active,
+  .toolbar-leave-active {
+    transition: none;
+  }
 }
 .scene-life {
   position: absolute;
@@ -1063,7 +1788,9 @@ watch(phase, value => scene?.setPhase(value))
   box-shadow: var(--shadow-sm);
   backdrop-filter: blur(16px);
 }
-.scene-life:not(:has(button)) { display: none; }
+.scene-life:not(:has(button)) {
+  display: none;
+}
 .scene-life button {
   display: inline-flex;
   align-items: center;
@@ -1081,20 +1808,107 @@ watch(phase, value => scene?.setPhase(value))
   border: 0;
   cursor: pointer;
 }
-.scene-life button:hover { background: var(--brand-glass-sunken); }
-.scene-life button[aria-pressed=true] { background: var(--brand-primary); color: var(--ylf-c-text-on-accent); }
-.scene-life button:focus-visible { outline-offset: -2px; }
-.scene-life i, .home-scene3d__reset-view span:first-child { font-size: 16px; }
+.bedroom-angles {
+  position: absolute;
+  z-index: 4;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--brand-line);
+  border-radius: 24px;
+  background: var(--brand-glass-strong);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px);
+}
+.bedroom-angles button {
+  color: var(--brand-ink);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  padding: 0 14px;
+  height: 32px;
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+  border-radius: 18px;
+  white-space: nowrap;
+}
+.bedroom-angles button:hover {
+  background: var(--brand-glass-sunken);
+}
+.bedroom-angles button[aria-pressed='true'] {
+  color: var(--ylf-c-text-on-accent);
+  background: var(--brand-primary);
+}
+.bedroom-angles ~ .home-scene3d__hint {
+  display: none;
+}
+.scene-life:has(.light-switch) .home-scene3d__reset-view span:last-child {
+  display: none;
+}
+.scene-life .light-switch[aria-expanded='true'] {
+  color: var(--brand-primary);
+  background: var(--brand-glass-sunken);
+}
+@media (max-width: 1200px) {
+  .scene-life:has(.light-switch) {
+    gap: 2px;
+  }
+  .scene-life:has(.light-switch) button {
+    padding: 0 7px;
+  }
+}
+@media (max-width: 390px) {
+  .scene-life:has(.light-switch) button {
+    padding: 0 4px;
+  }
+  .scene-life:has(.home-scene3d__reset-view) .light-switch span {
+    display: none;
+  }
+}
+.scene-life button:hover {
+  background: var(--brand-glass-sunken);
+}
+.scene-life button[aria-pressed='true'] {
+  background: var(--brand-primary);
+  color: var(--ylf-c-text-on-accent);
+}
+.scene-life button:focus-visible {
+  outline-offset: -2px;
+}
+.scene-life i,
+.home-scene3d__reset-view span:first-child {
+  font-size: 16px;
+}
 @media (max-width: 1120px) {
-  .home-scene3d__reset-view span:last-child { display: none; }
+  .home-scene3d__reset-view span:last-child {
+    display: none;
+  }
 }
 @media (max-width: 480px) {
-  .home-scene3d__toolbar strong { display: none; }
-  .scene-life { inset: 8px 8px auto auto; gap: 2px; padding: 3px; }
-  .scene-life button { padding: 0 6px; }
-  .home-scene3d__hint { left: 50%; translate: -50% 0; white-space: nowrap; }
+  .home-scene3d__toolbar strong {
+    display: none;
+  }
+  .scene-life {
+    inset: 8px 8px auto auto;
+    gap: 2px;
+    padding: 3px;
+  }
+  .scene-life button {
+    padding: 0 6px;
+  }
+  .home-scene3d__hint {
+    left: 50%;
+    translate: -50% 0;
+    white-space: nowrap;
+  }
 }
 @media (max-width: 720px) {
-  .is-drawing .home-scene3d__hint { display: none; }
+  .is-drawing .home-scene3d__hint {
+    display: none;
+  }
 }
 </style>

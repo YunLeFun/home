@@ -192,7 +192,7 @@ describe('furnished layout', () => {
 
   it('turns a tabletop with its table', () => {
     const table = piece('my-home', 'home-living-table')
-    const after = resolveHomeLayout('my-home', moveFurnitureEdit('my-home', [], table.id, { ...poseOf(table), rotation: 0 }))
+    const after = resolveHomeLayout('my-home', moveFurnitureEdit('my-home', [], table.id, { ...poseOf(table), rotation: 90 }))
     const surface = after.template.surfaces.find(item => item.id === 'home-living-table')!
     const original = HOME_TEMPLATES['my-home'].surfaces.find(item => item.id === 'home-living-table')!
     const size = (polygon: typeof surface.polygon) => ({ x: polygon[1].x - polygon[0].x, y: polygon[3].y - polygon[0].y })
@@ -268,7 +268,7 @@ describe('settling devices', () => {
     const home = resolveHomeLayout('my-home', removeFurnitureEdit('my-home', [], 'home-living-table'))
     const settled = settlePlacements(home.template, createDefaultHomeState('my-home').placements)
     expect(settled.find(placement => placement.deviceId === 'hand-warmer')).toMatchObject({ roomId: null, surfaceId: null })
-    expect(settled.find(placement => placement.deviceId === 'television')?.surfaceId).toBe('home-living-wall')
+    expect(settled.find(placement => placement.deviceId === 'television')?.surfaceId).toBe('home-bedroom-a-wall')
   })
 })
 
@@ -279,15 +279,12 @@ describe('arranging furniture', () => {
   it('keeps a piece in its room, off other furniture and off floor devices', () => {
     const sofa = piece('my-home', 'home-living-sofa')
     const table = piece('my-home', 'home-living-table')
-    const bed = piece('my-home', 'home-bedroom-a-bed')
-    expect(furnitureProblem(home, placements, sofa, { ...poseOf(sofa), x: sofa.x + 0.4 })).toBeNull()
+    expect(furnitureProblem(home, placements, sofa, { ...poseOf(sofa), x: sofa.x + 0.08 })).toBeNull()
     expect(furnitureProblem(home, placements, sofa, { ...poseOf(sofa), x: sofa.x - 0.5 })).toBe('outside')
     expect(furnitureProblem(home, placements, sofa, { ...poseOf(sofa), x: table.x })).toBe('overlap')
-    // The fan stands near bedroom A's west wall.
-    expect(furnitureProblem(home, placements, bed, { ...poseOf(bed), x: planX(774, 1060) })).toBe('device')
-    expect(furnitureProblem(home, [], bed, { ...poseOf(bed), x: planX(774, 1060) })).toBeNull()
-    // Rugs lie under anything.
-    const rug = piece('my-home', 'home-living-rug')
+    const floorFan = {deviceId:'fan' as const,roomId:'home-living',surfaceId:'home-living-floor',u:48/391,v:419/541,rotation:0 as const}
+    expect(furnitureProblem(home, [floorFan], sofa, {...poseOf(sofa),x:sofa.x+0.08})).toBe('device')
+    const rug = {...table,id:'test-rug',kind:'rug' as const,tabletop:undefined}
     expect(furnitureProblem(home, placements, rug, { ...poseOf(rug), x: rug.x + 0.05 })).toBeNull()
     expect(furnitureProblem(home, placements, piece('my-home', 'home-kitchen-fridge'), poseOf(piece('my-home', 'home-kitchen-fridge')))).toBe('fixed')
   })

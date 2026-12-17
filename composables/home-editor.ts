@@ -15,6 +15,10 @@ function restoreHome(value: unknown, syncRemoteCustomPlans = false): VirtualHome
   if (syncRemoteCustomPlans && value && typeof value === 'object' && Array.isArray((value as Record<string, unknown>).customPlans))
     replaceCustomFloorplans((value as Record<string, unknown>).customPlans, true)
   const state = normalizeHomeState(value)
+  if (state.templateId === 'my-home' && !state.furniture.length) {
+    const fan = state.placements.find(p => p.deviceId === 'fan' && p.surfaceId === 'home-bedroom-a-floor')
+    if (fan?.u === 0.43 && fan.v === 0.14 && fan.rotation === 0) Object.assign(fan, { u: 0.27, v: 0.925 })
+  }
   for (const layout of [state, ...state.layouts]) {
     const lamp = layout.placements.find(placement => placement.deviceId === 'night-light')
     if (!lamp?.roomId || !lamp.surfaceId)

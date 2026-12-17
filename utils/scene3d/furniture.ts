@@ -10,7 +10,8 @@ import { buildShower } from './shower'
 
 /** A lamp whose glow follows the time of day. */
 export interface SceneLamp {
-  light: THREE.PointLight
+  zone?: import('./home-lights').Zone
+  light: THREE.PointLight | THREE.SpotLight
   shade: THREE.MeshStandardMaterial
   /** Peak light intensity at night. */
   intensity: number

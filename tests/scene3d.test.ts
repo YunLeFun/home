@@ -258,7 +258,7 @@ describe('3D floor plan', () => {
   it('does not collide devices on different sheets', () => {
     // The fan on the floor sits at the same plan point as the hand warmer's tabletop.
     const warmer = { deviceId: 'hand-warmer' as const, roomId: 'home-living', surfaceId: 'home-living-table', u: 0.5, v: 0.5, rotation: 0 as const }
-    const fan = { deviceId: 'fan' as const, roomId: 'home-living', surfaceId: 'home-living-floor', u: 166 / 391, v: 397 / 541, rotation: 0 as const }
+    const fan = { deviceId: 'fan' as const, roomId: 'home-living', surfaceId: 'home-living-floor', u: 162 / 391, v: 402 / 541, rotation: 0 as const }
     expect(placementToWorld(template, fan)!.x).toBeCloseTo(placementToWorld(template, warmer)!.x)
     expect(hasPlacementCollision(template, fan, [warmer])).toBe(false)
   })

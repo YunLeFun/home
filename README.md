@@ -134,3 +134,9 @@ The [yun model directory](https://github.com/YunYouJun/yun/tree/main/models/xiao
 ### Vehicle models
 
 Home owns the [yunbot 01](./models/vehicles/ninebot-fz3-110) authoring source and variant manifest. Run `pnpm vehicle:export <output-directory>` to generate standard and mobile GLBs for both configurations. The scene does not download them on startup.
+
+### Local 3D home dashboard
+
+Choose 云端小家 in the floor plan selector. The public static site supports a simulated device panel and eight lighting zones. Zone lighting only changes the model.
+
+For a local macOS Home Assistant instance installed with the repository scripts, run `pnpm generate` then `node scripts/local-home/serve.mjs --open`. This serves only the generated static directory on 127.0.0.1 (default port 41977, configurable with HOME_REVIEW_PORT). Enable HA 同步 for read-only status. The local adapter resolves supported device models from the local registry. Remembered authorization uses the macOS Keychain and this browser. Use 解除授权 before clearing browser data. Stop the server with Ctrl+C. Never expose this adapter through a public proxy.

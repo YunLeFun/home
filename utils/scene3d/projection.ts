@@ -316,6 +316,8 @@ export function roomAt(template: HomeTemplate, position: Vec3): string | null {
   if (isPlan(template)) {
     const x = position.x / PLAN3D.scale + template.width / 2
     const y = position.z / PLAN3D.scale + template.height / 2
+    // The recessed entry beside the bathroom connects to the living room.
+    if (template.id === "my-home" && x >= 162 && x < 232 && y >= 142 && y < 325) return "home-living"
     return template.rooms.find(room => x >= room.x && x <= room.x + room.width && y >= room.y && y <= room.y + room.height)?.id ?? null
   }
   const x = position.x / SCENE3D.scaleX + template.width / 2

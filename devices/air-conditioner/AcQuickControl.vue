@@ -2,7 +2,7 @@
 import type { AirConditionerState } from '~/types'
 import { acTone } from '@yunlefun-home/air-conditioner-core'
 import { AcTemperatureDial } from '@yunlefun-home/air-conditioner/controls'
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import { capabilitiesToLimits } from './state'
 
 const props = withDefaults(defineProps<{
@@ -11,7 +11,8 @@ const props = withDefaults(defineProps<{
   deviceId: 'air-conditioner',
 })
 
-const device = useDeviceState('air-conditioner', props.deviceId)
+const haDevice = inject<(ReturnType<typeof useDeviceState<'air-conditioner'>> & { allows: (action: unknown) => boolean }) | null>('home-ha-quick', null)
+const device = haDevice ?? useDeviceState('air-conditioner', props.deviceId)
 const state = computed(() => device.state.value)
 const limits = device.capabilities
 const tone = computed(() => acTone(state.value))
@@ -19,6 +20,7 @@ const dialLimits = computed(() => capabilitiesToLimits(limits.value))
 const controllable = computed(() => device.linkReady.value)
 const modeIndex = computed(() => device.acMode.value === 'cool' ? 0 : device.acMode.value === 'heat' ? 1 : -1)
 const caption = computed(() => {
+  if (haDevice && !controllable.value) return '仅查看状态'
   if (device.binding.value && !controllable.value)
     return '显示上次状态 · 暂不可控'
   return state.value.status ? `${device.acModeLabel.value}运行中` : '待机'
@@ -50,7 +52,7 @@ function setMode(mode: AirConditionerState['mode']) {
         :class="{ 'is-on': state.status }"
         :data-tone="tone"
         type="button"
-        :disabled="!controllable"
+        :disabled="!controllable || (!!haDevice && !haDevice.allows({type:'toggleStatus'}))"
         :aria-label="state.status ? '关闭空调' : '开启空调'"
         :aria-pressed="state.status"
         @click="device.dispatch({ type: 'toggleStatus' })"

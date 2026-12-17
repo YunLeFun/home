@@ -9,6 +9,8 @@ import { PALETTE, TONE_COLORS } from './kit'
 
 /** What a device model shows; derived from the device's state. */
 export interface DeviceVisual {
+  brightness?: number
+  kelvin?: number
   active: boolean
   tone: DeviceTone
   /** Fan speed, 1 to 3. */
@@ -19,6 +21,7 @@ export interface DeviceVisual {
 }
 
 export interface DeviceModel {
+  setDeskLamp?: (enabled: boolean) => void
   kind: DeviceKind
   object: THREE.Group
   /** Where the hotspot sits, in the model's local space. */
@@ -859,6 +862,26 @@ function nightLight(kit: Kit): DeviceModel {
   const shade = kit.mesh(geometry, glass, 0, 0.016, -0.031)
 
   body.add(pad, base, dimmer, dimmerDot, stem, shade)
+  const desk = new THREE.Group()
+  desk.name = '主卧米家台灯'
+  desk.rotation.y = Math.PI
+  desk.visible = false
+  object.add(desk)
+  const enamel = kit.material('#fafaf6', { roughness: .4 })
+  const joint = kit.material('#b4b4ae')
+  desk.add(
+    kit.mesh(kit.cylinder(.079,.081,.024,36),enamel,0,.012,0),
+    kit.mesh(kit.cylinder(.016,.016,.017,24),enamel,0,.032,.039),
+    kit.mesh(kit.cylinder(.009,.011,.408,18),enamel,0,.223,-.048),
+    kit.mesh(kit.cylinder(.013,.013,.025,18),joint,0,.429,-.048).rotateZ(Math.PI/2),
+    kit.mesh(kit.roundedBox(.029,.022,.325,.009),enamel,0,.398,.106).rotateX(.2),
+    kit.mesh(kit.roundedBox(.02,.006,.225,.003),glass,0,.376,.149).rotateX(.2),
+  )
+  const wire = new THREE.CatmullRomCurve3([new THREE.Vector3(0,.36,-.048),
+    new THREE.Vector3(0,.427,-.084),new THREE.Vector3(0,.452,-.043),new THREE.Vector3(0,.422,.02)])
+  desk.add(kit.mesh(kit.track(new THREE.TubeGeometry(wire,16,.0023,6,false)),kit.material('#c23822')))
+  let level = 1
+  const warm = new THREE.Color('#ffbd76'), cool = new THREE.Color('#f6faff')
 
   const light = new THREE.PointLight('#ffcb8c', 0, 2.8, 2)
   light.position.set(0, 0.27, 0.08)
@@ -871,9 +894,26 @@ function nightLight(kit: Kit): DeviceModel {
     object,
     anchor: new THREE.Vector3(-0.04, 0.21, 0.05),
     light,
-    setVisual(next) { lit = next.active },
+    setDeskLamp(enabled) {
+      body.visible = !enabled
+      desk.visible = enabled
+      light.position.set(0, enabled ? .335 : .27, enabled ? -.135 : .08)
+      if (!enabled) {
+        light.color.set('#ffcb8c')
+        glass.emissive.set('#ffcb79')
+        level = 1
+      }
+    },
+    setVisual(next) {
+      lit = next.active
+      if (desk.visible) {
+        level = THREE.MathUtils.clamp((next.brightness ?? 255) / 255, 0, 1)
+        light.color.copy(warm).lerp(cool, THREE.MathUtils.clamp(((next.kelvin ?? 3800)-2700)/3800, 0, 1))
+        glass.emissive.copy(light.color)
+      }
+    },
     update(dt, _time, reducedMotion) {
-      const target = Number(lit)
+      const target = Number(lit) * level
       intensity = reducedMotion ? target : approach(intensity, target, dt, 9)
       if (Math.abs(intensity - target) < 0.002)
         intensity = target

@@ -1,4 +1,8 @@
+import { dressSet } from './details.mjs'
 import * as THREE from 'three'
+import { eyeCamera } from './master-views.mjs'
+import { partitionLights } from './room-lamps.mjs'
+import { defaultLighting, intensity, type RoomLighting } from './home-lights'
 import type { ScenePhase } from '~/composables/scene-time'
 import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/constants/scene3d'
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
@@ -196,6 +200,11 @@ function fadeTexture(kit: Kit, inner: string, outer: string, radial: boolean) {
  * pauses while nothing moves.
  */
 export class HomeScene3D {
+  setOfficeDoors?: (fraction: number) => void
+  officeDoorsOpen = false
+  setCurtainFraction?: (left: number, right?: number) => void
+  curtainFraction = 0
+  get robotCleaning() {return this.robot.cleaning}
   readonly renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(FOV, 2, 0.5, 80)
@@ -220,6 +229,13 @@ export class HomeScene3D {
   private deviceKit = new Kit()
   private phaseTargets: PhaseTargets
   private lamps: SceneLamp[] = []
+  private roomLighting: RoomLighting = defaultLighting
+
+  setRoomLighting(next: RoomLighting) {
+    this.roomLighting = next
+    this.applyLighting(this.current)
+    this.invalidate()
+  }
   private ticks: Array<(time: number) => void> = []
   private devices = new Map<DeviceKind, DeviceEntry>()
   private televisionTexture: THREE.VideoTexture | null = null
@@ -365,8 +381,9 @@ export class HomeScene3D {
     for (const beam of this.phaseTargets.beams)
       beam.opacity = lighting.beam
     for (const lamp of this.lamps) {
-      lamp.light.intensity = lamp.intensity * Math.max(lamp.minimum ?? 0, lighting.lamp)
-      lamp.shade.emissiveIntensity = lighting.lamp * 0.9
+      const level = lamp.zone ? intensity(lamp.zone, this.roomLighting, lighting.lamp) : Math.max(lamp.minimum ?? 0, lighting.lamp)
+      lamp.light.intensity = lamp.intensity * level
+      lamp.shade.emissiveIntensity = lamp.zone ? level * 1.2 : lighting.lamp * 0.9
     }
     this.current = lighting
   }
@@ -518,11 +535,15 @@ export class HomeScene3D {
       }
       if (built.tuck)
         this.duvets.set(item.id, built.tuck)
-      if (built.lamp)
+      if (built.lamp) {
+        if (template.id === 'my-home' && item.id === 'home-kitchen-cupboards') built.lamp.zone = 'kitchen'
+        if (template.id === 'my-home' && item.id === 'home-dining-pendant') built.lamp.zone = 'lounge'
         this.lamps.push(built.lamp)
+      }
       if (built.tick)
         this.ticks.push(built.tick)
     }
+    dressSet(this,template)
     for (const tick of this.ticks)
       tick(0)
     this.applyLighting(this.current)
@@ -551,6 +572,8 @@ export class HomeScene3D {
   /** Cut the neighbouring rooms out of a close-up, including the foreground furniture. */
   private updateRoomClip() {
     for (const child of this.templateRoot.children) {
+      if (child.userData.balconyRail)
+        child.visible = !this.roomView || this.focusRoomId === 'home-balcony'
       if (child.userData.plinth || child.userData.planFloor)
         child.visible = !this.roomView || child.userData.roomId === this.focusRoomId
     }
@@ -628,7 +651,10 @@ export class HomeScene3D {
     let updated: Record<string, boolean | undefined> | undefined
     for (const [key, { panel }] of this.wallObjects) {
       const hidden = this.wallVisibility[key] === false
-      const visible = auto
+      // The bay recess is behind the south wall, not an obstruction.
+      const bayFront = this.roomView && this.focusRoomId === 'home-bedroom-a'
+        && key === this.furnitureObjects.get('photo-master-ac')?.userData.wallKey && direction.z < -.04
+      const visible = this.insideMaster || bayFront ? true : auto
         ? !nearFacade(panel, direction, hidden) && !this.wallSightlines.some(target => wallBlocksView(panel, this.camera.position, target, hidden))
         : wallIsVisible(key, this.manualWalls)
       if (visible !== this.wallVisibility[key])
@@ -657,8 +683,10 @@ export class HomeScene3D {
     }
     for (const object of this.furnitureObjects.values()) {
       const key = object.userData.wallKey
+      object.userData.setEyeView?.(this.insideMaster)
       object.visible = (!this.roomView || object.userData.roomId === this.focusRoomId)
         && (!key || wallIsVisible(key, this.wallVisibility))
+        && (!object.userData.eyeOnly || this.insideMaster)
     }
     if (updated)
       this.options.onWallVisibilityChange?.(this.wallVisibility)
@@ -912,6 +940,7 @@ export class HomeScene3D {
         const mesh = kit.mesh(kit.custom(`plan-wall:${(to - from).toFixed(3)}:${(y1 - y0).toFixed(3)}:${depth}`, () => new THREE.BoxGeometry(to - from, y1 - y0, depth)), material)
         mesh.position.set(start.x + Math.cos(angle) * along, (y0 + y1) / 2, start.y + Math.sin(angle) * along)
         mesh.rotation.y = -angle
+        if (kind === 'rail' && this.template?.id === 'my-home') mesh.userData.balconyRail = true
         group.add(mesh)
         return mesh
       }
@@ -974,6 +1003,7 @@ export class HomeScene3D {
     if (!this.template)
       return
     this.layoutDevices()
+    partitionLights(THREE, this.deviceRoot, this.template.id === 'my-home')
     this.updateRoute()
     this.invalidate()
   }
@@ -1011,6 +1041,7 @@ export class HomeScene3D {
     const placed = new Set<DeviceKind>()
     const put = (kind: DeviceKind, position: Vec3, surfaceKind: HomeSurfaceKind, normal: Vec3, rotation: number) => {
       const entry = this.entry(kind)
+      entry.model.setDeskLamp?.(template.id === 'my-home')
       placed.add(kind)
       entry.holder.visible = true
       entry.holder.position.set(position.x, position.y, position.z)
@@ -1033,6 +1064,13 @@ export class HomeScene3D {
       if (carried && placement.surfaceId === carried.surfaceId) {
         const at = carryPoint(projected.position, carried.from, carried.to)
         projected.position = { ...projected.position, x: at.x, z: at.z }
+      }
+      const cart = this.furnitureObjects.get('home-tv-cart')
+      if (cart && placement.deviceId === 'television' && placement.surfaceId === 'home-bedroom-a-wall') {
+        const heading = cart.rotation.y
+        const normal = { x:Math.sin(heading), y:0, z:Math.cos(heading) }
+        put('television', {x:cart.position.x+normal.x*.028, y:1.18, z:cart.position.z+normal.z*.028}, 'wall', normal, 0)
+        continue
       }
       put(placement.deviceId, projected.position, projected.surfaceKind, projected.normal, placement.rotation)
     }
@@ -1360,7 +1398,17 @@ export class HomeScene3D {
     const room = (!this.overview && this.focusRoomId) || template.defaultRoomId || template.rooms[0]!.id
     guest.update(this.home, room, state, vacuum, this.options.reducedMotion ? 0 : time, this.basePitch, this.duvets)
     const lamp = this.devices.get('night-light')
-    guest.setLighting(this.current.residentTint, lamp?.holder.visible ? lamp.model.light : undefined)
+    let tint = this.current.residentTint
+    if (template.id === 'my-home') {
+      const here = sleep || state === 'warm' ? this.home.furniture.find(item => item.kind === 'bed')?.roomId : room
+      const zone = here === 'home-bedroom-a' ? 'main' : here === 'home-bedroom-b' ? 'second' : here === 'home-living' ? 'lounge' : undefined
+      const source = zone && this.lamps.find(l => l.zone === zone)
+      if (source?.light.intensity && source.intensity > 0) {
+        const strength = source.light.intensity / source.intensity
+        tint = tint.clone().lerp(source.light.color, .79 * strength * (1 - tint.r))
+      }
+    }
+    guest.setLighting(tint, lamp?.holder.visible ? lamp.model.light : undefined)
   }
 
   setVisuals(visuals: Partial<Record<DeviceKind, DeviceVisual>>) {
@@ -1543,6 +1591,12 @@ export class HomeScene3D {
 
   /** Turn the diorama, from a pointer drag in CSS pixels. */
   rotateBy(dx: number, dy: number) {
+    if (this.insideMaster) {
+      this.orbit.targetYaw = THREE.MathUtils.clamp(this.orbit.targetYaw + dx * .0038, -.83, .83)
+      this.orbit.targetPitch = THREE.MathUtils.clamp(this.orbit.targetPitch - dy * .003, -.5, .53)
+      this.invalidate()
+      return
+    }
     const yaw = this.orbit.targetYaw - dx * 0.0045
     // Shift both ends of the easing interval together across each revolution.
     const turn = 2 * Math.PI
@@ -1558,6 +1612,7 @@ export class HomeScene3D {
    * floor under the pointer follows it.
    */
   panBy(dx: number, dy: number) {
+    if (this.insideMaster) return this.rotateBy(dx, dy)
     const template = this.template
     if (!template)
       return
@@ -1580,7 +1635,7 @@ export class HomeScene3D {
 
   /** Move the camera closer (factor below 1) or further away. */
   zoomBy(factor: number) {
-    this.view.targetZoom = THREE.MathUtils.clamp(this.view.targetZoom * factor, 0.35, 1.6)
+    this.view.targetZoom = THREE.MathUtils.clamp(this.view.targetZoom * factor, this.insideMaster ? .62 : .35, this.insideMaster ? 1.15 : 1.6)
     this.invalidate()
   }
 
@@ -1593,6 +1648,21 @@ export class HomeScene3D {
     this.orbit.targetPitch = 0
     Object.assign(this.view, { targetX: 0, targetZ: 0, targetZoom: 1 })
     this.reframe(false)
+  }
+
+  private bedroomView: 'plan' | 'door' | 'window' = 'plan'
+  private get insideMaster() {
+    return this.bedroomView !== 'plan' && !!this.roomView && this.focusRoomId === 'home-bedroom-a' && this.template?.id === 'my-home'
+  }
+
+  setBedroomView(mode: 'plan' | 'door' | 'window') {
+    if (this.bedroomView === mode) return
+    this.bedroomView = mode
+    Object.assign(this.orbit, { yaw: 0, pitch: 0, targetYaw: 0, targetPitch: 0 })
+    Object.assign(this.view, { x: 0, z: 0, zoom: 1, targetX: 0, targetZ: 0, targetZoom: 1 })
+    this.reframe(true)
+    this.updateWallVisibility(true)
+    this.layoutDevices()
   }
 
   private get roomView() {
@@ -1707,6 +1777,12 @@ export class HomeScene3D {
       busy = busy || Math.abs(orbit.yaw - orbit.targetYaw) > 0.0005 || Math.abs(orbit.pitch - orbit.targetPitch) > 0.0005
         || Math.abs(view.x - view.targetX) > 0.001 || Math.abs(view.z - view.targetZ) > 0.001 || Math.abs(view.zoom - view.targetZoom) > 0.0005
     }
+    if (this.insideMaster) {
+      eyeCamera(THREE, this, this.bedroomView)
+      return busy
+    }
+    this.camera.fov = FOV
+    this.camera.near = .5
     const yaw = this.baseYaw + orbit.yaw
     const pitch = this.basePitch + orbit.pitch
     const x = this.pose.x + view.x
@@ -1847,6 +1923,8 @@ export class HomeScene3D {
       if (near)
         picked = this.furnitureObjects.get(near.id) ?? picked
     }
+    if (this.editing && picked?.userData.deviceId==='television' && this.furnitureObjects.has('home-tv-cart') && this.placements.some(p=>p.deviceId==='television'&&p.surfaceId==='home-bedroom-a-wall'))
+      return {deviceId:null,furnitureId:'home-tv-cart',roomId:roomAt(this.template,first.point)}
     return {
       doorId: picked?.userData.doorId,
       deviceId: (picked?.userData.deviceId as DeviceKind | undefined) ?? null,

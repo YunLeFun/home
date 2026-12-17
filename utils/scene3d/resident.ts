@@ -19,7 +19,7 @@ function standingSpot(home: ResolvedHome, roomId: string) {
   let score = Infinity
   for (let z = z1 - 0.46; z > z0 + 0.38; z -= 0.15) {
     for (let x = x0 + 0.4; x < x1 - 0.36; x += 0.15) {
-      const cost = Math.abs(x - cx) + Math.abs(z - z1 + 0.78) * 1.3
+      const cost = Math.abs(x - cx) + Math.abs(z - z1 + (roomId==='home-living'?2.86:0.78)) * 1.3
       if (cost >= score || obstacles.some(o => o && x > o.x0 - 0.35 && x < o.x1 + 0.35 && z > o.z0 - 0.35 && z < o.z1 + 0.35))
         continue
       result.set(x, 0.025, z)
