@@ -12,11 +12,37 @@ import type {
 import { shallowRef } from 'vue'
 import { createDefaultHomeState, defaultPlacements, HOME_TEMPLATES } from '~/constants/home'
 import { SCENE3D_TEMPLATES } from '~/constants/scene3d'
+import beijing from '~/constants/memories/01.json'
+import tongzhou from '~/constants/memories/02.json'
+import hangzhou from '~/constants/memories/03.json'
+import guangzhou from '~/constants/memories/04.json'
 import { compileCustomFloorplan } from './floorplan'
 
 export const CUSTOM_FLOORPLANS_STORAGE_KEY = 'yun-home:custom-plans:v1'
 /** Maximum number of custom floorplans stored locally and synced to CloudBase. */
 export const MAX_CUSTOM_FLOORPLANS = 12
+
+// The film's plans are bundled references, independent of editable cloud documents.
+const memories = [beijing, tongzhou, hangzhou, guangzhou]
+const compiledMemories = new Map<string, CompiledCustomFloorplan>()
+
+export function isMemoryHome(id: string) {
+  return memories.some(plan => plan.id === id)
+}
+
+function resolvePlan(id: string) {
+  const source = memories.find(plan => plan.id === id)
+  if (!source)
+    return customPlans.get(id)
+  const cached = compiledMemories.get(id)
+  if (cached)
+    return cached
+  const result = compileCustomFloorplan(source)
+  if (!result.ok)
+    throw new Error(result.errors.join(', '))
+  compiledMemories.set(id, result)
+  return result
+}
 
 const customPlans = new Map<string, CompiledCustomFloorplan>()
 const registryVersion = shallowRef(0)
@@ -30,35 +56,35 @@ export function hasHomeTemplate(id: unknown): id is HomeTemplateId {
   void registryVersion.value
   if (typeof id !== 'string')
     return false
-  return isBuiltInHomeTemplateId(id) || customPlans.has(id)
+  return isBuiltInHomeTemplateId(id) || isMemoryHome(id) || customPlans.has(id)
 }
 
 export function getHomeTemplate(id: HomeTemplateId): HomeTemplate {
   void registryVersion.value
   if (isBuiltInHomeTemplateId(id))
     return HOME_TEMPLATES[id]
-  return customPlans.get(id)?.template ?? HOME_TEMPLATES['cloud-apartment']
+  return resolvePlan(id)?.template ?? HOME_TEMPLATES['cloud-apartment']
 }
 
 export function getScene3DTemplate(id: HomeTemplateId): Scene3DTemplate {
   void registryVersion.value
   if (isBuiltInHomeTemplateId(id))
     return SCENE3D_TEMPLATES[id]
-  return customPlans.get(id)?.scene3d ?? SCENE3D_TEMPLATES['cloud-apartment']
+  return resolvePlan(id)?.scene3d ?? SCENE3D_TEMPLATES['cloud-apartment']
 }
 
 export function getDefaultPlacementsForTemplate(id: HomeTemplateId): DevicePlacement[] {
   void registryVersion.value
   const source = isBuiltInHomeTemplateId(id)
     ? defaultPlacements[id]
-    : (customPlans.get(id)?.defaultPlacements ?? defaultPlacements['cloud-apartment'])
+    : (resolvePlan(id)?.defaultPlacements ?? defaultPlacements['cloud-apartment'])
   return source.map(item => ({ ...item }))
 }
 
 export function createHomeStateForTemplate(templateId: HomeTemplateId = 'cloud-apartment', changedAt = '1970-01-01T00:00:00.000Z'): VirtualHomeState {
   if (isBuiltInHomeTemplateId(templateId))
     return createDefaultHomeState(templateId, changedAt)
-  const resolvedId = customPlans.has(templateId) ? templateId : 'cloud-apartment'
+  const resolvedId = hasHomeTemplate(templateId) ? templateId : 'my-home'
   return {
     version: 2,
     templateId: resolvedId,
@@ -73,8 +99,8 @@ export function createHomeStateForTemplate(templateId: HomeTemplateId = 'cloud-a
 export function listHomeTemplates(): HomeTemplate[] {
   void registryVersion.value
   return [
-    ...Object.values(HOME_TEMPLATES),
-    ...[...customPlans.values()].map(entry => entry.template),
+    ...memories.map(source => getHomeTemplate(source.id)),
+    HOME_TEMPLATES['my-home'],
   ]
 }
 
@@ -109,6 +135,8 @@ export function registerCustomFloorplan(input: unknown, persist = true): Floorpl
   const result = compileCustomFloorplan(input)
   if (!result.ok)
     return result
+  if (isMemoryHome(result.plan.id))
+    return { ok: false, errors: ['该户型编号已用于内置房间，请更换编号'] }
   if (!customPlans.has(result.plan.id) && customPlans.size >= MAX_CUSTOM_FLOORPLANS)
     return { ok: false, errors: [`最多保存 ${MAX_CUSTOM_FLOORPLANS} 套自定义户型，请先删除不常用的户型`] }
   customPlans.set(result.plan.id, {
@@ -139,7 +167,7 @@ export function replaceCustomFloorplans(input: unknown, persist = true): CustomF
     if (accepted.length >= MAX_CUSTOM_FLOORPLANS)
       break
     const compiled = compileCustomFloorplan(item)
-    if (!compiled.ok)
+    if (!compiled.ok || isMemoryHome(compiled.plan.id))
       continue
     customPlans.set(compiled.plan.id, {
       plan: compiled.plan,

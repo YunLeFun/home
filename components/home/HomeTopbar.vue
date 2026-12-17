@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { appName } from '~/constants'
-import { listHomeTemplates } from '~/utils/floorplan-registry'
+import { getHomeTemplate, listHomeTemplates } from '~/utils/floorplan-registry'
 import HomeLayoutMenu from './HomeLayoutMenu.vue'
 import type { HomeSyncStatus, HomeTemplateId, SavedHomeLayout } from '~/types'
 
@@ -30,7 +30,11 @@ const emit = defineEmits<{
 }>()
 
 const { session, pending, login, refresh } = useYunleSession()
-const templateOptions = computed(() => listHomeTemplates())
+const templateOptions = computed(() => {
+  const homes = listHomeTemplates()
+  // Keep an explicitly opened drawing or saved layout identifiable.
+  return homes.some(home => home.id === props.templateId) ? homes : [...homes, getHomeTemplate(props.templateId)]
+})
 const syncLabel = computed(() => {
   if (!props.syncEnabled)
     return '本地家园'

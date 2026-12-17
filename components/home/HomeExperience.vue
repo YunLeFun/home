@@ -9,9 +9,9 @@ import type { HomeResetScope } from '~/composables/home-editor'
 import type { DeviceVisual } from '~/utils/scene3d/devices'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
 import { FURNITURE_KINDS, PHOTO_LABELS } from '~/constants/furniture'
-import { listCustomFloorplans } from '~/utils/floorplan-registry'
+import { isMemoryHome, listCustomFloorplans, listHomeTemplates } from '~/utils/floorplan-registry'
 import { getDevicePlugin } from '~/devices/registry'
-import { HOME_DEVICES, HOME_DEVICE_ORDER, HOME_TEMPLATES } from '~/constants/home'
+import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
 import { getDeviceMotionSpeed, getDeviceTone, isDeviceRunning } from '~/utils/device'
 
 interface Scene3dApi {
@@ -23,8 +23,8 @@ interface Scene3dApi {
 const editor = useHomeEditor()
 const drawings = computed(() => listCustomFloorplans().filter(item => item.plan.sketch).map(item => item.plan))
 const currentHome = computed(() => editor.state.value.templateId === 'my-home')
-const memories = computed(() => [...drawings.value, { ...HOME_TEMPLATES['my-home'], name: '自己的小家' }])
-const handDrawn = computed(() => drawings.value.some(p => p.id === editor.state.value.templateId))
+const memories = computed(listHomeTemplates)
+const handDrawn = computed(() => isMemoryHome(editor.state.value.templateId) || drawings.value.some(p => p.id === editor.state.value.templateId))
 const browsing = computed(() =>  !editor.editMode.value && (currentHome.value || (handDrawn.value && !editor.placements.value.some(p => p.roomId))))
 const strip = shallowRef<HTMLElement | null>(null)
 function revealDrawing() {
@@ -288,7 +288,7 @@ function applyCustomFloorplan(templateId: HomeTemplateId, name: string, receipt?
 function handleRemovedCustomFloorplan(templateId: string) {
   const pruned = editor.pruneLayoutsForTemplate(templateId)
   if (editor.state.value.templateId === templateId)
-    changeTemplate('cloud-apartment')
+    changeTemplate('my-home')
   showNotice(pruned > 0 ? `已删除自定义户型，并清理 ${pruned} 套关联布局` : '已删除自定义户型')
 }
 
@@ -472,13 +472,13 @@ onUnmounted(() => {
       <div class="atlas-history"><i class="i-carbon-time" aria-hidden="true" />家的足迹</div><nav ref="strip" aria-label="我的图纸">
         <button v-for="plan in memories" :key="plan.id" type="button" :aria-pressed="editor.state.value.templateId === plan.id" @click="changeTemplate(plan.id)">
           <svg :viewBox="'-6 -6 ' + (plan.width + 12) + ' ' + (plan.height + 12)" aria-hidden="true">
-            <rect v-for="r in plan.rooms" :key="r.id" :x="r.x" :y="r.y" :width="r.width" :height="r.height" fill="currentColor" :fill-opacity="r.tiled ? .42 : .14" stroke="currentColor" stroke-width="11" />
+            <rect v-for="r in plan.rooms" :key="r.id" :x="r.x" :y="r.y" :width="r.width" :height="r.height" fill="currentColor" :fill-opacity="r.id.includes('bath') || r.id.includes('kitchen') ? .42 : .14" stroke="currentColor" stroke-width="11" />
           </svg>
-          <span><strong>{{ plan.name }}</strong><small v-if="plan.id === 'my-home'">两室一厅</small><small v-else>{{ plan.rooms.length }} 个房间 · {{ Number((plan.rooms.reduce((a, r) => a + r.height * r.width, 0) / 10000).toFixed(2)) }} m²</small></span>
+          <span><strong>{{ plan.id === 'my-home' ? '05 · ' : '' }}{{ plan.name }}</strong><small v-if="plan.id === 'my-home'">两室一厅</small><small v-else>{{ plan.rooms.length }} 个房间 · {{ Number((plan.rooms.reduce((a, r) => a + r.height * r.width, 0) / 10000).toFixed(2)) }} m²</small></span>
         </button>
       </nav>
       <button v-if="receiptLabel" class="ui-btn" type="button" title="复制校对编号" @click="copyReceipt"><span class="i-carbon-copy" aria-hidden="true" />{{ receiptLabel }}</button>
-      <button v-if="!currentHome" type="button" class="ui-btn" @click="floorplanOpen = true">改图纸</button>
+      <button v-if="!currentHome && !isMemoryHome(editor.state.value.templateId)" type="button" class="ui-btn" @click="floorplanOpen = true">改图纸</button>
       <button type="button" class="ui-btn ui-btn--primary" @click="requestEditMode">{{ currentHome ? '编辑家园' : '安置设备' }}</button>
     </section>
     <HomeDeviceTray

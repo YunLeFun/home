@@ -15,6 +15,20 @@ function restoreHome(value: unknown, syncRemoteCustomPlans = false): VirtualHome
   if (syncRemoteCustomPlans && value && typeof value === 'object' && Array.isArray((value as Record<string, unknown>).customPlans))
     replaceCustomFloorplans((value as Record<string, unknown>).customPlans, true)
   const state = normalizeHomeState(value)
+  if (state.templateId === 'cloud-apartment' || state.templateId === 'studio') {
+    // Keep the previous scene recoverable without replacing named layouts.
+    if (import.meta.client) {
+      const key = STORAGE_KEY + ':legacy:' + state.templateId
+      try {
+        if (!localStorage.getItem(key))
+          localStorage.setItem(key, JSON.stringify(state))
+      }
+      catch {
+        return state
+      }
+    }
+    return { ...state, ...createHomeStateForTemplate('my-home', state.changedAt), layouts: state.layouts, revision: state.revision }
+  }
   if (state.templateId === 'my-home' && !state.furniture.length) {
     const fan = state.placements.find(p => p.deviceId === 'fan' && p.surfaceId === 'home-bedroom-a-floor')
     if (fan?.u === 0.43 && fan.v === 0.14 && fan.rotation === 0) Object.assign(fan, { u: 0.27, v: 0.925 })
@@ -60,7 +74,7 @@ function sameArrangement(a: Pick<VirtualHomeState, 'templateId' | 'placements' |
 export function useHomeEditor() {
   const config = useRuntimeConfig()
   const cloudSync = useCloudSync()
-  const state = useState<VirtualHomeState>('virtual-home-state', () => createHomeStateForTemplate())
+  const state = useState<VirtualHomeState>('virtual-home-state', () => createHomeStateForTemplate('my-home'))
   const hydrated = useState('virtual-home-hydrated', () => false)
   const selectedDeviceId = useState<DeviceKind | null>('virtual-home-selected-device', () => null)
   const activeRoomId = useState<string | null>('virtual-home-active-room', () => state.value.placements.find(item => item.roomId)?.roomId ?? null)

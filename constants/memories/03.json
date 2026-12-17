@@ -1,0 +1,412 @@
+{
+  "schemaVersion": 1,
+  "sketch": true,
+  "id": "video-home-03",
+  "name": "03 · 杭州 · 天鹅堡",
+  "description": "2023 年 11 月。天鹅堡，深色地板，棕色宽移门，卧室里有一米八的桃木色办公桌。",
+  "width": 390,
+  "height": 1320,
+  "rooms": [
+    {
+      "id": "entry",
+      "name": "客厅与厨房",
+      "x": 0,
+      "y": 946,
+      "width": 390,
+      "height": 374,
+      "tiled": false,
+      "shortName": "客厅与厨房"
+    },
+    {
+      "id": "bed",
+      "name": "卧室",
+      "x": 0,
+      "y": 438,
+      "width": 390,
+      "height": 508,
+      "tiled": false,
+      "shortName": "卧室"
+    },
+    {
+      "id": "bath",
+      "name": "卫浴",
+      "x": 0,
+      "y": 120,
+      "width": 390,
+      "height": 318,
+      "tiled": true,
+      "shortName": "卫浴"
+    },
+    {
+      "id": "balcony",
+      "name": "阳台",
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 120,
+      "tiled": true,
+      "shortName": "阳台"
+    }
+  ],
+  "walls": [
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 390,
+          "y": 0
+        }
+      ],
+      "height": "rail"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 120
+        },
+        {
+          "x": 390,
+          "y": 120
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 115,
+          "width": 160
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 438
+        },
+        {
+          "x": 390,
+          "y": 438
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 94,
+          "width": 202
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 946
+        },
+        {
+          "x": 390,
+          "y": 946
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 220,
+          "width": 88
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 1320
+        },
+        {
+          "x": 390,
+          "y": 1320
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 238.5,
+          "width": 87
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 120
+        }
+      ],
+      "height": "rail"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 120
+        },
+        {
+          "x": 0,
+          "y": 438
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 438
+        },
+        {
+          "x": 0,
+          "y": 946
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 946
+        },
+        {
+          "x": 0,
+          "y": 1320
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 390,
+          "y": 0
+        },
+        {
+          "x": 390,
+          "y": 120
+        }
+      ],
+      "height": "rail"
+    },
+    {
+      "points": [
+        {
+          "x": 390,
+          "y": 120
+        },
+        {
+          "x": 390,
+          "y": 438
+        }
+      ],
+      "height": "full"
+    },
+    {
+      "points": [
+        {
+          "x": 390,
+          "y": 438
+        },
+        {
+          "x": 390,
+          "y": 946
+        }
+      ],
+      "height": "full"
+    },
+    {
+      "points": [
+        {
+          "x": 390,
+          "y": 946
+        },
+        {
+          "x": 390,
+          "y": 1320
+        }
+      ],
+      "height": "full"
+    }
+  ],
+  "furniture": [
+    {
+      "kind": "sofa",
+      "id": "piece-0",
+      "roomId": "entry",
+      "rotation": 90,
+      "w": 2.03,
+      "d": 0.84,
+      "planX": 51,
+      "planY": 1098
+    },
+    {
+      "kind": "counter",
+      "id": "piece-1",
+      "roomId": "entry",
+      "rotation": 270,
+      "w": 2.69,
+      "d": 0.62,
+      "h": 0.9,
+      "planX": 352,
+      "planY": 1167
+    },
+    {
+      "kind": "bed",
+      "id": "piece-2",
+      "roomId": "bed",
+      "rotation": 90,
+      "w": 1.82,
+      "d": 2.1,
+      "variant": "ink",
+      "planX": 113,
+      "planY": 590
+    },
+    {
+      "kind": "tv-panel",
+      "id": "piece-3",
+      "roomId": "bed",
+      "rotation": 270,
+      "w": 1.42,
+      "d": 0.4,
+      "h": 0.5,
+      "planX": 360,
+      "planY": 692
+    },
+    {
+      "kind": "sliding-door",
+      "id": "piece-4",
+      "roomId": "bed",
+      "rotation": 0,
+      "w": 2.06,
+      "d": 0.1,
+      "h": 2.1,
+      "planX": 195,
+      "planY": 444
+    },
+    {
+      "kind": "shower",
+      "id": "piece-5",
+      "roomId": "bath",
+      "rotation": 90,
+      "w": 1.14,
+      "d": 1.02,
+      "h": 2.12,
+      "planX": 63,
+      "planY": 371
+    },
+    {
+      "kind": "toilet",
+      "id": "piece-6",
+      "roomId": "bath",
+      "rotation": 270,
+      "w": 0.44,
+      "d": 0.62,
+      "planX": 346,
+      "planY": 365
+    },
+    {
+      "kind": "bathtub",
+      "id": "piece-7",
+      "roomId": "bath",
+      "rotation": 0,
+      "w": 1.62,
+      "d": 0.78,
+      "h": 0.58,
+      "planX": 102,
+      "planY": 180
+    },
+    {
+      "kind": "vanity",
+      "id": "piece-8",
+      "roomId": "bath",
+      "rotation": 270,
+      "w": 1.16,
+      "d": 0.55,
+      "h": 0.82,
+      "planX": 348,
+      "planY": 206
+    },
+    {
+      "id": "washer",
+      "kind": "washer",
+      "roomId": "entry",
+      "w": 0.6,
+      "d": 0.6,
+      "h": 0.85,
+      "rotation": 270,
+      "planX": 354,
+      "planY": 991
+    },
+    {
+      "id": "closet",
+      "kind": "wardrobe",
+      "roomId": "bed",
+      "w": 1.24,
+      "d": 0.54,
+      "h": 2.1,
+      "rotation": 270,
+      "planX": 354,
+      "planY": 846
+    },
+    {
+      "id": "table",
+      "kind": "coffee-table",
+      "roomId": "entry",
+      "w": 0.96,
+      "d": 0.54,
+      "h": 0.39,
+      "rotation": 90,
+      "planX": 156,
+      "planY": 1115
+    },
+    {
+      "id": "black-cabinet",
+      "kind": "wardrobe",
+      "roomId": "bed",
+      "planX": 358,
+      "planY": 528,
+      "w": 1.46,
+      "d": 0.46,
+      "h": 2.12,
+      "rotation": 270
+    },
+    {
+      "id": "peach-desk",
+      "kind": "desk",
+      "roomId": "bed",
+      "planX": 110,
+      "planY": 904,
+      "w": 1.8,
+      "d": 0.7,
+      "h": 0.75,
+      "rotation": 180,
+      "variant": "dual"
+    },
+    {
+      "id": "white-table",
+      "kind": "coffee-table",
+      "roomId": "entry",
+      "planX": 93,
+      "planY": 1286,
+      "w": 1.1,
+      "d": 0.5,
+      "h": 0.71,
+      "rotation": 180
+    }
+  ]
+}

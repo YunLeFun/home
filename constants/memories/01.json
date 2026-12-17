@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "sketch": true,
+  "id": "video-home-01",
+  "name": "01 · 北京 · 鸽子窝",
+  "description": "2022 年 7 月。衣柜和门在同一侧。出门前，先把书桌前的椅子推进去。",
+  "width": 220,
+  "height": 400,
+  "rooms": [
+    {
+      "id": "room",
+      "name": "卧室",
+      "x": 0,
+      "y": 0,
+      "width": 220,
+      "height": 400,
+      "tiled": false,
+      "shortName": "卧室"
+    }
+  ],
+  "walls": [
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 220,
+          "y": 0
+        }
+      ],
+      "height": "full"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 400
+        },
+        {
+          "x": 220,
+          "y": 400
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 400
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 220,
+          "y": 0
+        },
+        {
+          "x": 220,
+          "y": 400
+        }
+      ],
+      "height": "full",
+      "openings": [
+        {
+          "at": 300,
+          "width": 86
+        }
+      ]
+    }
+  ],
+  "furniture": [
+    {
+      "kind": "window",
+      "id": "piece-0",
+      "roomId": "room",
+      "rotation": 0,
+      "w": 1.54,
+      "d": 0.2,
+      "variant": "denim",
+      "h": 1.36,
+      "y": 0.86,
+      "planX": 112,
+      "planY": 10
+    },
+    {
+      "kind": "radiator",
+      "id": "piece-1",
+      "roomId": "room",
+      "rotation": 0,
+      "w": 1.38,
+      "d": 0.12,
+      "h": 0.65,
+      "planX": 113,
+      "planY": 18
+    },
+    {
+      "kind": "bed",
+      "id": "piece-2",
+      "roomId": "room",
+      "rotation": 270,
+      "w": 1.5,
+      "d": 2.04,
+      "variant": "bare",
+      "planX": 110,
+      "planY": 105
+    },
+    {
+      "kind": "desk",
+      "id": "piece-3",
+      "roomId": "room",
+      "rotation": 90,
+      "w": 1.22,
+      "d": 0.55,
+      "h": 0.76,
+      "variant": "bare",
+      "planX": 33,
+      "planY": 321
+    },
+    {
+      "kind": "wardrobe",
+      "id": "piece-4",
+      "roomId": "room",
+      "rotation": 270,
+      "w": 0.9,
+      "d": 0.43,
+      "h": 2.15,
+      "variant": "plain",
+      "planX": 194,
+      "planY": 238
+    }
+  ]
+}

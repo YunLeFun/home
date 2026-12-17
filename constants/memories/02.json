@@ -1,0 +1,353 @@
+{
+  "schemaVersion": 1,
+  "sketch": true,
+  "id": "video-home-02",
+  "name": "02 · 通州 · 开间",
+  "description": "靠窗床侧是拼在一起的两张小桌，桃木色双屏桌紧贴左墙，刚好放在床与卫生间隔墙之间。右墙依次是衣柜、电视柜和书桌。",
+  "width": 360,
+  "height": 640,
+  "rooms": [
+    {
+      "id": "main",
+      "name": "开间",
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 420,
+      "tiled": false,
+      "shortName": "开间"
+    },
+    {
+      "id": "bath",
+      "name": "卫生间",
+      "x": 0,
+      "y": 420,
+      "width": 160,
+      "height": 220,
+      "tiled": true,
+      "shortName": "卫生间"
+    },
+    {
+      "id": "hall",
+      "name": "入户厨房",
+      "x": 160,
+      "y": 420,
+      "width": 200,
+      "height": 220,
+      "tiled": true,
+      "shortName": "入户厨房"
+    }
+  ],
+  "walls": [
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 360,
+          "y": 0
+        }
+      ],
+      "height": "full"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 420
+        },
+        {
+          "x": 160,
+          "y": 420
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 160,
+          "y": 420
+        },
+        {
+          "x": 360,
+          "y": 420
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 8,
+          "width": 184
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 640
+        },
+        {
+          "x": 160,
+          "y": 640
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 160,
+          "y": 640
+        },
+        {
+          "x": 360,
+          "y": 640
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 12,
+          "width": 86
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 420
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 420
+        },
+        {
+          "x": 0,
+          "y": 640
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 160,
+          "y": 420
+        },
+        {
+          "x": 160,
+          "y": 640
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 71,
+          "width": 78
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 360,
+          "y": 0
+        },
+        {
+          "x": 360,
+          "y": 420
+        }
+      ],
+      "height": "full"
+    },
+    {
+      "points": [
+        {
+          "x": 360,
+          "y": 420
+        },
+        {
+          "x": 360,
+          "y": 640
+        }
+      ],
+      "height": "full"
+    }
+  ],
+  "furniture": [
+    {
+      "kind": "window",
+      "id": "piece-0",
+      "roomId": "main",
+      "rotation": 0,
+      "w": 2.02,
+      "d": 0.2,
+      "variant": "denim",
+      "h": 2.1,
+      "y": 0.18,
+      "planX": 186,
+      "planY": 10
+    },
+    {
+      "kind": "bed",
+      "id": "piece-1",
+      "roomId": "main",
+      "rotation": 90,
+      "w": 1.52,
+      "d": 2.05,
+      "variant": "bare",
+      "planX": 110,
+      "planY": 152
+    },
+    {
+      "kind": "wardrobe",
+      "id": "piece-2",
+      "roomId": "main",
+      "rotation": 270,
+      "w": 1.29,
+      "d": 0.57,
+      "h": 2.15,
+      "planX": 326,
+      "planY": 76
+    },
+    {
+      "kind": "desk",
+      "id": "piece-3",
+      "roomId": "main",
+      "rotation": 270,
+      "w": 1.14,
+      "d": 0.54,
+      "h": 0.76,
+      "variant": "plain",
+      "planX": 326,
+      "planY": 350
+    },
+    {
+      "kind": "desk",
+      "id": "piece-4",
+      "roomId": "main",
+      "rotation": 90,
+      "w": 1.85,
+      "d": 0.76,
+      "variant": "dual",
+      "planX": 44,
+      "planY": 321.5,
+      "h": 0.75
+    },
+    {
+      "kind": "coffee-table",
+      "id": "piece-5",
+      "roomId": "main",
+      "rotation": 0,
+      "w": 0.55,
+      "d": 0.53,
+      "h": 0.43,
+      "variant": "orange",
+      "planX": 35,
+      "planY": 47.5
+    },
+    {
+      "kind": "coffee-table",
+      "id": "piece-6",
+      "roomId": "main",
+      "rotation": 0,
+      "w": 0.48,
+      "d": 0.46,
+      "h": 0.43,
+      "variant": "navy",
+      "planX": 86.5,
+      "planY": 47.5
+    },
+    {
+      "kind": "tv-panel",
+      "id": "piece-7",
+      "roomId": "main",
+      "rotation": 270,
+      "w": 1.31,
+      "d": 0.42,
+      "h": 0.5,
+      "planX": 334,
+      "planY": 215
+    },
+    {
+      "kind": "fridge",
+      "id": "piece-8",
+      "roomId": "hall",
+      "rotation": 270,
+      "w": 0.64,
+      "d": 0.63,
+      "h": 1.8,
+      "planX": 322,
+      "planY": 461
+    },
+    {
+      "kind": "washer",
+      "id": "piece-9",
+      "roomId": "hall",
+      "rotation": 270,
+      "w": 0.6,
+      "d": 0.6,
+      "h": 0.85,
+      "planX": 323,
+      "planY": 534
+    },
+    {
+      "kind": "counter",
+      "id": "piece-10",
+      "roomId": "hall",
+      "rotation": 180,
+      "w": 0.89,
+      "d": 0.6,
+      "h": 0.9,
+      "planX": 309,
+      "planY": 605
+    },
+    {
+      "kind": "shower",
+      "id": "piece-11",
+      "roomId": "bath",
+      "rotation": 90,
+      "w": 0.98,
+      "d": 0.88,
+      "h": 2.12,
+      "variant": "handheld",
+      "planX": 51,
+      "planY": 584
+    },
+    {
+      "kind": "toilet",
+      "id": "piece-12",
+      "roomId": "bath",
+      "rotation": 0,
+      "w": 0.44,
+      "d": 0.62,
+      "planX": 46,
+      "planY": 461
+    },
+    {
+      "kind": "vanity",
+      "id": "piece-13",
+      "roomId": "bath",
+      "rotation": 0,
+      "w": 0.68,
+      "d": 0.45,
+      "h": 0.82,
+      "planX": 115,
+      "planY": 451
+    }
+  ]
+}

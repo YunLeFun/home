@@ -1,0 +1,564 @@
+{
+  "schemaVersion": 1,
+  "sketch": true,
+  "id": "video-home-04",
+  "name": "04 · 广州 · 一室一厅",
+  "description": "2024 年 5 月。卧室床头朝向入门对面的墙，右手落地窗，左手衣柜。两张沙发间留了放杂物的小方桌。",
+  "width": 638,
+  "height": 836,
+  "rooms": [
+    {
+      "id": "living",
+      "name": "客厅",
+      "x": 0,
+      "y": 280,
+      "width": 465,
+      "height": 395,
+      "tiled": true,
+      "shortName": "客厅"
+    },
+    {
+      "id": "bed",
+      "name": "卧室",
+      "x": 0,
+      "y": 0,
+      "width": 465,
+      "height": 280,
+      "tiled": false,
+      "shortName": "卧室"
+    },
+    {
+      "id": "balcony",
+      "name": "生活阳台",
+      "x": 465,
+      "y": 280,
+      "width": 173,
+      "height": 266,
+      "tiled": true,
+      "shortName": "生活阳台"
+    },
+    {
+      "id": "kitchen",
+      "name": "厨房",
+      "x": 465,
+      "y": 546,
+      "width": 173,
+      "height": 290,
+      "tiled": true,
+      "shortName": "厨房"
+    },
+    {
+      "id": "entry",
+      "name": "玄关",
+      "x": 257,
+      "y": 675,
+      "width": 208,
+      "height": 161,
+      "tiled": true,
+      "shortName": "玄关"
+    },
+    {
+      "id": "bath",
+      "name": "卫生间",
+      "x": 0,
+      "y": 675,
+      "width": 257,
+      "height": 161,
+      "tiled": true,
+      "shortName": "卫生间"
+    }
+  ],
+  "walls": [
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 465,
+          "y": 0
+        }
+      ],
+      "height": "full"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 280
+        },
+        {
+          "x": 465,
+          "y": 280
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 82,
+          "width": 92
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 465,
+          "y": 280
+        },
+        {
+          "x": 638,
+          "y": 280
+        }
+      ],
+      "height": "rail"
+    },
+    {
+      "points": [
+        {
+          "x": 465,
+          "y": 546
+        },
+        {
+          "x": 638,
+          "y": 546
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 675
+        },
+        {
+          "x": 257,
+          "y": 675
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 836
+        },
+        {
+          "x": 257,
+          "y": 836
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 257,
+          "y": 836
+        },
+        {
+          "x": 465,
+          "y": 836
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 30,
+          "width": 90
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 465,
+          "y": 836
+        },
+        {
+          "x": 638,
+          "y": 836
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 280
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 280
+        },
+        {
+          "x": 0,
+          "y": 675
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 0,
+          "y": 675
+        },
+        {
+          "x": 0,
+          "y": 836
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 257,
+          "y": 675
+        },
+        {
+          "x": 257,
+          "y": 836
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 42,
+          "width": 76
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 465,
+          "y": 0
+        },
+        {
+          "x": 465,
+          "y": 280
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 465,
+          "y": 280
+        },
+        {
+          "x": 465,
+          "y": 546
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 14.5,
+          "width": 223
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 465,
+          "y": 546
+        },
+        {
+          "x": 465,
+          "y": 675
+        }
+      ],
+      "height": "cut"
+    },
+    {
+      "points": [
+        {
+          "x": 465,
+          "y": 675
+        },
+        {
+          "x": 465,
+          "y": 836
+        }
+      ],
+      "height": "cut",
+      "openings": [
+        {
+          "at": 42,
+          "width": 76
+        }
+      ]
+    },
+    {
+      "points": [
+        {
+          "x": 638,
+          "y": 280
+        },
+        {
+          "x": 638,
+          "y": 546
+        }
+      ],
+      "height": "rail"
+    },
+    {
+      "points": [
+        {
+          "x": 638,
+          "y": 546
+        },
+        {
+          "x": 638,
+          "y": 836
+        }
+      ],
+      "height": "full"
+    }
+  ],
+  "furniture": [
+    {
+      "kind": "window",
+      "id": "piece-0",
+      "roomId": "bed",
+      "rotation": 270,
+      "w": 2.38,
+      "d": 0.2,
+      "h": 2.31,
+      "y": 0.035,
+      "planX": 455,
+      "planY": 138
+    },
+    {
+      "kind": "wardrobe",
+      "id": "piece-1",
+      "roomId": "bed",
+      "rotation": 90,
+      "w": 1.99,
+      "d": 0.52,
+      "planX": 34,
+      "planY": 153,
+      "h": 2.1
+    },
+    {
+      "kind": "bed",
+      "id": "piece-2",
+      "roomId": "bed",
+      "rotation": 0,
+      "w": 1.62,
+      "d": 2,
+      "variant": "ink",
+      "planX": 245,
+      "planY": 111
+    },
+    {
+      "kind": "nightstand",
+      "id": "piece-3",
+      "roomId": "bed",
+      "rotation": 0,
+      "w": 0.5,
+      "d": 0.45,
+      "h": 0.56,
+      "planX": 128,
+      "planY": 34
+    },
+    {
+      "kind": "desk",
+      "id": "piece-4",
+      "roomId": "living",
+      "rotation": 0,
+      "w": 1.94,
+      "d": 0.72,
+      "h": 0.76,
+      "variant": "dual",
+      "planX": 278,
+      "planY": 325
+    },
+    {
+      "kind": "console",
+      "id": "piece-5",
+      "roomId": "living",
+      "rotation": 0,
+      "w": 0.64,
+      "d": 0.55,
+      "h": 0.5,
+      "planX": 410,
+      "planY": 320
+    },
+    {
+      "kind": "plant",
+      "id": "piece-6",
+      "roomId": "living",
+      "rotation": 0,
+      "w": 0.49,
+      "d": 0.49,
+      "variant": "tall",
+      "planX": 36,
+      "planY": 348
+    },
+    {
+      "kind": "sofa",
+      "id": "piece-7",
+      "roomId": "living",
+      "rotation": 90,
+      "w": 1.88,
+      "d": 0.86,
+      "variant": "mint",
+      "planX": 56,
+      "planY": 483
+    },
+    {
+      "kind": "moving-box",
+      "id": "piece-8",
+      "roomId": "living",
+      "rotation": 0,
+      "w": 0.54,
+      "d": 0.42,
+      "h": 0.44,
+      "planX": 355,
+      "planY": 526
+    },
+    {
+      "kind": "moving-box",
+      "id": "piece-9",
+      "roomId": "living",
+      "rotation": 0,
+      "w": 0.54,
+      "d": 0.42,
+      "h": 0.44,
+      "planX": 172,
+      "planY": 448
+    },
+    {
+      "kind": "sliding-door",
+      "id": "piece-10",
+      "roomId": "living",
+      "rotation": 270,
+      "w": 2.32,
+      "d": 0.1,
+      "h": 2.1,
+      "planX": 459,
+      "planY": 406
+    },
+    {
+      "kind": "washer",
+      "id": "piece-11",
+      "roomId": "balcony",
+      "rotation": 270,
+      "w": 0.6,
+      "d": 0.6,
+      "h": 0.85,
+      "planX": 599,
+      "planY": 507
+    },
+    {
+      "kind": "moving-box",
+      "id": "piece-12",
+      "roomId": "balcony",
+      "rotation": 0,
+      "w": 0.54,
+      "d": 0.42,
+      "h": 0.44,
+      "planX": 588,
+      "planY": 327
+    },
+    {
+      "kind": "counter",
+      "id": "piece-13",
+      "roomId": "kitchen",
+      "rotation": 270,
+      "w": 2.72,
+      "d": 0.54,
+      "h": 0.9,
+      "variant": "red",
+      "planX": 603,
+      "planY": 690
+    },
+    {
+      "kind": "counter",
+      "id": "piece-14",
+      "roomId": "kitchen",
+      "rotation": 0,
+      "w": 1.01,
+      "d": 0.54,
+      "h": 0.9,
+      "variant": "red",
+      "planX": 524,
+      "planY": 578
+    },
+    {
+      "kind": "shower",
+      "id": "piece-15",
+      "roomId": "bath",
+      "rotation": 180,
+      "w": 1,
+      "d": 0.98,
+      "h": 2.12,
+      "variant": "handheld",
+      "planX": 56,
+      "planY": 779
+    },
+    {
+      "kind": "toilet",
+      "id": "piece-16",
+      "roomId": "bath",
+      "rotation": 0,
+      "w": 0.44,
+      "d": 0.62,
+      "planX": 121,
+      "planY": 714
+    },
+    {
+      "kind": "vanity",
+      "id": "piece-17",
+      "roomId": "bath",
+      "rotation": 180,
+      "w": 0.59,
+      "d": 0.41,
+      "h": 0.82,
+      "planX": 215,
+      "planY": 808
+    },
+    {
+      "id": "little-sofa",
+      "kind": "sofa",
+      "roomId": "living",
+      "planX": 179,
+      "planY": 627,
+      "w": 1.5,
+      "d": 0.8,
+      "h": 0.8,
+      "rotation": 180,
+      "variant": "mint"
+    },
+    {
+      "id": "corner-table",
+      "kind": "coffee-table",
+      "roomId": "living",
+      "planX": 55,
+      "planY": 625,
+      "w": 0.74,
+      "d": 0.74,
+      "h": 0.56,
+      "rotation": 0
+    }
+  ]
+}
