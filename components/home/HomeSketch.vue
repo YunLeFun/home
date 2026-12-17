@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { CustomFloorplanDocument, FurnitureKind, HomePoint } from '~/types'
 import type { Sketch } from '~/utils/sketch'
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { FURNITURE_KINDS } from '~/constants/furniture'
-import { bounds, changeRoom, collision, describeSketch, doorAt, fromPlan, newPiece, place, sizeOf, sketchError, toPlan } from '~/utils/sketch'
+import { bounds, canEditPlanInSketch, changeRoom, collision, describeSketch, doorAt, fromPlan, newPiece, place, sizeOf, sketchError, toPlan } from '~/utils/sketch'
 import { doorTitle, overlapsDoor, positionDoor, removeOpening, reviewChanges, slidingPanel } from '~/utils/sketch-review'
 import { compileCustomFloorplan } from '~/utils/floorplan'
 import { MAX_CUSTOM_FLOORPLANS, registerCustomFloorplan } from '~/utils/floorplan-registry'
@@ -12,7 +12,7 @@ const props = defineProps<{ plans: CustomFloorplanDocument[], active: string }>(
 const emit = defineEmits<{ apply: [id: string, name: string, receipt?: string] }>()
 const uid = () => 'draw-' + crypto.randomUUID().slice(0, 12)
 const blank = (): Sketch => ({ id: uid(), name: '我的小家', description: '', rooms: [], furniture: [], doors: [] })
-const choices = computed(() => props.plans.filter(p => p.sketch && !p.rooms.some(r => r.outline)))
+const choices = computed(() => props.plans.filter(canEditPlanInSketch))
 const storageKey = 'yun-home:drawing:v1:' + props.active
 const message = ref('')
 function initial() {
@@ -33,6 +33,91 @@ doc.value.doors.forEach((d, i) => { d.key ??= 'door-' + i })
 const archive = import.meta.client && location.hostname === '127.0.0.1' && !!document.querySelector('meta[name="home-local-review"]')
 const saving = ref(false)
 const numbered = ref(false)
+
+interface UnderlayImage {
+  url: string
+  naturalW: number
+  naturalH: number
+  widthCm: number
+  x: number
+  y: number
+  opacity: number
+  visible: boolean
+}
+const underlay = shallowRef<UnderlayImage | null>(null)
+const underlayInput = useTemplateRef<HTMLInputElement>('underlayInput')
+const underlayHeightCm = computed(() => underlay.value
+  ? Math.round(underlay.value.widthCm * (underlay.value.naturalH / Math.max(1, underlay.value.naturalW)))
+  : 0)
+
+function clearUnderlay() {
+  if (underlay.value?.url)
+    URL.revokeObjectURL(underlay.value.url)
+  underlay.value = null
+}
+
+onUnmounted(clearUnderlay)
+
+function triggerUnderlay() {
+  if (underlay.value) {
+    underlay.value = { ...underlay.value, visible: !underlay.value.visible }
+    return
+  }
+  underlayInput.value?.click()
+}
+
+function onUnderlayChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file)
+    return
+  if (!file.type.startsWith('image/')) {
+    message.value = '请选择 PNG / JPG / WebP 格式的户型底图'
+    return
+  }
+  const url = URL.createObjectURL(file)
+  const img = new Image()
+  img.onload = () => {
+    clearUnderlay()
+    const b = doc.value.rooms.length ? bounds(doc.value.rooms) : null
+    const widthCm = b ? Math.max(400, Math.min(1800, Math.round(b.width))) : 900
+    const cx = b ? b.x + b.width / 2 : 450
+    const cy = b ? b.y + b.height / 2 : 300
+    underlay.value = {
+      url,
+      naturalW: img.naturalWidth || 1000,
+      naturalH: img.naturalHeight || 750,
+      widthCm,
+      x: cx,
+      y: cy,
+      opacity: 0.42,
+      visible: true,
+    }
+    if (!b) {
+      const h = Math.round(widthCm * ((img.naturalHeight || 750) / Math.max(1, img.naturalWidth || 1000)))
+      board.value = { x: cx - widthCm / 2 - 80, y: cy - h / 2 - 80, width: widthCm + 160, height: h + 160 }
+    }
+    message.value = '已导入户型底图，可调透明度与底图总宽后对照描边'
+  }
+  img.onerror = () => {
+    URL.revokeObjectURL(url)
+    message.value = '无法读取该底图，请更换图片'
+  }
+  img.src = url
+}
+
+function updateUnderlay(patch: Partial<UnderlayImage>) {
+  if (underlay.value)
+    underlay.value = { ...underlay.value, ...patch }
+}
+
+function centerUnderlay() {
+  if (!underlay.value)
+    return
+  const b = doc.value.rooms.length ? bounds(doc.value.rooms) : { x: 0, y: 0, width: 900, height: 600 }
+  updateUnderlay({ x: b.x + b.width / 2, y: b.y + b.height / 2 })
+}
 const baseline = computed(() => {
   const plan = choices.value.find(p => p.id === (doc.value.sourceId ?? doc.value.id))
   return plan ? fromPlan(plan) : null
@@ -414,6 +499,8 @@ const tip = computed(() => ({
         <i :class="icon" />{{ label }}
       </button>
       <span />
+      <button type="button" :aria-pressed="Boolean(underlay?.visible)" title="导入户型底图用于临摹" @click="triggerUnderlay"><i class="i-carbon-image" />底图</button>
+      <input ref="underlayInput" type="file" class="sr-only" accept="image/*" aria-label="导入户型底图" @change="onUnderlayChange">
       <button type="button" :aria-pressed="numbered" title="显示校对编号" @click="numbered = !numbered"><i class="i-carbon-hashtag" />编号</button>
       <button type="button" :disabled="!history.length" title="撤销" aria-label="撤销" @click="step(true)"><i class="i-carbon-undo" /></button>
       <button type="button" :disabled="!future.length" title="重做" aria-label="重做" @click="step(false)"><i class="i-carbon-redo" /></button>
@@ -428,6 +515,17 @@ const tip = computed(() => ({
             </pattern>
           </defs>
           <rect x="-6000" y="-6000" width="12000" height="12000" fill="url(#sketch-grid)" />
+          <image
+            v-if="underlay && underlay.visible"
+            :href="underlay.url"
+            :x="underlay.x - underlay.widthCm / 2"
+            :y="underlay.y - underlayHeightCm / 2"
+            :width="underlay.widthCm"
+            :height="underlayHeightCm"
+            :opacity="underlay.opacity"
+            preserveAspectRatio="none"
+            pointer-events="none"
+          />
           <g v-for="r in doc.rooms" :key="r.id" :data-id="r.id">
             <rect
               :x="r.x" :y="r.y" :width="r.width" :height="r.height" :fill="r.tiled ? '#daf2ed' : '#fff4dc'" fill-opacity="0.87"
@@ -523,6 +621,26 @@ const tip = computed(() => ({
             </div>
           </template>
         </div>
+        <div v-if="underlay" class="underlay-box">
+          <div class="row">
+            <strong>临摹底图</strong>
+            <button type="button" class="soft" @click="underlayInput?.click()">换图</button>
+            <button type="button" @click="clearUnderlay">清除</button>
+          </div>
+          <label>透明度 {{ Math.round(underlay.opacity * 100) }}%
+            <input type="range" min="0.15" max="0.85" step="0.05" :value="underlay.opacity" @input="updateUnderlay({ opacity: ($event.target as HTMLInputElement).valueAsNumber })">
+          </label>
+          <div class="row">
+            <label>底图宽 cm<input type="number" min="200" max="2500" step="20" :value="underlay.widthCm" @change="updateUnderlay({ widthCm: Math.min(2500, Math.max(200, ($event.target as HTMLInputElement).valueAsNumber || 900)) })"></label>
+            <button type="button" class="soft" @click="centerUnderlay">居中</button>
+          </div>
+          <div class="row underlay-nudge">
+            <button type="button" class="soft" aria-label="底图左移" @click="updateUnderlay({ x: underlay.x - 20 })">←</button>
+            <button type="button" class="soft" aria-label="底图上移" @click="updateUnderlay({ y: underlay.y - 20 })">↑</button>
+            <button type="button" class="soft" aria-label="底图下移" @click="updateUnderlay({ y: underlay.y + 20 })">↓</button>
+            <button type="button" class="soft" aria-label="底图右移" @click="updateUnderlay({ x: underlay.x + 20 })">→</button>
+          </div>
+        </div>
         <div v-if="!door && mode === 'move' && doc.doors.length" class="door-list">
           <button v-for="(d, i) in doc.doors" :key="d.key" type="button" @click="selectDoor(i)">
             <b>{{ i + 1 }}</b>{{ doorTitle(doc, d) }}
@@ -537,7 +655,7 @@ const tip = computed(() => ({
       </aside>
     </div>
     <div class="drawing-foot">
-      <small role="status" :class="{ issue: issue && doc.rooms.length }">{{ message || issue || (door || room || piece || mode !== 'move' ? tip : archive ? '图纸与改动只存本机，保存后可用编号反馈' : exists ? '更新会重置 3D 摆放，另存为可保留原图' : '草稿留在本机，登录后保存的户型会同步') }}</small>
+      <small role="status" :class="{ issue: issue && doc.rooms.length }">{{ message || issue || (door || room || piece || mode !== 'move' ? tip : archive ? '图纸与改动只存本机，保存后可用编号反馈' : exists ? '更新会重置 3D 摆放，另存为可保留原图' : '草稿与户型仅保存在当前浏览器，暂不同步云端') }}</small>
       <button v-if="changes.length" type="button" class="soft" @click="finish('delta')">复制改动</button>
       <button v-else type="button" @click="finish('share')">复制描述</button>
       <button type="button" @click="finish('download')">下载图纸</button>
@@ -592,6 +710,10 @@ textarea { resize: vertical; min-height: 74px; }
 .panel .row > button { flex: 1; }
 .panel label.row { white-space: nowrap; }
 .panel button.danger { color: var(--tone-danger); }
+.underlay-box { display: grid; gap: 7px; padding: 10px; border-radius: 12px; background: var(--brand-glass-sunken); font-size: 12px; }
+.underlay-box strong { flex: 1; color: var(--brand-ink); }
+.underlay-box button { padding: 5px 8px; }
+.underlay-nudge button { flex: 1; }
 @media (max-width: 720px) {
   .door-list, .changes { grid-column: 1 / -1; }
   .door-list { grid-template-columns: 1fr 1fr; }

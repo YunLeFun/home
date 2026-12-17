@@ -2,14 +2,18 @@
 import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import HomeDeviceGlyph from './HomeDeviceGlyph.vue'
 import HomeFloorplanModal from './HomeFloorplanModal.vue'
+import HomeModelViewer from './HomeModelViewer.vue'
 import HomeRoomTabs from './HomeRoomTabs.vue'
+import { useLocalModels } from '~/composables/local-models'
 import type { DeviceTone } from '~/devices/types'
-import type { DeviceKind, FurnitureKind, HomeTemplateId, SurfaceTarget } from '~/types'
+import type { DeviceKind, FloorplanModalTab, FurnitureKind, HomeTemplateId, SurfaceTarget } from '~/types'
 import type { HomeResetScope } from '~/composables/home-editor'
 import type { DeviceVisual } from '~/utils/scene3d/devices'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
 import { FURNITURE_KINDS, PHOTO_LABELS } from '~/constants/furniture'
-import { isMemoryHome, listCustomFloorplans, listHomeTemplates } from '~/utils/floorplan-registry'
+import { exportHomeToFloorplanJson } from '~/utils/floorplan'
+import { getHomeTemplate, getScene3DTemplate, isMemoryHome, listCustomFloorplans, listHomeTemplates } from '~/utils/floorplan-registry'
+import { canEditPlanInSketch } from '~/utils/sketch'
 import { getDevicePlugin } from '~/devices/registry'
 import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
 import { getDeviceMotionSpeed, getDeviceTone, isDeviceRunning } from '~/utils/device'
@@ -21,11 +25,19 @@ interface Scene3dApi {
 }
 
 const editor = useHomeEditor()
-const drawings = computed(() => listCustomFloorplans().filter(item => item.plan.sketch).map(item => item.plan))
+const localModels = useLocalModels()
+const customFloorplans = computed(() => listCustomFloorplans())
+const activeLocalModel = computed(() => localModels.activeModel.value)
+const drawings = computed(() => customFloorplans.value.filter(item => item.plan.sketch).map(item => item.plan))
 const currentHome = computed(() => editor.state.value.templateId === 'my-home')
 const memories = computed(listHomeTemplates)
+const isCustomFloorplan = computed(() => customFloorplans.value.some(entry => entry.plan.id === editor.state.value.templateId))
+const canSketchCurrent = computed(() => {
+  const found = customFloorplans.value.find(entry => entry.plan.id === editor.state.value.templateId)
+  return found ? canEditPlanInSketch(found.plan) : false
+})
 const handDrawn = computed(() => isMemoryHome(editor.state.value.templateId) || drawings.value.some(p => p.id === editor.state.value.templateId))
-const browsing = computed(() =>  !editor.editMode.value && (currentHome.value || (handDrawn.value && !editor.placements.value.some(p => p.roomId))))
+const browsing = computed(() => Boolean(activeLocalModel.value) || (!editor.editMode.value && (currentHome.value || (handDrawn.value && !editor.placements.value.some(p => p.roomId)))))
 const strip = shallowRef<HTMLElement | null>(null)
 function revealDrawing() {
   const nav = strip.value
@@ -54,6 +66,21 @@ const { notice, showNotice } = useNotice()
 const ssoNotice = useState<string | null>('sso-notice', () => null)
 const overviewMode = shallowRef(false)
 const floorplanOpen = shallowRef(false)
+const floorplanTab = shallowRef<FloorplanModalTab>('ai')
+const floorplanDraftJson = shallowRef('')
+
+function openFloorplanModal(tab: FloorplanModalTab = 'ai', draftJson = '') {
+  floorplanTab.value = tab
+  floorplanDraftJson.value = draftJson
+  floorplanOpen.value = true
+}
+
+function openCurrentInAi() {
+  const template = getHomeTemplate(editor.state.value.templateId)
+  const scene3d = getScene3DTemplate(editor.state.value.templateId)
+  const doc = exportHomeToFloorplanJson(template, scene3d)
+  openFloorplanModal('ai', JSON.stringify(doc, null, 2))
+}
 
 const library = usePluginLibrary()
 // Uninstalled plugins keep their placement and state, but leave the home.
@@ -235,6 +262,7 @@ function saveLayout(name: string) {
 }
 
 function applyLayout(id: string) {
+  localModels.selectModel(null)
   const name = layoutName(id)
   if (editor.applyLayout(id)) {
     overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
@@ -254,9 +282,26 @@ function removeLayout(id: string) {
 }
 
 function changeTemplate(templateId: HomeTemplateId) {
+  localModels.selectModel(null)
   editor.changeTemplate(templateId)
   overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
   showNotice(`已切换到${editor.template.value.name}`)
+}
+
+function selectLocalModel(modelId: string) {
+  localModels.selectModel(modelId)
+  editor.editMode.value = false
+  editor.selectedDeviceId.value = null
+  editor.selectedFurnitureId.value = null
+  const model = localModels.models.value.find(item => item.id === modelId)
+  if (model)
+    showNotice(`已打开本机 3D 小家「${model.name}」`)
+}
+
+function handleRemovedLocalModel(modelId: string) {
+  if (localModels.activeModelId.value === modelId)
+    localModels.selectModel(null)
+  showNotice('已从本机移除 3D 模型')
 }
 
 const receipts = shallowRef<Record<string, string>>({})
@@ -274,6 +319,7 @@ async function copyReceipt() {
   catch { showNotice('请手动记下「' + label + '」') }
 }
 function applyCustomFloorplan(templateId: HomeTemplateId, name: string, receipt?: string) {
+  localModels.selectModel(null)
   editor.changeTemplate(templateId, true)
   overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
   if (receipt) {
@@ -349,6 +395,7 @@ function handleViewportResize() {
 }
 
 onMounted(() => {
+  void localModels.hydrate()
   try { receipts.value = JSON.parse(localStorage.getItem(receiptKey) ?? '{}') ?? {} }
   catch { receipts.value = {} }
   if (ssoNotice.value) {
@@ -366,12 +413,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="home-experience atlas" :class="{'with-hub':currentHome && !editor.editMode.value && scene3dReady}">
+  <div class="home-experience atlas" :class="{'with-hub': !activeLocalModel && currentHome && !editor.editMode.value && scene3dReady}">
     <div class="home-ambient" aria-hidden="true">
       <span /><span /><span />
     </div>
     <HomeTopbar
       :template-id="editor.state.value.templateId"
+      :active-model-id="localModels.activeModelId.value"
+      :custom-plans="customFloorplans"
+      :local-models="localModels.models.value"
       :sync-status="editor.syncStatus.value"
       :sync-enabled="editor.syncEnabled.value"
       :edit-mode="editor.editMode.value"
@@ -380,7 +430,8 @@ onUnmounted(() => {
       :layouts="editor.layouts.value"
       :active-layout-id="editor.activeLayoutId.value"
       @change-template="changeTemplate"
-      @open-floorplan="floorplanOpen = true"
+      @select-model="selectLocalModel"
+      @open-floorplan="openFloorplanModal('ai')"
       @toggle-edit="toggleEditMode"
       @undo="editor.undo"
       @redo="editor.redo"
@@ -392,74 +443,84 @@ onUnmounted(() => {
     />
 
     <main class="home-stage">
-      <div id="house-hub" />
-      <HomeRoomTabs
-:navigation-only="currentHome && !editor.editMode.value"
-        :class="{ 'has-light-controls': editor.state.value.templateId === 'my-home' && !editor.editMode.value }"
-        :hand-drawn="handDrawn"
-        :rooms="editor.template.value.rooms"
-        :placements="placements"
-        :active-room-id="editor.activeRoomId.value"
-        :overview="overviewMode"
-        @select-overview="selectOverview"
-        @select-room="selectRoom"
-      />
-
-      <div class="home-scene-stack" :data-mode="sceneRenderer.renderer.value">
-      <Transition name="poster">
-        <HomeScenePoster
-          v-if="showPoster"
-          :template="editor.template.value"
+      <ClientOnly v-if="activeLocalModel">
+        <HomeModelViewer
+          :model="activeLocalModel"
           :phase="phase"
-          :active-room-id="overviewMode ? null : editor.activeRoomId.value"
-          :fallback="sceneRenderer.resolved.value && !mount3d"
-          :can-retry="sceneRenderer.canRetry.value"
-          @retry="sceneRenderer.retry3d"
-        />
-      </Transition>
-      <ClientOnly>
-        <HomeScene3D
-          v-if="mount3d"
-          ref="scene3dRef"
-          :home="editor.home.value"
-          :hand-drawn="handDrawn"
-          :placements="placements"
-          :selected-device-id="editor.selectedDeviceId.value"
-          :selected-furniture-id="editor.editMode.value ? editor.selectedFurnitureId.value : null"
-          :active-room-id="editor.activeRoomId.value"
-          :overview-mode="overviewMode"
-          :active-devices="activeDevices"
-          :visuals="deviceVisuals"
-          :television="deviceStates.television.state.value"
-          :robot-progress="robot.visualProgress.value"
-          :robot-cleaning="robotState.status === 'cleaning'"
-          :edit-mode="editor.editMode.value"
-          :inset-right="editor.selectedDeviceId.value && !editor.editMode.value ? 380 : 0"
-          @select="selectDevice"
-          @room-select="selectRoom"
-          @place="placeDevice"
-          @nudge="editor.moveDeviceByKeyboard"
-          @rotate="editor.rotateDevice"
-          @remove="removeDevice"
-          @select-furniture="selectFurniture"
-          @move-furniture="moveFurniture"
-          @nudge-furniture="nudgeFurniture"
-          @rotate-furniture="rotateFurniture"
-          @remove-furniture="removeFurniture"
-          @add-furniture="addFurniture"
-          @reset="resetHome"
-          @ready="scene3dReady = true"
-          @television-pause="pauseTelevision"
-          @failed="handle3dFailed"
+          @open-manage="openFloorplanModal('model')"
+          @back-to-home="changeTemplate('my-home')"
         />
       </ClientOnly>
-      </div>
+      <template v-else>
+        <div id="house-hub" />
+        <HomeRoomTabs
+          :navigation-only="currentHome && !editor.editMode.value"
+          :class="{ 'has-light-controls': editor.state.value.templateId === 'my-home' && !editor.editMode.value }"
+          :hand-drawn="handDrawn"
+          :rooms="editor.template.value.rooms"
+          :placements="placements"
+          :active-room-id="editor.activeRoomId.value"
+          :overview="overviewMode"
+          @select-overview="selectOverview"
+          @select-room="selectRoom"
+        />
 
-      <Transition name="control-panel">
-        <div v-if="editor.selectedDeviceId.value && !editor.editMode.value" class="home-stage__control">
-          <HomeDeviceQuickControl :device-id="editor.selectedDeviceId.value" @close="editor.selectedDeviceId.value = null" />
+        <div class="home-scene-stack" :data-mode="sceneRenderer.renderer.value">
+          <Transition name="poster">
+            <HomeScenePoster
+              v-if="showPoster"
+              :template="editor.template.value"
+              :phase="phase"
+              :active-room-id="overviewMode ? null : editor.activeRoomId.value"
+              :fallback="sceneRenderer.resolved.value && !mount3d"
+              :can-retry="sceneRenderer.canRetry.value"
+              @retry="sceneRenderer.retry3d"
+            />
+          </Transition>
+          <ClientOnly>
+            <HomeScene3D
+              v-if="mount3d"
+              ref="scene3dRef"
+              :home="editor.home.value"
+              :hand-drawn="handDrawn"
+              :placements="placements"
+              :selected-device-id="editor.selectedDeviceId.value"
+              :selected-furniture-id="editor.editMode.value ? editor.selectedFurnitureId.value : null"
+              :active-room-id="editor.activeRoomId.value"
+              :overview-mode="overviewMode"
+              :active-devices="activeDevices"
+              :visuals="deviceVisuals"
+              :television="deviceStates.television.state.value"
+              :robot-progress="robot.visualProgress.value"
+              :robot-cleaning="robotState.status === 'cleaning'"
+              :edit-mode="editor.editMode.value"
+              :inset-right="editor.selectedDeviceId.value && !editor.editMode.value ? 380 : 0"
+              @select="selectDevice"
+              @room-select="selectRoom"
+              @place="placeDevice"
+              @nudge="editor.moveDeviceByKeyboard"
+              @rotate="editor.rotateDevice"
+              @remove="removeDevice"
+              @select-furniture="selectFurniture"
+              @move-furniture="moveFurniture"
+              @nudge-furniture="nudgeFurniture"
+              @rotate-furniture="rotateFurniture"
+              @remove-furniture="removeFurniture"
+              @add-furniture="addFurniture"
+              @reset="resetHome"
+              @ready="scene3dReady = true"
+              @television-pause="pauseTelevision"
+              @failed="handle3dFailed"
+            />
+          </ClientOnly>
         </div>
-      </Transition>
+
+        <Transition name="control-panel">
+          <div v-if="editor.selectedDeviceId.value && !editor.editMode.value" class="home-stage__control">
+            <HomeDeviceQuickControl :device-id="editor.selectedDeviceId.value" @close="editor.selectedDeviceId.value = null" />
+          </div>
+        </Transition>
+      </template>
 
       <Transition name="notice">
         <div v-if="notice" class="ui-notice home-notice" role="status">
@@ -470,16 +531,33 @@ onUnmounted(() => {
 
     <section v-if="browsing" class="drawing-strip">
       <div class="atlas-history"><i class="i-carbon-time" aria-hidden="true" />家的足迹</div><nav ref="strip" aria-label="我的图纸">
-        <button v-for="plan in memories" :key="plan.id" type="button" :aria-pressed="editor.state.value.templateId === plan.id" @click="changeTemplate(plan.id)">
+        <button v-for="plan in memories" :key="plan.id" type="button" :aria-pressed="!activeLocalModel && editor.state.value.templateId === plan.id" @click="changeTemplate(plan.id)">
           <svg :viewBox="'-6 -6 ' + (plan.width + 12) + ' ' + (plan.height + 12)" aria-hidden="true">
             <rect v-for="r in plan.rooms" :key="r.id" :x="r.x" :y="r.y" :width="r.width" :height="r.height" fill="currentColor" :fill-opacity="r.id.includes('bath') || r.id.includes('kitchen') ? .42 : .14" stroke="currentColor" stroke-width="11" />
           </svg>
           <span><strong>{{ plan.id === 'my-home' ? '05 · ' : '' }}{{ plan.name }}</strong><small v-if="plan.id === 'my-home'">两室一厅</small><small v-else>{{ plan.rooms.length }} 个房间 · {{ Number((plan.rooms.reduce((a, r) => a + r.height * r.width, 0) / 10000).toFixed(2)) }} m²</small></span>
         </button>
+        <button v-for="entry in customFloorplans" :key="entry.plan.id" type="button" :aria-pressed="!activeLocalModel && editor.state.value.templateId === entry.plan.id" @click="changeTemplate(entry.plan.id)">
+          <svg :viewBox="'-6 -6 ' + (entry.plan.width + 12) + ' ' + (entry.plan.height + 12)" aria-hidden="true">
+            <rect v-for="r in entry.plan.rooms" :key="r.id" :x="r.x" :y="r.y" :width="r.width" :height="r.height" fill="currentColor" :fill-opacity="r.tiled ? .42 : .14" stroke="currentColor" stroke-width="11" />
+          </svg>
+          <span><strong>{{ entry.plan.name }}</strong><small>本机 · {{ entry.plan.rooms.length }} 室</small></span>
+        </button>
+        <button v-for="model in localModels.models.value" :key="model.id" type="button" :aria-pressed="localModels.activeModelId.value === model.id" @click="selectLocalModel(model.id)">
+          <span class="i-carbon-cube strip-cube-icon" aria-hidden="true" />
+          <span><strong>{{ model.name }}</strong><small>本机 3D · {{ model.format.toUpperCase() }}</small></span>
+        </button>
       </nav>
-      <button v-if="receiptLabel" class="ui-btn" type="button" title="复制校对编号" @click="copyReceipt"><span class="i-carbon-copy" aria-hidden="true" />{{ receiptLabel }}</button>
-      <button v-if="!currentHome && !isMemoryHome(editor.state.value.templateId)" type="button" class="ui-btn" @click="floorplanOpen = true">改图纸</button>
-      <button type="button" class="ui-btn ui-btn--primary" @click="requestEditMode">{{ currentHome ? '编辑家园' : '安置设备' }}</button>
+      <template v-if="activeLocalModel">
+        <button type="button" class="ui-btn" @click="openFloorplanModal('model')">管理模型</button>
+        <button type="button" class="ui-btn ui-btn--primary" @click="openFloorplanModal('ai')">制作 / 上传</button>
+      </template>
+      <template v-else>
+        <button v-if="receiptLabel" class="ui-btn" type="button" title="复制校对编号" @click="copyReceipt"><span class="i-carbon-copy" aria-hidden="true" />{{ receiptLabel }}</button>
+        <button v-if="isCustomFloorplan" type="button" class="ui-btn" @click="openCurrentInAi">AI / JSON</button>
+        <button v-if="isCustomFloorplan && canSketchCurrent" type="button" class="ui-btn" @click="openFloorplanModal('sketch')">改图纸</button>
+        <button type="button" class="ui-btn ui-btn--primary" @click="requestEditMode">{{ currentHome ? '编辑家园' : '安置设备' }}</button>
+      </template>
     </section>
     <HomeDeviceTray
       v-else
@@ -514,9 +592,14 @@ onUnmounted(() => {
     <HomeFloorplanModal
       :open="floorplanOpen"
       :active-template-id="editor.state.value.templateId"
+      :active-model-id="localModels.activeModelId.value"
+      :initial-tab="floorplanTab"
+      :initial-draft-json="floorplanDraftJson"
       @close="floorplanOpen = false"
       @applied="applyCustomFloorplan"
       @removed="handleRemovedCustomFloorplan"
+      @select-model="selectLocalModel"
+      @removed-model="handleRemovedLocalModel"
     />
   </div>
 </template>
@@ -584,6 +667,7 @@ onUnmounted(() => {
 .drawing-strip nav button { flex: none; display: flex; align-items: center; gap: 10px; min-width: 160px; padding: 9px 12px; border: 1px solid var(--brand-line); border-radius: 14px; font: inherit; text-align: left; background: var(--brand-glass); color: var(--brand-ink); cursor: pointer; }
 .drawing-strip nav button[aria-pressed=true] { background: color-mix(in srgb, var(--brand-primary) 9%, var(--brand-glass)); border-color: var(--brand-primary); color: var(--brand-primary); }
 .drawing-strip svg { width: 36px; height: 45px; flex: none; }
+.drawing-strip .strip-cube-icon { width: 34px; height: 34px; display: grid; place-items: center; font-size: 24px; color: var(--brand-primary); flex: none; }
 .drawing-strip span { display: grid; gap: 4px; font-size: 13px; white-space: nowrap; }
 .drawing-strip strong { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
 .drawing-strip small { color: var(--brand-muted); }

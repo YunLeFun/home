@@ -2,11 +2,15 @@
 import { computed, onMounted } from 'vue'
 import { appName } from '~/constants'
 import { getHomeTemplate, listHomeTemplates } from '~/utils/floorplan-registry'
+import { isLocalModelId } from '~/utils/local-models'
 import HomeLayoutMenu from './HomeLayoutMenu.vue'
-import type { HomeSyncStatus, HomeTemplateId, SavedHomeLayout } from '~/types'
+import type { CompiledCustomFloorplan, HomeSyncStatus, HomeTemplateId, LocalModelMeta, SavedHomeLayout } from '~/types'
 
 const props = defineProps<{
   templateId: HomeTemplateId
+  activeModelId?: string | null
+  customPlans?: readonly CompiledCustomFloorplan[]
+  localModels?: readonly LocalModelMeta[]
   syncStatus: HomeSyncStatus
   syncEnabled: boolean
   editMode: boolean
@@ -18,6 +22,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   changeTemplate: [templateId: HomeTemplateId]
+  selectModel: [modelId: string]
   openFloorplan: []
   toggleEdit: []
   undo: []
@@ -30,12 +35,27 @@ const emit = defineEmits<{
 }>()
 
 const { session, pending, login, logout, refresh, ownerAccess } = useYunleSession()
-const templateOptions = computed(() => {
-  const homes = listHomeTemplates()
-  // Keep an explicitly opened drawing or saved layout identifiable.
-  return homes.some(home => home.id === props.templateId) ? homes : [...homes, getHomeTemplate(props.templateId)]
-})
+const curatedHomes = computed(() => listHomeTemplates())
+const customHomes = computed(() => props.customPlans ?? [])
+const modelHomes = computed(() => props.localModels ?? [])
+const myHomesCount = computed(() => customHomes.value.length + modelHomes.value.length)
+const selectedOption = computed(() => props.activeModelId || props.templateId)
+const showFallbackTemplate = computed(() => (
+  !props.activeModelId
+  && !curatedHomes.value.some(home => home.id === props.templateId)
+  && !customHomes.value.some(entry => entry.plan.id === props.templateId)
+))
+const fallbackTemplate = computed(() => getHomeTemplate(props.templateId))
+
+function onSelectHome(value: string) {
+  if (isLocalModelId(value))
+    emit('selectModel', value)
+  else
+    emit('changeTemplate', value as HomeTemplateId)
+}
 const syncLabel = computed(() => {
+  if (props.activeModelId || customHomes.value.some(entry => entry.plan.id === props.templateId))
+    return '仅存本机'
   if (!props.syncEnabled)
     return '本地家园'
   if (props.syncStatus === 'syncing')
@@ -68,17 +88,30 @@ onMounted(refresh)
       <label class="home-template-select">
         <span class="i-carbon-home-services" />
         <span class="sr-only">选择家园模板</span>
-        <select :value="templateId" @change="emit('changeTemplate', ($event.target as HTMLSelectElement).value as HomeTemplateId)">
-          <option v-for="template in templateOptions" :key="template.id" :value="template.id">
-            {{ template.name }}
-          </option>
+        <select :value="selectedOption" @change="onSelectHome(($event.target as HTMLSelectElement).value)">
+          <optgroup v-if="myHomesCount > 0" label="我的小家（仅本机）">
+            <option v-for="entry in customHomes" :key="entry.plan.id" :value="entry.plan.id">
+              户型 · {{ entry.plan.name }}
+            </option>
+            <option v-for="model in modelHomes" :key="model.id" :value="model.id">
+              3D · {{ model.name }}
+            </option>
+          </optgroup>
+          <optgroup label="示例与家的足迹">
+            <option v-for="template in curatedHomes" :key="template.id" :value="template.id">
+              {{ template.name }}
+            </option>
+            <option v-if="showFallbackTemplate" :value="fallbackTemplate.id">
+              {{ fallbackTemplate.name }}
+            </option>
+          </optgroup>
         </select>
         <span class="i-carbon-chevron-down" />
       </label>
-      <button class="ui-btn home-floorplan-btn" type="button" title="画户型、摆家具或导入户型图" @click="emit('openFloorplan')">
-        <span class="i-carbon-floorplan" /><span class="home-floorplan-btn__label">画户型</span>
+      <button class="ui-btn home-floorplan-btn" type="button" title="上传 3D 模型、AI 制作或手绘户型（仅存本机）" @click="emit('openFloorplan')">
+        <span class="i-carbon-floorplan" /><span class="home-floorplan-btn__label">制作小家</span><small v-if="myHomesCount" class="home-floorplan-btn__count">{{ myHomesCount }}</small>
       </button>
-      <div v-if="editMode" class="home-history">
+      <div v-if="editMode && !activeModelId" class="home-history">
         <button type="button" title="撤销" aria-label="撤销" :disabled="!canUndo" @click="emit('undo')">
           <span class="i-carbon-undo" />
         </button>
@@ -96,6 +129,7 @@ onMounted(refresh)
         <span class="i-carbon-store" /><span class="home-market-link__text">市场</span>
       </NuxtLink>
       <HomeLayoutMenu
+        v-if="!activeModelId"
         :layouts="layouts"
         :active-layout-id="activeLayoutId"
         @save="emit('saveLayout', $event)"
@@ -104,7 +138,7 @@ onMounted(refresh)
         @rename="(id, name) => emit('renameLayout', id, name)"
         @remove="emit('removeLayout', $event)"
       />
-      <button class="ui-btn ui-btn--primary home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
+      <button v-if="!activeModelId" class="ui-btn ui-btn--primary home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
         <span v-if="editMode" class="i-carbon-checkmark" />
         <span v-else class="i-carbon-edit" />
         {{ editMode ? '完成摆放' : '编辑家园' }}
@@ -147,6 +181,7 @@ onMounted(refresh)
 .home-template-select > span:last-child { font-size: 12px; pointer-events: none; }
 .home-floorplan-btn { color: var(--brand-primary); background: color-mix(in srgb, var(--brand-primary) 9%, var(--brand-glass)); }
 .home-floorplan-btn:hover { border-color: var(--brand-primary); }
+.home-floorplan-btn__count { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--brand-primary) 14%, transparent); font-size: 11px; line-height: 1.3; }
 .home-topbar__actions { display: flex; align-items: center; justify-self: end; gap: 10px; }
 .home-sync { margin-left: auto; margin-right: 6px; display: inline-flex; align-items: center; gap: 7px; color: var(--brand-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .home-sync__dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca49f; box-shadow: 0 0 0 4px rgba(105, 113, 109, 0.12); }

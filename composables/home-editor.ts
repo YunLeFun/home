@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, readonly, shallowRef, toRaw, watch } from 'vue'
-import { createHomeStateForTemplate, exportCustomFloorplans, getHomeTemplate, hydrateCustomFloorplans, replaceCustomFloorplans } from '~/utils/floorplan-registry'
+import { createHomeStateForTemplate, getHomeTemplate, hydrateCustomFloorplans } from '~/utils/floorplan-registry'
 import type { DeviceKind, DevicePlacement, FurnitureEdit, FurnitureKind, HomeSyncStatus, HomeTemplateId, SavedHomeLayout, SurfaceTarget, VirtualHomeState } from '~/types'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
 import { selectCloudSyncDirection } from '~/utils/cloud-sync'
@@ -11,9 +11,8 @@ const ACTIVE_ROOM_STORAGE_KEY = 'yun-home:active-room:v1'
 
 // Older homes acquire the new lamp on load. Respect a moved or removed nightstand
 // and give devices the user already placed first choice of the available space.
-function restoreHome(value: unknown, syncRemoteCustomPlans = false): VirtualHomeState {
-  if (syncRemoteCustomPlans && value && typeof value === 'object' && Array.isArray((value as Record<string, unknown>).customPlans))
-    replaceCustomFloorplans((value as Record<string, unknown>).customPlans, true)
+// Cloud sync for custom homes is intentionally disabled; custom plans stay local-only.
+function restoreHome(value: unknown): VirtualHomeState {
   const state = normalizeHomeState(value)
   if (state.templateId === 'cloud-apartment' || state.templateId === 'studio') {
     // Keep the previous scene recoverable without replacing named layouts.
@@ -112,10 +111,10 @@ export function useHomeEditor() {
       history.value = [...history.value.slice(-29), cloneState(state.value)]
       future.value = []
     }
-    const customPlans = exportCustomFloorplans()
+    const nextState = cloneState(next)
+    delete nextState.customPlans
     state.value = {
-      ...cloneState(next),
-      customPlans,
+      ...nextState,
       revision: state.value.revision + 1,
       changedAt: new Date().toISOString(),
     }
@@ -393,21 +392,19 @@ export function useHomeEditor() {
 
       if (direction === 'pull' && remote) {
         state.value = {
-          ...restoreHome(remote.state, true),
+          ...restoreHome(remote.state),
           changedAt: remote.changedAt,
         }
         if (!activeRoomId.value || !template.value.rooms.some(room => room.id === activeRoomId.value))
           activeRoomId.value = defaultRoomId(template.value)
       }
       else if (direction === 'push') {
-        const payload: VirtualHomeState = {
-          ...state.value,
-          customPlans: exportCustomFloorplans(),
-        }
+        const payload = cloneState(state.value)
+        delete payload.customPlans
         const winningRemote = await cloudSync.writeRecord(getRecordOptions(), payload, state.value.changedAt, remote)
         if (winningRemote && selectCloudSyncDirection(state.value.changedAt, winningRemote.changedAt) === 'pull') {
           state.value = {
-            ...restoreHome(winningRemote.state, true),
+            ...restoreHome(winningRemote.state),
             changedAt: winningRemote.changedAt,
           }
           if (!activeRoomId.value || !template.value.rooms.some(room => room.id === activeRoomId.value))

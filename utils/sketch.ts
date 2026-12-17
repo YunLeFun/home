@@ -16,6 +16,17 @@ export interface Sketch {
   sourceId?: string
 }
 
+export function canEditPlanInSketch(plan: CustomFloorplanDocument): boolean {
+  if (plan.rooms.some(room => Boolean(room.outline?.length)))
+    return false
+  for (const wall of plan.walls ?? []) {
+    const [a, b] = wall.points
+    if (!a || !b || wall.points.length !== 2 || (a.x !== b.x && a.y !== b.y))
+      return false
+  }
+  return true
+}
+
 export function fromPlan(plan: CustomFloorplanDocument): Sketch {
   const doors: Door[] = []
   for (const wall of plan.walls ?? []) {

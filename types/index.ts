@@ -1,4 +1,5 @@
 export * from './auth'
+export * from './custom-home'
 export * from './device'
 export * from './home'
 export * from './floorplan'

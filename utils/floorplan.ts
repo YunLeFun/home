@@ -6,6 +6,7 @@ import type {
   CustomFloorplanRoom,
   DeviceKind,
   DevicePlacement,
+  FloorplanAiPromptOptions,
   FloorplanCompileResult,
   FurnitureRotation,
   HomePoint,
@@ -314,6 +315,69 @@ function pickInitialPlacements(template: HomeTemplate, furniture: FurnitureSpec[
 }
 
 /**
+ * Extract a single JSON object string from raw text, a single fenced Markdown
+ * block, or prose wrapping one balanced JSON object. Multiple fenced blocks or
+ * multiple top-level objects are left untouched so callers reject ambiguity.
+ */
+export function extractJsonFromText(input: string): string {
+  const trimmed = input.trim()
+  if (!trimmed)
+    return ''
+
+  if (trimmed.includes('```')) {
+    const parts = trimmed.split('```')
+    if (parts.length !== 3)
+      return trimmed
+    const match = parts[1]?.match(/^(?:json\b)?[ \t]*\r?\n?([\s\S]+)$/i)
+    return match?.[1]?.trim() ?? trimmed
+  }
+
+  if (!trimmed.startsWith('{')) {
+    const segments: string[] = []
+    let depth = 0
+    let start = -1
+    let inString = false
+    let escaped = false
+    for (let index = 0; index < trimmed.length; index += 1) {
+      const char = trimmed[index]!
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        }
+        else if (char === '\\') {
+          escaped = true
+        }
+        else if (char === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (char === '"') {
+        if (depth > 0)
+          inString = true
+        continue
+      }
+      if (char === '{') {
+        if (depth === 0)
+          start = index
+        depth += 1
+      }
+      else if (char === '}' && depth > 0) {
+        depth -= 1
+        if (depth === 0 && start >= 0) {
+          segments.push(trimmed.slice(start, index + 1))
+          start = -1
+        }
+      }
+    }
+    if (depth === 0 && segments.length === 1)
+      return segments[0]!
+  }
+
+  return trimmed
+}
+
+/**
  * Validate and compile a declarative YunHome Floorplan JSON v1 document
  * (object or JSON string) into a runtime `HomeTemplate`, `Scene3DTemplate`,
  * and non-overlapping `DevicePlacement[]`.
@@ -324,12 +388,8 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
     const trimmed = input.trim()
     if (!trimmed)
       return { ok: false, errors: ['请先粘贴或输入户型 JSON 内容'] }
-    // Accept a single Markdown block from a chat reply. Ambiguous replies still
-    // go through strict JSON parsing rather than silently picking one plan.
-    const parts = trimmed.split('```')
-    const block = parts.length === 3 ? parts[1]?.match(/^(?:json)?[ \t]*\r?\n([\s\S]+)$/i) : null
     try {
-      raw = JSON.parse(block?.[1] ?? trimmed)
+      raw = JSON.parse(extractJsonFromText(trimmed))
     }
     catch (error) {
       return { ok: false, errors: [`JSON 语法有误：${error instanceof Error ? error.message : String(error)}`] }
@@ -822,12 +882,79 @@ export const SAMPLE_CUSTOM_FLOORPLANS: CustomFloorplanDocument[] = [
   },
 ]
 
-export const FLOORPLAN_AI_PROMPT = `请根据我提供的户型图或房间描述，生成一个符合 YunHome Floorplan JSON v1 规范的纯 JSON 对象（不要输出 Markdown 解释，只输出合法 JSON）：
+export function buildFloorplanAiPrompt(options: FloorplanAiPromptOptions = {}): string {
+  const sections: string[] = [
+    '请根据提供的户型需求或平面图，生成一个符合 YunHome Floorplan JSON v1 规范的纯 JSON 对象（只输出合法 JSON，不要附加任何解释或多余代码块）。',
+    '',
+    '规范要点：',
+    '1. 顶层必填：schemaVersion 固定为 1；id 为 2-48 位小写字母、数字和短横线（如 "sunny-two-bed"，禁止使用 cloud-apartment / studio / my-home / comfort-suite）；name 为 1-30 字中文名称；width 与 height 为全屋总宽与总深（单位：厘米 cm，范围 160-3000，常见住宅约 600-1300 cm）。',
+    '2. 坐标系：全屋左上角（西北角）为 (0, 0)，向右（东）x 增大，向下（南/镜头方向）y 增大。',
+    '3. rooms 数组（1-16 个）：每项 { id, name, shortName?, x, y, width, height, accent?: "warm" | "sky" | "clay", tiled?: boolean, outline?: [{x, y}...] }。单房间至少 60×60 cm 且须落在 (0..width, 0..height) 内；房间之间不要重叠，尽量边线对齐无缝拼接。厨卫/阳台设 tiled: true，阳台房间 id/name 含“阳台”或“balcony”会自动生成玻璃护栏。',
+    '4. walls、surfaces、robotRoutes 可省略，编译器会自动生成内外墙、门洞（拼接长度 ≥ 150 cm 自动开 84 cm 门）、可摆放平面与扫地机路线；如需精确门洞可显式传入 walls。',
+    `5. furniture 数组（可选）：每项 { id, kind, roomId, planX, planY, w?, d?, h?, y?, rotation?: 0|90|180|270, variant?, light?: boolean }。注意：planX / planY 单位是厘米（cm，相对全屋左上角的家具中心）；w / d / h 单位是米（m，如双人床 w: 1.8, d: 2.0）；rotation 0=朝南/镜头、90=朝东、180=朝北、270=朝西；确保家具外框留在所属房间内并在门前留出通道。`,
+    `   可用 kind（共 ${Object.keys(FURNITURE_KINDS).length} 种）：${Object.keys(FURNITURE_KINDS).join(', ')}。`,
+    '   可用 variant：arch, bush, tall, denim, bare, ink, mint, orange, navy, dual, plain, red, handheld, grey, fitted（如 window 用 arch，plant 用 bush/tall）。',
+    '',
+    '最小示例结构：',
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'sunny-home',
+      name: '向阳一居室',
+      width: 760,
+      height: 520,
+      defaultRoomId: 'living',
+      rooms: [
+        { id: 'living', name: '客厅', shortName: '客厅', x: 0, y: 0, width: 440, height: 520, accent: 'warm' },
+        { id: 'bedroom', name: '卧室', shortName: '卧室', x: 440, y: 0, width: 320, height: 520, accent: 'sky' },
+      ],
+      furniture: [
+        { id: 'sofa-1', kind: 'sofa', roomId: 'living', planX: 200, planY: 320, rotation: 0 },
+        { id: 'bed-1', kind: 'bed', roomId: 'bedroom', planX: 600, planY: 180, rotation: 0 },
+      ],
+    }, null, 2),
+  ]
 
-规范要点：
-1. schemaVersion 固定为 1；id 为 2-48 位小写字母、数字和短横线（如 "my-dream-flat"，不可用系统保留 id）；name 为户型中文名。
-2. width、height 为总宽高（单位：厘米 cm，范围 160-3000，北上南下、西左东右，常见住宅约 700~1200 cm）。
-3. rooms 数组包含 1-16 个房间：{ id, name, shortName?, x, y, width, height, accent?: "warm" | "sky" | "clay", tiled?: boolean, outline?: [{x, y}...] }。单房间至少 60×60 cm，房间尽量边线对齐、无缝拼接。
-4. walls、surfaces、robotRoutes 可省略，Yun Home 会自动推导门洞、外墙/切低墙/阳台护栏、可摆放表面与扫地机路线。
-5. furniture 为可选家具数组，每项为 { id, kind, roomId, planX, planY, w?, d?, h?, rotation?: 0|90|180|270, variant?: "arch"|"bush"|"tall"|"denim"|"bare"|"ink"|"mint"|"orange"|"navy"|"dual"|"plain"|"red"|"handheld"|"grey", light?: boolean }（planX/planY 为相对全屋左上角的厘米中心坐标；w/d/h 单位为米；rotation 0=朝南/镜头、90=朝东、180=朝北、270=朝西；coffee-table / desk / nightstand / dining-table / console / laundry 会自动带桌面）。
-   可用 kind（共 ${Object.keys(FURNITURE_KINDS).length} 种）：${Object.keys(FURNITURE_KINDS).join(', ')}。卫生间按原图布置洗手台 vanity、马桶 toilet 和独立淋浴房 shower，门前留出通道。`
+  if (options.hasReferenceImage) {
+    sections.push(
+      '',
+      '参考户型图识别要求：',
+      '- 请仔细阅读附带的户型平面图，还原各房间相对方位（上北下南左西右东）、大致长宽比例、门洞连通关系与阳台/厨卫位置。',
+      '- 根据图中的洁具与家具摆放 sofa、bed、dining-table、desk、wardrobe、counter、fridge、vanity、toilet、shower、window 等。',
+    )
+  }
+
+  if (options.basePlan) {
+    sections.push(
+      '',
+      '请基于以下现有户型 JSON 进行修改（保留合理结构并按需求调整坐标与家具）：',
+      JSON.stringify(options.basePlan, null, 2),
+    )
+  }
+
+  if (options.description?.trim()) {
+    sections.push(
+      '',
+      '用户户型需求：',
+      options.description.trim(),
+    )
+  }
+
+  if (options.previousErrors?.length) {
+    sections.push(
+      '',
+      '上一版生成的 JSON 存在以下校验错误，请逐条修正后重新输出完整合法的 JSON：',
+      ...options.previousErrors.map(error => `- ${error}`),
+    )
+    if (options.previousDraft?.trim()) {
+      sections.push(
+        '',
+        '上一版草稿：',
+        options.previousDraft.trim().slice(0, 6000),
+      )
+    }
+  }
+
+  return sections.join('\n')
+}
+
+export const FLOORPLAN_AI_PROMPT = buildFloorplanAiPrompt()
