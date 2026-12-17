@@ -130,3 +130,7 @@ pnpm deploy
 ### Xiaoyun model
 
 The [yun model directory](https://github.com/YunYouJun/yun/tree/main/models/xiaoyun) owns the model sources and release lock. Run `pnpm scene:assets` to prepare the verified GLB before invoking Nuxt or Vitest directly. The standard dev, test, build and generate scripts do this automatically. The file under public/scene is generated and read-only. Set `YUN_ASSET_CACHE` for a shared cache or `YUN_ASSET_CDN` for an HTTPS mirror. To adopt a new version, run yun’s `models/xiaoyun/sync.mjs` with this repository’s `scripts/xiaoyun` directory as the destination. Keep the lock and runner together.
+
+### Vehicle models
+
+Home owns the [yunbot 01](./models/vehicles/ninebot-fz3-110) authoring source and variant manifest. Run `pnpm vehicle:export <output-directory>` to generate standard and mobile GLBs for both configurations. The scene does not download them on startup.

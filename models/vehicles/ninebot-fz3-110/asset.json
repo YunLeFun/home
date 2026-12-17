@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "assets": [
+    {
+      "assetId": "yunbot-01-base-standard",
+      "variant": "base",
+      "detail": "standard",
+      "sha256": "be19d09e6d4cf5b2e5adb60be3553318c548de8064eb53c70f07c87795874e22",
+      "bytes": 2001848
+    },
+    {
+      "assetId": "yunbot-01-base-mobile",
+      "variant": "base",
+      "detail": "mobile",
+      "sha256": "29561866f87899fce3fb191514a84cf0581d65f585efd449141330b69f711f77",
+      "bytes": 503368
+    },
+    {
+      "assetId": "yunbot-01-custom-standard",
+      "variant": "custom",
+      "detail": "standard",
+      "sha256": "8c8070de6f06b3ab5a019aa49eb4e4f09cebd7c58a170eb0c8a6bcd3f9395a9f",
+      "bytes": 2786856
+    },
+    {
+      "assetId": "yunbot-01-custom-mobile",
+      "variant": "custom",
+      "detail": "mobile",
+      "sha256": "84180a4847f7102f17a3aaf7711deb3433694a42911f184dc4d498bf729f16ff",
+      "bytes": 787020
+    }
+  ]
+}
