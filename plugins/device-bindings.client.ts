@@ -7,7 +7,7 @@ export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDevice
   async setup() {
     const config = useRuntimeConfig()
     const cloudSync = useCloudSync()
-    const { session, refresh: refreshSession } = useYunleSession()
+    const { ownerAccess, session, refresh: refreshSession } = useYunleSession()
     const runtime = createDeviceBindingRuntime({
       storage: localStorage,
       securePage: location.protocol === 'https:',
@@ -17,11 +17,11 @@ export default defineNuxtPlugin<{ deviceBindings: ReturnType<typeof createDevice
       read: cloudSync.readRecord,
       write: cloudSync.writeRecord,
     })
-    const unwatch = watch(() => session.value?.user?.id ?? null, owner => runtime.setOwner(owner), { immediate: true })
+    const unwatch = watch(() => ownerAccess.value ? session.value?.user?.id ?? null : null, owner => runtime.setOwner(owner), { immediate: true })
     let restoring: Promise<void> | null = null
     async function restoreSession() {
       await refreshSession()
-      runtime.setOwner(session.value?.user?.id ?? null)
+      runtime.setOwner(ownerAccess.value ? session.value?.user?.id ?? null : null)
     }
     function restore() {
       restoring ??= restoreSession().catch(() => {

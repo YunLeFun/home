@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 const props = defineProps({
   local: Boolean,
+  bridge: Boolean,
   live: Boolean,
   lights: Boolean,
   phase: { type: String, default: null },
@@ -157,7 +158,7 @@ const night = computed(() => props.phase === 'night')
       </div>
     </div>
     <footer v-if="!local" class="ha-top">
-      <div class="hub-link"><span>模拟模式</span><span>真机控制仅限本机</span></div>
+      <div class="hub-link"><span>模拟模式</span><span>{{bridge ? '屋主登录后可连接 HA' : '真机控制仅限本机'}}</span></div>
     </footer>
     <footer v-else class="ha-top">
       <p v-if="notice" role="status">{{ notice }}</p>

@@ -67,7 +67,7 @@ Templates: `cloud-apartment`, `studio`, and `my-home` (云端小家), a real two
 
 ## YunLe OIDC Auth & Platform API
 
-Home uses top-level Authorization Code + S256 PKCE via `@yunlefun/sso` against the self-hosted OIDC issuer at `https://auth.yunle.fun`:
+Home uses top-level Authorization Code + S256 PKCE via `@yunlefun/auth` against the self-hosted OIDC issuer at `https://auth.yunle.fun`:
 
 - Login happens on `https://auth.yunle.fun` (phone, email, or password).
 - `home-web` exchanges the one-time authorization code at the OIDC token endpoint and calls `https://api.yunle.fun` with the Bearer Access Token for layout, device state, and HA binding synchronization.
@@ -77,9 +77,9 @@ Useful environment variables:
 
 ```bash
 NUXT_PUBLIC_SITE_ORIGIN=https://home.yunle.fun
-NUXT_PUBLIC_SSO_CLIENT_ID=home-web
-NUXT_PUBLIC_SSO_ORIGIN=https://auth.yunle.fun
-NUXT_PUBLIC_SSO_REDIRECT_URI=https://home.yunle.fun/
+NUXT_PUBLIC_AUTH_CLIENT_ID=home-web
+NUXT_PUBLIC_AUTH_ORIGIN=https://auth.yunle.fun
+NUXT_PUBLIC_AUTH_REDIRECT_URI=https://home.yunle.fun/auth/callback
 NUXT_PUBLIC_API_ORIGIN=https://api.yunle.fun
 NUXT_PUBLIC_DEVICE_SYNC_ENABLED=true
 NUXT_PUBLIC_HOME_SYNC_ENABLED=true
@@ -91,7 +91,7 @@ The air-conditioner panel can bind a virtual device to a Home Assistant `climate
 
 Device bindings are stored per authenticated user in `https://api.yunle.fun/v1/home/device-bindings` (PostgreSQL). Binding records contain `state: { binding: { provider, baseUrl, entityId } }`; unbinding writes a timestamped `state: { binding: null }` tombstone. Cached bindings are only pulled from the API, so an old browser cannot upload its cache to resurrect a removed binding.
 
-To connect, sign in to YunLe, open **空调控制 → 绑定真实设备**, enter the HA base address and a long-lived access token, test the connection, select an entity, and save. Use a dedicated non-administrator HA account. HTTPS Home pages require an HTTPS HA base URL with a valid certificate and reachable WSS endpoint. HTTP local development can use `http://localhost:8123`. A publicly reachable HA endpoint also enables control outside the home while this page is running. Proxy or tunnel authentication must allow the WebSocket handshake.
+To connect, sign in as the owner on the local panel, open **空调控制 → 绑定真实设备**, enter the HA base address and a long-lived access token, test the connection, select an entity, and save. Use a dedicated non-administrator HA account. HTTPS Home pages require an HTTPS HA base URL with a valid certificate and reachable WSS endpoint. HTTP local development can use `http://localhost:8123`. A publicly reachable HA endpoint also enables control outside the home while this page is running. Proxy or tunnel authentication must allow the WebSocket handshake.
 
 HA tokens are stored only in this browser's localStorage, isolated by YunLe user ID and normalized HA origin. They are never included in cloud records, Nuxt state/payloads, Worker requests, or logs. A different browser loads the binding and prompts for its own token. LocalStorage remains accessible to scripts on the same origin. Unbinding retains the host token for other devices; **删除此 HA 的本机令牌** removes it and disconnects all devices using that host on this browser. Revoking a token in HA requires entering a new token.
 
@@ -139,4 +139,8 @@ Home owns the [yunbot 01](./models/vehicles/ninebot-fz3-110) authoring source an
 
 Choose 云端小家 in the floor plan selector. The public static site supports a simulated device panel and eight lighting zones. Zone lighting only changes the model.
 
-For a local macOS Home Assistant instance installed with the repository scripts, run `pnpm generate` then `node scripts/local-home/serve.mjs --open`. This serves only the generated static directory on 127.0.0.1 (default port 41977, configurable with HOME_REVIEW_PORT). Enable HA 同步 for read-only status. The local adapter resolves supported device models from the local registry. Remembered authorization uses the macOS Keychain and this browser. Use 解除授权 before clearing browser data. Stop the server with Ctrl+C. Never expose this adapter through a public proxy.
+The static site uses the shared YunLe login SDK and exposes the simulation only. Real controls require the local service on this Mac. Create a private file at `~/.local/share/yun-home/credentials/home-owner.json` (mode 0600) containing `{"userId":"<immutable YunLe user ID>"}`. Use the verified account ID, never the nickname or login. A missing configuration disables access.
+
+Run `pnpm generate` then `node scripts/local-home/serve.mjs --open`. Owner login uses the registered https://home.yunle.fun/auth/callback and a fixed return to http://127.0.0.1:41977/. The one-use code travels in a fragment. The PKCE verifier and YunLe grant stay in the local process. A tab session expires after eight hours at the latest. Sign out using the avatar to invalidate that session and its HA controls. The local server checks the verified subject on each read and command. Commands also require a fresh account lookup.
+
+HA 同步 reads local status. 授权并记住 authorizes the supported devices together using the macOS Keychain. Use 解除授权 before clearing site data. Stop the service with Ctrl+C. Never proxy this adapter to a public network.

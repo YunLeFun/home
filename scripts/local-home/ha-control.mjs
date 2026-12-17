@@ -210,7 +210,11 @@ async function renew(s, client_id) {
     delete s.renewing
   }
 }
-export async function handleControl(req, res, addr) {
+export function closeControls(ownerId) {
+  for (const [id, entry] of sessions) if (entry.ownerId === ownerId) release(id)
+}
+
+export async function handleControl(req, res, addr, access) {
   const origin = 'http://' + addr,
     url = new URL(req.url, origin)
   const client_id = origin + '/',
@@ -225,7 +229,7 @@ export async function handleControl(req, res, addr) {
     const state = url.searchParams.get('state'),
       code = url.searchParams.get('code')
     const s = [...sessions.values()].find((s) => s.state && s.state === state && s.until > Date.now())
-    if (!s || !code) return json(403)
+    if (!s || !code || !(await access.authenticate(s.ownerId, true)) || s.state !== state) return json(403)
     delete s.state
     const token = await request('/auth/token', {
       method: 'POST',
@@ -253,6 +257,8 @@ export async function handleControl(req, res, addr) {
     req.headers['content-type'] !== 'application/json'
   )
     return json(403)
+  const ownerId = req.headers['x-home-session']
+  if (!(await access.authenticate(ownerId, url.pathname.endsWith('/send')))) return json(403)
   let raw = ''
   for await (const chunk of req) {
     raw += chunk
@@ -285,7 +291,7 @@ export async function handleControl(req, res, addr) {
     const store = vault(binding, addr),
       refresh = store.read()
     if (!refresh) return json(401)
-    const row = { binding, store, refresh, saved: true, until: Date.now() + 1800000 }
+    const row = { ownerId, binding, store, refresh, saved: true, until: Date.now() + 1800000 }
     await renew(row, client_id)
     if (store.read() !== refresh) return json(401)
     const id = nonce()
@@ -296,14 +302,14 @@ export async function handleControl(req, res, addr) {
     if (sessions.size >= 12) return json(429)
     const state = nonce(),
       id = nonce()
-    sessions.set(id, { state, binding: remember === true ? nonce() : null, until: Date.now() + 180000 })
+    sessions.set(id, { ownerId, state, binding: remember === true ? nonce() : null, until: Date.now() + 180000 })
     return json(200, {
       session: id,
       url: ha + '/auth/authorize?' + new URLSearchParams({ client_id, redirect_uri, state, response_type: 'code' }),
     })
   }
   const s = sessions.get(session)
-  if (!s || s.until < Date.now()) return json(401)
+  if (!s || s.ownerId !== ownerId || s.until < Date.now()) return json(401)
   if (operation === 'release') {
     release(session)
     return json(200)

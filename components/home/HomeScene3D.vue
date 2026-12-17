@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isLocalPanel, ownerHeaders } from '~/utils/local-account'
 import HaStatus from './HaStatus.vue'
 import HaQuick from './HaQuick.vue'
 import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
@@ -138,12 +139,12 @@ interface Snapshot {
   items: Record<string, Reading>
   actions?: Record<string, string[]>
 }
-const localBridge =
-  import.meta.client && location.hostname === '127.0.0.1' && !!document.querySelector('meta[name=local-home-bridge]')
+const { ownerAccess, refresh: refreshAccount } = useYunleSession()
+const localBridge = isLocalPanel()
 const linkOn = shallowRef(false),
   report = shallowRef<Snapshot | null>(null),
   failed = shallowRef(false)
-const live = computed(() => linkOn.value && props.home.template.id === 'my-home' && !props.editMode)
+const live = computed(() => ownerAccess.value && linkOn.value && props.home.template.id === 'my-home' && !props.editMode)
 const names: Record<string, string> = {
   'night-light': '主卧米家台灯',
   washer: '阳台洗烘机',
@@ -237,7 +238,7 @@ const controlSession = shallowRef(''),
   sending = shallowRef(false)
 const remoteOpen = shallowRef(false)
 function chooseRemote(k: string) {
-  if (!localBridge) {
+  if (!ownerAccess.value) {
     if (k === 'curtain') cycleCurtain()
     else if (k === 'washer') washerInfo.value?.showModal()
     else if (k === 'main' || k === 'second') emit('roomSelect', k === 'main' ? 'home-bedroom-a' : 'home-bedroom-b')
@@ -267,7 +268,7 @@ function remember(value: string) {
 }
 onMounted(() => {
   try {
-    if (!localBridge) return
+    if (!ownerAccess.value) return
     remembered.value = localStorage.getItem(rememberKey) || ''
     if (remembered.value && localStorage.getItem(rememberKey + '.paused') !== 'yes' && !location.search.includes('filming'))
       linkOn.value = true
@@ -276,7 +277,7 @@ onMounted(() => {
   }
 })
 function toggleHA() {
-  if (!localBridge) return
+  if (!ownerAccess.value) return
   linkOn.value = !linkOn.value
   try {
     localStorage.setItem(rememberKey + '.paused', linkOn.value ? 'no' : 'yes')
@@ -288,11 +289,12 @@ let rerun = () => {}
 async function api(op: string, data = {}) {
   const res = await fetch('/__home/control/' + op, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Home-Preview': 'control' },
+    headers: { ...ownerHeaders(), 'Content-Type': 'application/json', 'X-Home-Preview': 'control' },
     body: JSON.stringify({ session: controlSession.value, ...data }),
     signal: AbortSignal.timeout(12500),
     keepalive: op === 'release',
   })
+  if (res.status === 403) void refreshAccount()
   if (!res.ok) throw Error(String(res.status))
   return res.json()
 }
@@ -415,10 +417,11 @@ watch(live, (on, _, cleanup) => {
         failed.value = false
       } else {
         const response = await fetch('/__home/ha', {
-          headers: { 'X-Home-Preview': 'state' },
+          headers: { ...ownerHeaders(), 'X-Home-Preview': 'state' },
           signal: AbortSignal.timeout(4000),
           cache: 'no-store',
         })
+        if (response.status === 403) void refreshAccount()
         if (!response.ok) throw Error()
         const payload = await response.json()
         if (done || version !== generation) return
@@ -1080,7 +1083,7 @@ watch(phase, (value) => scene?.setPhase(value))
   >
     <Teleport v-if="ready && home.template.id === 'my-home' && !editMode" to="#house-hub">
       <HaStatus
-        :local="localBridge"
+        :local="ownerAccess" :bridge="localBridge"
         :live="live"
         :lights="lightingMenu"
         :phase="phase"

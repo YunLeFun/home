@@ -1,4 +1,5 @@
 import { computed, shallowRef } from 'vue'
+import { isLocalPanel, loginLocalOwner, restoreLocalOwner, logoutLocalOwner } from '~/utils/local-account'
 import type { YunleSession } from '~/types'
 import {
   buildHomeLogoutUrl,
@@ -11,8 +12,10 @@ import {
 
 export function useYunleSession() {
   const config = useRuntimeConfig()
+  const notice = useState<string | null>('sso-notice', () => null)
   const session = useState<YunleSession | null>('yunle-session', () => null)
-  const pending = shallowRef(false)
+  const pending = useState('yunle-session-pending', () => false)
+  const ownerAccess = computed(() => isLocalPanel() && session.value?.authenticated === true)
   const error = shallowRef<string | null>(null)
   const isAuthenticated = computed(() => session.value?.authenticated === true)
 
@@ -33,6 +36,11 @@ export function useYunleSession() {
     try {
       const settings = getOidcSettings()
       const guestSession = createGuestYunleSession(settings)
+      if (isLocalPanel()) {
+        const user = await restoreLocalOwner()
+        session.value = user ? { ...guestSession, reason: undefined, authenticated: true, user } : guestSession
+        return
+      }
       const oidcSession = await refreshHomeOidcSession(settings)
       if (oidcSession) {
         session.value = createYunleSessionFromOidc({
@@ -45,6 +53,11 @@ export function useYunleSession() {
       session.value = guestSession
     }
     catch (err) {
+      session.value = createGuestYunleSession(getOidcSettings())
+      if (isLocalPanel()) {
+        notice.value = '屋主验证未通过，请使用屋主账号重新登录。'
+        return
+      }
       const hasMessage = err && typeof err === 'object' && 'message' in err
       error.value = hasMessage ? String((err as { message?: unknown }).message) : 'Unable to load YunLe session'
     }
@@ -60,6 +73,10 @@ export function useYunleSession() {
     error.value = null
     try {
       const settings = getOidcSettings()
+      if (isLocalPanel()) {
+        await loginLocalOwner()
+        return
+      }
       const returnTo = typeof window !== 'undefined'
         ? `${window.location.pathname}${window.location.search}`
         : '/'
@@ -77,8 +94,13 @@ export function useYunleSession() {
     }
   }
 
-  function logout() {
+  async function logout() {
     const settings = getOidcSettings()
+    if (isLocalPanel()) {
+      session.value = createGuestYunleSession(settings)
+      await logoutLocalOwner()
+      return
+    }
     clearStoredHomeOidcSession()
     session.value = createGuestYunleSession(settings)
     if (typeof window !== 'undefined') {
@@ -95,6 +117,7 @@ export function useYunleSession() {
     pending,
     error,
     isAuthenticated,
+    ownerAccess,
     login,
     logout,
     refresh,

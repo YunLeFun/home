@@ -35,7 +35,7 @@ const ORIGINAL_AC_URL = 'https://ac.yunyoujun.cn/'
 const PREFS_STORAGE_KEY = 'yun-home:ac-ui-prefs'
 
 const device = useDeviceState('air-conditioner', props.deviceId)
-const { session } = useYunleSession()
+const { session, ownerAccess } = useYunleSession()
 const runtime = import.meta.client ? useNuxtApp().$deviceBindings : undefined
 const limits = device.capabilities
 const dialLimits = computed(() => capabilitiesToLimits(limits.value))
@@ -552,7 +552,7 @@ function toggleCoolingAssist() {
       @toggle-real-automation="toggleRealAutomation"
     />
 
-    <AcDeviceBinding :device-id="props.deviceId" />
+    <AcDeviceBinding v-if="ownerAccess" :device-id="props.deviceId" />
   </section>
 </template>
 

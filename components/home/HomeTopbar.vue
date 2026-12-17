@@ -29,7 +29,7 @@ const emit = defineEmits<{
   removeLayout: [id: string]
 }>()
 
-const { session, pending, login, refresh } = useYunleSession()
+const { session, pending, login, logout, refresh, ownerAccess } = useYunleSession()
 const templateOptions = computed(() => {
   const homes = listHomeTemplates()
   // Keep an explicitly opened drawing or saved layout identifiable.
@@ -111,15 +111,23 @@ onMounted(refresh)
       </button>
       <button
         v-if="!session?.authenticated"
-        class="home-avatar"
+        class="home-avatar account-login"
         :class="{ 'is-pending': pending }"
         type="button"
         :disabled="pending"
-        title="登录 YunLe"
-        aria-label="登录 YunLe"
+        title="登录云乐坊"
+        aria-label="登录云乐坊"
         @click="login"
-      >{{ userInitial }}</button>
-      <span v-else class="home-avatar" :title="session.user?.name || 'YunLe 用户'">{{ userInitial }}</span>
+      >登录</button>
+      <div v-else class="account-menu">
+        <button type="button" class="home-avatar" popovertarget="home-account" :aria-label="session.user?.name || '云乐坊账号'">{{ userInitial }}</button>
+        <section id="home-account" popover>
+          <strong>{{ session.user?.name || '云乐坊账号' }}</strong>
+          <small>{{ ownerAccess ? '屋主 · 本机控制' : '云乐坊账号' }}</small>
+          <a v-if="!ownerAccess" href="http://127.0.0.1:41977/" target="_blank" rel="noopener noreferrer">打开本机面板</a>
+          <button type="button" @click="logout">退出登录</button>
+        </section>
+      </div>
     </div>
   </header>
 </template>
@@ -195,4 +203,9 @@ onMounted(refresh)
   .home-floorplan-btn { padding-inline: 8px; }
   .home-template-select > span:first-child { display: none; }
 }
+.home-topbar .account-login {font-size:12px;white-space:nowrap;width:42px;border-radius:13px}
+#home-account {position:fixed;inset:60px 18px auto auto; margin:0; padding:16px;min-width:190px;background:var(--sheet,#fff);color:var(--text,#162844);border:1px solid var(--hair,#dce5ef);border-radius:16px;box-shadow:0 8px 35px #17294226}
+#home-account:popover-open {display:grid;gap:8px}
+#home-account small {color:var(--muted)}
+#home-account button,#home-account a {cursor:pointer;text-align:left;font:inherit;border:0;border-radius:10px;padding:9px;color:var(--accent);background:var(--tint)}
 </style>
