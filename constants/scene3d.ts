@@ -189,8 +189,8 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
       { id: 'home-kitchen-window', kind: 'window', variant: 'fitted', roomId: 'home-kitchen', x: myX(43), z: myZ(558), y: 0.95, w: 0.69, h: 1.22, rotation: 180 },
       { id: 'home-kitchen-fridge', kind: 'fridge', variant: 'fitted', roomId: 'home-kitchen', x: myX(194), z: myZ(529), w: 0.62, d: 0.56, h: 1.58, rotation: 180 },
       { id: 'home-kitchen-rack', kind: 'kitchen-rack', variant: 'tall', roomId: 'home-kitchen', x: myX(128), z: myZ(534), w: 0.66, d: 0.46, h: 1.64, rotation: 180 },
-      // Keep the kitchen entrance alongside the cart clear.
-      { id: 'home-kitchen-door', kind: 'sliding-door', variant: 'fitted', roomId: 'home-kitchen', x: myX(137), z: myZ(334), w: 0.74, d: 0.04, h: 2.1 },
+      // Closed against the east wall face at 226 cm, sliding west behind the cart.
+      { id: 'home-kitchen-door', kind: 'sliding-door', variant: 'fitted', roomId: 'home-kitchen', x: myX(196), z: myZ(334), w: 0.60, d: 0.04, h: 2.1 },
       { id: 'home-kitchen-stove-rack', kind: 'kitchen-rack', roomId: 'home-kitchen', x: myX(87), z: myZ(361) },
       { id: 'home-kitchen-cart', kind: 'utility-cart', roomId: 'home-kitchen', x: myX(141), z: myZ(366) },
       { id: 'home-balcony-laundry', kind: 'washer', roomId: 'home-balcony', x: myX(216), z: myZ(636), w: 0.6, d: 0.6, h: 0.85, rotation: 90 },

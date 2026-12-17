@@ -288,25 +288,62 @@ function cart({ box, round, ring, wire, glass }: Parts) {
     ring(0.179, y, 0, y > 0.3 ? 0.115 : 0.092, 0.006, steel).rotation.x = half
 }
 
-function glazing({ box, ring, round, glass }: Parts, door: boolean) {
-  const h = door ? 2.1 : 1.22
-  const w = door ? 0.74 : 0.69
-  box(0, h / 2, 0, w, h, 0.012, door ? glass : '#728b94')
+function slidingDoor(kit: Kit, track: Parts, { w = 0.6, h = 2.1 }: FurnitureSpec): BuiltFurniture {
+  // The rail stays fixed while the single glazed leaf slides along the kitchen side.
+  track.box(-w / 2, h - 0.025, 0, 2 * w, 0.05, 0.054, black)
+  track.box(-w / 2, 0.006, 0, 2 * w, 0.012, 0.045, steel)
+  // The receiving jamb remains clickable from the hall when the leaf is behind the wall.
+  track.box(w / 2 + 0.008, h / 2, -0.07, 0.02, h, 0.17, black)
+  track.finish()
+  const leaf = parts(kit)
+  const { box, ring } = leaf
+  const edge = w / 2 - 0.016
+  const bar = -w * 0.26
+  const pane = kit.material('#cee4e4', { transparent: true, opacity: 0.19, roughness: 0.13 })
+  pane.depthWrite = false
+  box(0, h / 2 - 0.015, 0, w - 0.06, h - 0.15, 0.008, pane)
+  for (const x of [-edge, edge])
+    box(x, h / 2, 0, 0.032, h - 0.08, 0.036, black)
+  for (const y of [0.04, h - 0.07])
+    box(0, y, 0, w, 0.052, 0.038, black)
+  // Viewed from the living room, the narrow pane is on the right.
+  box(bar, h / 2, 0, 0.016, h - 0.12, 0.021, black)
+  box(0, 0.96, 0, w - 0.06, 0.016, 0.022, black)
+  ring(bar + 0.05, 1.01, -0.018, 0.045, 0.006, black)
+  box(edge, 0.96, -0.02, 0.018, 0.25, 0.008, steel)
+  leaf.finish()
+  track.object.add(leaf.object)
+  let open = false
+  let progress = 0
+  return {
+    object: track.object,
+    door: {
+      toggle() { open = !open },
+      step(dt, reduced) {
+        const target = open ? 1 : 0
+        if (progress === target)
+          return false
+        progress = reduced ? target : THREE.MathUtils.clamp(progress + (open ? dt : -dt) / 0.45, 0, 1)
+        leaf.object.position.x = -w * THREE.MathUtils.smoothstep(progress, 0, 1)
+        return true
+      },
+    },
+  }
+}
+
+function kitchenWindow({ box, ring, round }: Parts) {
+  const h = 1.22
+  const w = 0.69
+  box(0, h / 2, 0, w, h, 0.012, '#728b94')
   for (const x of [-w / 2, 0, w / 2])
     box(x, h / 2, 0.012, 0.024, h, 0.027, black)
-  for (let i = 0; i <= (door ? 2 : 8); i++)
-    box(0, h * i / (door ? 2 : 8), 0.018, w, 0.016, 0.018, black)
-  if (door) {
-    ring(0, 1.124, 0.047, 0.064, 0.009, black)
-    box(0.31, 1.039, 0.054, 0.026, 0.24, 0.046, steel)
-  }
-  else {
-    ring(0.158, 1.024, 0.042, 0.118, 0.012, steel)
-    for (let i = 0; i < 3; i++)
-      box(0.158, 1.024, 0.048, 0.028, 0.21, 0.015, steel).rotation.z = i * Math.PI / 3
-    round(0.158, 1.024, 0.065, 0.034, 0.022, ivory).rotation.x = half
-    round(0.23, 0.109, 0.065, 0.038, 0.213, '#359865')
-  }
+  for (let i = 0; i <= 8; i++)
+    box(0, h * i / 8, 0.018, w, 0.016, 0.018, black)
+  ring(0.158, 1.024, 0.042, 0.118, 0.012, steel)
+  for (let i = 0; i < 3; i++)
+    box(0.158, 1.024, 0.048, 0.028, 0.21, 0.015, steel).rotation.z = i * Math.PI / 3
+  round(0.158, 1.024, 0.065, 0.034, 0.022, ivory).rotation.x = half
+  round(0.23, 0.109, 0.065, 0.038, 0.213, '#359865')
 }
 
 export function buildKitchenPiece(kit: Kit, spec: FurnitureSpec): BuiltFurniture | undefined {
@@ -318,8 +355,8 @@ export function buildKitchenPiece(kit: Kit, spec: FurnitureSpec): BuiltFurniture
     case 'fridge': fridge(p, spec.w); break
     case 'kitchen-rack': kitchenRack(p, spec.variant === 'tall', spec.w); break
     case 'utility-cart': cart(p); break
-    case 'sliding-door': glazing(p, true); break
-    case 'window': glazing(p, false); break
+    case 'sliding-door': return slidingDoor(kit, p, spec)
+    case 'window': kitchenWindow(p); break
     default: return
   }
   p.finish()

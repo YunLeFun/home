@@ -5,7 +5,7 @@ import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKi
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
 import type { Activity, loadResident } from './resident'
 import type { DeviceModel, DeviceVisual } from './devices'
-import type { PhaseTargets, SceneLamp } from './furniture'
+import type { BuiltFurniture, PhaseTargets, SceneLamp } from './furniture'
 import type { FurniturePose, FurnitureProblem, ResolvedHome } from './layout'
 import type { FloorBounds, Ray3, TabletopSpec, Vec3 } from './projection'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
@@ -206,6 +206,7 @@ export class HomeScene3D {
   private templateKit = new Kit()
   private furnitureRoot = new THREE.Group()
   private furnitureKit = new Kit()
+  private doors = new Map<string, NonNullable<BuiltFurniture['door']>>()
   private duvets = new Map<string, (amount: number) => void>()
   private furnitureObjects = new Map<string, THREE.Object3D>()
   private wallObjects = new Map<string, { object: THREE.Group, panel: WallPanel }>()
@@ -474,6 +475,7 @@ export class HomeScene3D {
     this.furnitureKit.dispose()
     this.furnitureKit = new Kit()
     this.furnitureObjects.clear()
+    this.doors.clear()
     this.duvets.clear()
     this.lamps = []
     this.ticks = []
@@ -510,6 +512,10 @@ export class HomeScene3D {
       built.object.userData.flat = item.kind === 'rug'
       this.furnitureRoot.add(built.object)
       this.furnitureObjects.set(item.id, built.object)
+      if (built.door) {
+        built.object.userData.doorId = item.id
+        this.doors.set(item.id, built.door)
+      }
       if (built.tuck)
         this.duvets.set(item.id, built.tuck)
       if (built.lamp)
@@ -1754,6 +1760,8 @@ export class HomeScene3D {
     const wallsChanged = this.updateWallVisibility()
     busy = this.stepPhase(now) || busy
     busy = this.stepDevices(dt, time) || busy
+    for (const door of this.doors.values())
+      busy = door.step(dt, this.options.reducedMotion) || busy
     const video = this.televisionTexture?.image as HTMLVideoElement | undefined
     busy = busy || Boolean(video && !video.requestVideoFrameCallback && !video.paused)
     const pulsing = this.editing && Boolean(this.drag ?? this.selected)
@@ -1801,14 +1809,19 @@ export class HomeScene3D {
     callback(anchors)
   }
 
+  toggleDoor(id: string) {
+    this.doors.get(id)?.toggle()
+    this.invalidate()
+  }
+
   /**
    * Find what lies under a point of the canvas.
    *
    * @param x - Canvas x in CSS pixels
    * @param y - Canvas y in CSS pixels
-   * @returns The device or movable piece of furniture under the point, and the room it falls in
+   * @returns The device, door or movable piece of furniture under the point, and the room it falls in
    */
-  pick(x: number, y: number): { deviceId: DeviceKind | null, furnitureId: string | null, roomId: string | null } {
+  pick(x: number, y: number): { doorId?: string, deviceId: DeviceKind | null, furnitureId: string | null, roomId: string | null } {
     const pointer = new THREE.Vector2(x / this.width * 2 - 1, -(y / this.height) * 2 + 1)
     this.raycaster.setFromCamera(pointer, this.camera)
     // Raycasting ignores visibility; skip devices hidden because they are not placed.
@@ -1818,7 +1831,7 @@ export class HomeScene3D {
       return { deviceId: null, furnitureId: null, roomId: null }
     const owner = (object: THREE.Object3D) => {
       let node: THREE.Object3D | null = object
-      while (node && !node.userData.deviceId && !node.userData.furnitureId)
+      while (node && !node.userData.deviceId && !node.userData.furnitureId && !node.userData.doorId)
         node = node.parent
       return node
     }
@@ -1835,6 +1848,7 @@ export class HomeScene3D {
         picked = this.furnitureObjects.get(near.id) ?? picked
     }
     return {
+      doorId: picked?.userData.doorId,
       deviceId: (picked?.userData.deviceId as DeviceKind | undefined) ?? null,
       furnitureId: (picked?.userData.furnitureId as string | undefined) ?? null,
       roomId: roomAt(this.template, first.point),

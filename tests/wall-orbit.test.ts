@@ -39,9 +39,9 @@ describe('camera-relative wall visibility', () => {
     expect(panelDistance(panel, 3, -2)).toBeCloseTo(Math.SQRT2)
   })
 
-  it('only cuts architectural openings with the wall', () => {
+  it('cuts windows with the wall and keeps the sliding door accessible', () => {
     expect(followsWall({ kind: 'window' })).toBe(true)
-    expect(followsWall({ kind: 'sliding-door', variant: 'fitted' })).toBe(true)
+    expect(followsWall({ kind: 'sliding-door', variant: 'fitted' })).toBe(false)
     expect(followsWall({ kind: 'shelf', variant: 'fitted' })).toBe(false)
     expect(followsWall({ kind: 'clock' })).toBe(false)
     expect(followsWall({ kind: 'moon-gate' })).toBe(false)

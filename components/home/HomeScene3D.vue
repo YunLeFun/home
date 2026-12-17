@@ -81,6 +81,7 @@ const ready = shallowRef(false)
 const hovered = shallowRef<DeviceKind | null>(null)
 const draggingId = shallowRef<DeviceKind | null>(null)
 const draggingFurniture = shallowRef<string | null>(null)
+const overDoor = shallowRef(false)
 const hoveredFurniture = shallowRef<string | null>(null)
 /** The open menu of the edit bar, and the reset waiting for a second click. */
 const barMenu = shallowRef<'catalogue' | 'reset' | null>(null)
@@ -281,6 +282,7 @@ function handlePointerMove(event: PointerEvent) {
     hovered.value = hit.deviceId
     scene.setSelection(props.selectedDeviceId, hit.deviceId)
   }
+  overDoor.value = !props.editMode && !!hit.doorId
   hoveredFurniture.value = props.editMode && !hit.deviceId ? hit.furnitureId : null
 }
 
@@ -331,7 +333,9 @@ function handlePointerUp(event: PointerEvent) {
   const hit = scene.pick(point.x, point.y)
   if (props.editMode && props.selectedFurnitureId)
     emit('selectFurniture', null)
-  if (hit.deviceId)
+  if (!props.editMode && hit.doorId)
+    scene.toggleDoor(hit.doorId)
+  else if (hit.deviceId)
     emit('select', hit.deviceId)
   else if (hit.roomId)
     emit('roomSelect', hit.roomId)
@@ -498,6 +502,7 @@ function handleHotspotKeydown(id: DeviceKind, event: KeyboardEvent) {
 defineExpose({ getWorldPoint, previewDrop, endDrag })
 
 function handlePointerLeave() {
+  overDoor.value = false
   if (hovered.value) {
     hovered.value = null
     scene?.setSelection(props.selectedDeviceId, null)
@@ -629,7 +634,7 @@ watch(phase, value => scene?.setPhase(value))
   <section
     ref="shell"
     class="home-scene3d home-sky"
-    :class="{ 'is-ready': ready, 'is-drawing': handDrawn, 'is-editing': editMode, 'is-dragging': draggingId || draggingFurniture, 'is-over-furniture': hoveredFurniture }"
+    :class="{ 'is-ready': ready, 'is-drawing': handDrawn, 'is-editing': editMode, 'is-dragging': draggingId || draggingFurniture, 'is-over-furniture': hoveredFurniture, 'is-over-door': overDoor && !editMode }"
     :data-phase="phase"
     aria-label="云之彼端 3D 家园"
   >
@@ -841,6 +846,7 @@ watch(phase, value => scene?.setPhase(value))
 .is-editing .home-scene3d__hotspot::before { top: -32px; left: -32px; width: 64px; height: 64px; }
 .is-dragging .home-scene3d__canvas,
 .is-dragging .home-scene3d__hotspot { cursor: grabbing; }
+.is-over-door .home-scene3d__canvas { cursor: pointer; }
 .is-over-furniture .home-scene3d__canvas { cursor: move; }
 
 /* A generous invisible hit target around the device. */

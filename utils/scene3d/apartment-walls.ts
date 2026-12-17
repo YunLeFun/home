@@ -38,7 +38,7 @@ export function wallIsVisible(key: string, visibility: WallVisibility) {
 }
 
 export function followsWall(item: Pick<FurnitureSpec, 'kind' | 'variant'>) {
-  return item.kind === 'window' || (item.kind === 'sliding-door' && item.variant === 'fitted')
+  return item.kind === 'window'
 }
 
 // Existing devices stay in the room even when their mounting surface is cut away.

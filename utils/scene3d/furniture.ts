@@ -28,6 +28,7 @@ export interface PhaseTargets {
 export interface BuiltFurniture {
   object: THREE.Object3D
   lamp?: SceneLamp
+  door?: { toggle: () => void, step: (dt: number, reduced: boolean) => boolean }
   tuck?: (amount: number) => void
   /** Ambient motion, called with seconds since start. */
   tick?: (time: number) => void
