@@ -190,7 +190,10 @@ function plant(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
   const bush = spec.variant === 'bush'
   const potHeight = tall ? 0.38 : 0.3
   const object = group(kit.mesh(kit.cylinder(0.17, 0.13, potHeight, 24), kit.material(PALETTE.pot, { roughness: 0.6 }), 0, potHeight / 2, 0))
-  object.add(kit.mesh(kit.cylinder(0.155, 0.155, 0.02, 20), kit.material('#8a6446', { roughness: 1 }), 0, potHeight - 0.01, 0, false))
+  // The pot is a capped cylinder. Raise the soil surface 4 mm to avoid z-fighting.
+  const soilHeight = 0.02
+  const soilY = potHeight + 0.004 - soilHeight / 2
+  object.add(kit.mesh(kit.cylinder(0.155, 0.155, soilHeight, 20), kit.material('#8a6446', { roughness: 1 }), 0, soilY, 0, false))
   const foliage = group()
   foliage.position.y = potHeight
   const colors: string[] = [PALETTE.leaf, PALETTE.leafDeep, PALETTE.leafLight]
@@ -211,7 +214,10 @@ function plant(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
       pivot.rotation.set(Math.sin(angle) * 0.55, angle, Math.cos(angle) * 0.55)
       foliage.add(pivot)
     }
-    foliage.add(kit.mesh(kit.sphere(0.08, 14, 10), kit.material(PALETTE.leafLight, { roughness: 0.85 }), 0, tall ? 0.48 : 0.34, 0))
+    const tipHeight = tall ? 0.48 : 0.34
+    const tip = kit.mesh(kit.sphere(0.08, 14, 10), kit.material(PALETTE.leafLight, { roughness: 0.85 }), 0, tipHeight / 2, 0)
+    tip.scale.set(0.72, tipHeight / 0.16, 0.38)
+    foliage.add(tip)
   }
   object.add(foliage)
   const phase = spec.x * 1.7
