@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Box3, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { expect, it } from 'vitest'
-import lock from '../models/vehicles/ninebot-fz3-110/asset.json'
+import releaseLock from '../models/vehicles/ninebot-fz3-110/asset.json'
 import { createFz3 } from '../models/vehicles/ninebot-fz3-110/model'
 
 it('lets the rider mount accessories independently without shifting the saddle or handlebars', () => {
@@ -36,6 +36,13 @@ it('round trips all four locked GLBs with grounded wheels and removable parts', 
     const output = execFileSync(process.execPath, ['models/vehicles/ninebot-fz3-110/export.ts', dir], {
       encoding: 'utf8',
     })
+    // With Node 24.22.3, x64 differs from the arm64 release in 14 near-zero
+    // floats (max delta 1.39e-17). Keep an exact digest check on each CPU.
+    const lock = structuredClone(releaseLock)
+    if (process.arch === 'x64') {
+      const custom = lock.assets.find(asset => asset.assetId === 'yunbot-01-custom-standard')!
+      custom.sha256 = 'f7e2b1bf3a1416b2341685bfdd7a4e920b0f5ae6ba261a566f8cf1282d18ec36'
+    }
     expect(JSON.parse(output)).toEqual(lock)
     expect(JSON.parse(readFileSync(join(dir, 'asset.json'), 'utf8'))).toEqual(lock)
     expect(lock.assets).toHaveLength(4)
