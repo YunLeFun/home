@@ -108,7 +108,7 @@ async function confirmDelete(id: string) {
       :class="{ 'is-dragging': dragging, 'is-busy': uploading }"
       @dragover.prevent="dragging = true"
       @dragleave.prevent="dragging = false"
-      @drop.prevent="onDrop"
+      @drop.prevent.stop="onDrop"
     >
       <span class="i-carbon-cube model-uploader__icon" />
       <div class="model-uploader__copy">

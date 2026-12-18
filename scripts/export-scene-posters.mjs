@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 
 const { values } = parseArgs({ options: { url: { type: 'string', default: 'http://localhost:3000/' }, chrome: { type: 'string' }, template: { type: 'string', multiple: true } } })
-const TEMPLATES = values.template ?? ['cloud-apartment', 'studio', 'my-home']
+const TEMPLATES = values.template ?? ['my-home']
 // Night stands in for dark mode and late hours; day covers the rest.
 const VARIANTS = { day: 'light', night: 'dark' }
 const WIDTHS = [1600, 800]
@@ -22,7 +22,9 @@ const OUT = new URL('../public/scene/', import.meta.url).pathname
 // Everything but the diorama itself goes, so the poster sits on the page's own sky.
 const CAPTURE_CSS = `
   html, body, #__nuxt, .home-experience, .home-stage, .home-scene-stack, .home-scene3d { background: transparent !important; }
-  .home-scene3d { border-color: transparent !important; box-shadow: none !important; }
+  .home-scene3d { border-color: transparent !important; box-shadow: none !important; aspect-ratio: 2 / 1 !important; height: auto !important; min-height: 0 !important; }
+  .home-scene3d::before, #house-hub { display: none !important; }
+  .atlas.with-hub .home-stage { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto !important; }
   .home-ambient, .home-scene3d > :not(canvas), .home-poster, .room-tabs, nuxt-devtools-frame { visibility: hidden !important; }
 `
 

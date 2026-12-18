@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import HomeDeviceGlyph from './HomeDeviceGlyph.vue'
-import HomeFloorplanModal from './HomeFloorplanModal.vue'
-import HomeModelViewer from './HomeModelViewer.vue'
 import HomeRoomTabs from './HomeRoomTabs.vue'
 import { useLocalModels } from '~/composables/local-models'
 import type { DeviceTone } from '~/devices/types'
@@ -23,6 +21,9 @@ interface Scene3dApi {
   previewDrop: (deviceId: DeviceKind, clientX: number, clientY: number) => void
   endDrag: () => void
 }
+
+const HomeFloorplanModal = defineAsyncComponent(() => import('./HomeFloorplanModal.vue'))
+const HomeModelViewer = defineAsyncComponent(() => import('./HomeModelViewer.vue'))
 
 const editor = useHomeEditor()
 const localModels = useLocalModels()
@@ -65,11 +66,13 @@ const trayDrag = shallowRef<{ deviceId: DeviceKind; x: number; y: number } | nul
 const { notice, showNotice } = useNotice()
 const ssoNotice = useState<string | null>('sso-notice', () => null)
 const overviewMode = shallowRef(false)
+const floorplanMounted = shallowRef(false)
 const floorplanOpen = shallowRef(false)
 const floorplanTab = shallowRef<FloorplanModalTab>('ai')
 const floorplanDraftJson = shallowRef('')
 
 function openFloorplanModal(tab: FloorplanModalTab = 'ai', draftJson = '') {
+  floorplanMounted.value = true
   floorplanTab.value = tab
   floorplanDraftJson.value = draftJson
   floorplanOpen.value = true
@@ -384,8 +387,8 @@ function handle3dFailed() {
   scene3dReady.value = false
 }
 
-watch(mount3d, (mounted) => {
-  if (!mounted)
+watch([mount3d, activeLocalModel], ([mounted, local]) => {
+  if (!mounted || local)
     scene3dReady.value = false
 })
 
@@ -590,6 +593,7 @@ onUnmounted(() => {
     </div>
 
     <HomeFloorplanModal
+      v-if="floorplanMounted"
       :open="floorplanOpen"
       :active-template-id="editor.state.value.templateId"
       :active-model-id="localModels.activeModelId.value"

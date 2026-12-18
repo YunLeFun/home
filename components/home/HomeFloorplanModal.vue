@@ -52,7 +52,7 @@ watch(() => props.open, (isOpen) => {
     sketchTargetId.value = props.activeTemplateId
     pendingModelFile.value = null
   }
-})
+}, { immediate: true })
 
 onUnmounted(() => {
   if (typeof window !== 'undefined')

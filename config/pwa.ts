@@ -36,7 +36,7 @@ export const pwa = {
     ],
   },
   generateSW: {
-    globPatterns: ['**/*.{js,css,html,txt,png,ico,svg}', 'scene/*.webp'],
+    globPatterns: ['**/*.{js,css,html,txt,png,ico,svg}', 'scene/my-home-*.webp'],
     // Nuxt rewrites HTML to route URLs. The host serves these only as fallback files.
     globIgnores: ['200.html', '404.html'],
     navigateFallback: null,

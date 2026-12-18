@@ -14,7 +14,10 @@ export interface LocalModelScene3DOptions {
 
 const TARGET_SPAN = 6
 
-function disposeObjectTree(root: THREE.Object3D): void {
+function disposeObjectTree(
+  root: THREE.Object3D,
+  exclude?: { materials?: ReadonlySet<THREE.Material>, textures?: ReadonlySet<THREE.Texture> },
+): void {
   const geometries = new Set<THREE.BufferGeometry>()
   const materials = new Set<THREE.Material>()
   const textures = new Set<THREE.Texture>()
@@ -26,9 +29,10 @@ function disposeObjectTree(root: THREE.Object3D): void {
       for (const material of list) {
         if (!material)
           continue
-        materials.add(material)
+        if (!exclude?.materials?.has(material))
+          materials.add(material)
         for (const value of Object.values(material)) {
-          if (value instanceof THREE.Texture)
+          if (value instanceof THREE.Texture && !exclude?.textures?.has(value))
             textures.add(value)
         }
       }
@@ -145,9 +149,16 @@ export class LocalModelScene3D {
     this.setPhase('day')
   }
 
-  private buildPlinth(spanX: number, spanZ: number): void {
-    disposeObjectTree(this.plinthGroup)
+  private clearPlinth(): void {
+    disposeObjectTree(this.plinthGroup, {
+      materials: new Set<THREE.Material>([this.plinthMaterial, this.plinthEdgeMaterial]),
+      textures: new Set<THREE.Texture>([this.shadowTexture]),
+    })
     this.plinthGroup.clear()
+  }
+
+  private buildPlinth(spanX: number, spanZ: number): void {
+    this.clearPlinth()
     const w = Math.max(4.4, spanX + 0.9)
     const d = Math.max(4.4, spanZ + 0.9)
 
@@ -399,7 +410,7 @@ export class LocalModelScene3D {
       this.rafId = null
     }
     this.clearModel()
-    disposeObjectTree(this.plinthGroup)
+    this.clearPlinth()
     this.plinthMaterial.dispose()
     this.plinthEdgeMaterial.dispose()
     this.shadowTexture.dispose()

@@ -63,7 +63,7 @@ The home is a 3D diorama (`components/home/HomeScene3D.vue`, `utils/scene3d/`, t
 - The 3D television uses the same video source and playback controls as the device detail page. The default source is the [MDN flower video](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4). Custom video hosts must allow cross-origin access for the scene to display their frames.
 - Layout and device snapshots carry an ISO `changedAt` timestamp. Login, reconnect, focus, and online events compare local and cloud timestamps; the newer snapshot wins and is synchronized back using last-write-wins semantics.
 
-Templates: `cloud-apartment`, `studio`, and `my-home` (云端小家), a real two-bedroom flat whose six rooms are unrolled west to east along the back wall at about three quarters of their true widths. Users can also import custom `layout: 'plan'` homes via YunHome Floorplan JSON v1 (`docs/floorplan-spec.md`).
+Curated footprint homes include `01 · 北京 · 折叠燕子窝`, `02 · 通州 · 独立大开间`, `03 · 杭州 · 阴森天鹅堡`, `04 · 广州 · 商场藏身处`, and the default `05 · 广州 · 自己的小家` (`my-home`), a real two-bedroom flat whose six rooms are unrolled west to east along the back wall at about three quarters of their true widths (legacy `cloud-apartment` and `studio` templates remain supported for saved layouts). Users can also create local-only homes via YunHome Floorplan JSON v1 (`docs/floorplan-spec.md`), AI floorplan generation & JSON editing, 2D sketching with a trace underlay, or by uploading `.glb`/`.gltf` 3D models stored in browser IndexedDB without cloud sync.
 
 ## YunLe OIDC Auth & Platform API
 
@@ -137,7 +137,7 @@ Home owns the [yunbot 01](./models/vehicles/ninebot-fz3-110) authoring source an
 
 ### Local 3D home dashboard
 
-Choose 云端小家 in the floor plan selector. The public static site supports a simulated device panel and eight lighting zones. Zone lighting only changes the model.
+Choose `05 · 广州 · 自己的小家` (`my-home`) in the floor plan selector. The public static site supports a simulated device panel and eight lighting zones. Zone lighting only changes the model.
 
 The static site uses the shared YunLe login SDK and exposes the simulation only. Real controls require the local service on this Mac. Create a private file at `~/.local/share/yun-home/credentials/home-owner.json` (mode 0600) containing `{"userId":"<immutable YunLe user ID>"}`. Use the verified account ID, never the nickname or login. A missing configuration disables access.
 
