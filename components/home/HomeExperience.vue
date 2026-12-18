@@ -535,7 +535,7 @@ onUnmounted(() => {
           <svg :viewBox="'-6 -6 ' + (plan.width + 12) + ' ' + (plan.height + 12)" aria-hidden="true">
             <rect v-for="r in plan.rooms" :key="r.id" :x="r.x" :y="r.y" :width="r.width" :height="r.height" fill="currentColor" :fill-opacity="r.id.includes('bath') || r.id.includes('kitchen') ? .42 : .14" stroke="currentColor" stroke-width="11" />
           </svg>
-          <span><strong>{{ plan.id === 'my-home' ? '05 · ' : '' }}{{ plan.name }}</strong><small v-if="plan.id === 'my-home'">两室一厅</small><small v-else>{{ plan.rooms.length }} 个房间 · {{ Number((plan.rooms.reduce((a, r) => a + r.height * r.width, 0) / 10000).toFixed(2)) }} m²</small></span>
+          <span><strong>{{ plan.name }}</strong><small v-if="plan.id === 'my-home'">两室一厅</small><small v-else>{{ plan.rooms.length }} 个房间 · {{ Number((plan.rooms.reduce((a, r) => a + r.height * r.width, 0) / 10000).toFixed(2)) }} m²</small></span>
         </button>
         <button v-for="entry in customFloorplans" :key="entry.plan.id" type="button" :aria-pressed="!activeLocalModel && editor.state.value.templateId === entry.plan.id" @click="changeTemplate(entry.plan.id)">
           <svg :viewBox="'-6 -6 ' + (entry.plan.width + 12) + ' ' + (entry.plan.height + 12)" aria-hidden="true">

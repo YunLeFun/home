@@ -187,7 +187,7 @@ function toggleLighting() {
       <p>{{ error }}</p>
       <div class="home-model-viewer__overlay-actions">
         <button type="button" class="ui-btn ui-btn--sm ui-btn--primary" @click="loadActiveModel">重试加载</button>
-        <button type="button" class="ui-btn ui-btn--sm" @click="emit('backToHome')">返回云端小家</button>
+        <button type="button" class="ui-btn ui-btn--sm" @click="emit('backToHome')">返回自己的小家</button>
       </div>
     </div>
 

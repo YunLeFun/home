@@ -175,7 +175,7 @@ onMounted(refresh)
 .home-brand strong { font-size: 17px; letter-spacing: -0.02em; }
 .home-brand small { color: var(--brand-muted); font-size: 10px; }
 .home-topbar__templates { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 22px; border-left: 1px solid var(--brand-line-strong); }
-.home-template-select { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; width: 172px; min-height: 38px; padding: 0 12px; border: 1px solid var(--brand-outline); border-radius: 14px; background: var(--brand-glass); box-shadow: var(--shadow-sm), inset 0 1px 0 var(--brand-highlight); color: var(--brand-muted); backdrop-filter: blur(14px); transition: box-shadow var(--dur-2) ease, transform var(--dur-3) var(--ease-spring); }
+.home-template-select { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; width: 210px; max-width: 100%; min-height: 38px; padding: 0 12px; border: 1px solid var(--brand-outline); border-radius: 14px; background: var(--brand-glass); box-shadow: var(--shadow-sm), inset 0 1px 0 var(--brand-highlight); color: var(--brand-muted); backdrop-filter: blur(14px); transition: box-shadow var(--dur-2) ease, transform var(--dur-3) var(--ease-spring); }
 .home-template-select:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .home-template-select select { min-width: 0; width: 100%; border: 0; outline: 0; appearance: none; background: transparent; color: var(--brand-ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .home-template-select > span:last-child { font-size: 12px; pointer-events: none; }

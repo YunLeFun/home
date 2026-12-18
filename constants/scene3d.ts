@@ -64,7 +64,7 @@ export interface Scene3DTemplate {
   roomViews?: Record<string, { yaw: number, pitch: number, height: number, margin: number }>
 }
 
-// 云端小家 is a floor plan of 1060 × 723 cm.
+// 05 · 广州 · 自己的小家 (my-home) is a floor plan of 1060 × 723 cm.
 const myX = (x: number) => planX(x, 1060)
 const myZ = (y: number) => planZ(y, 723)
 const DEGREE = Math.PI / 180

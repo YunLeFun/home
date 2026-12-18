@@ -105,7 +105,7 @@ export const HOME_TEMPLATES: Record<BuiltInHomeTemplateId, HomeTemplate> = {
   },
   'my-home': {
     id: 'my-home',
-    name: '云端小家',
+    name: '05 · 广州 · 自己的小家',
     description: '照着真实户型搭的两室一厅：卫生间、厨房、阳台、客厅和两间卧室',
     // A floor plan in centimetres, north up, from the real home's dimension chains.
     // The north-west corner above the bathroom is outside the home; bedroom B's
