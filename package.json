@@ -28,6 +28,7 @@
     "postinstall": "nuxt prepare",
     "generate": "pnpm scene:assets && nuxt generate",
     "scene:posters": "node scripts/export-scene-posters.mjs",
+    "scene:og": "node scripts/export-og-image.mjs",
     "vehicle:export": "node models/vehicles/ninebot-fz3-110/export.ts",
     "scene:assets": "node scripts/xiaoyun/fetch.mjs public/scene --shared"
   },
