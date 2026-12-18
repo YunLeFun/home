@@ -227,6 +227,7 @@ import Testing
   server.entity = lamp("off")
   server.confirmCommands = false
   let controller = server.controller()
+  defer { controller.disconnect() }
   try await controller.connect(to: HAEndpoint("http://localhost:8123"), token: "test")
   #expect(controller.entities.isEmpty)
   #expect(controller.switchPower[id] == false)
@@ -235,9 +236,9 @@ import Testing
   controller.setSwitch(id, power: true)
   controller.setSwitch(id, power: true)
   #expect(controller.switchPower[id] == false)
-  try await Task.sleep(for: .milliseconds(10))
+  #expect(await waitUntil { server.commands.count == 1 })
   server.report(lamp("on"))
-  try await Task.sleep(for: .milliseconds(80))
+  #expect(await waitUntil { controller.switchPower[id] == true && controller.pendingSwitches.isEmpty })
   #expect(server.commands.count == 1)
   let command = try #require(server.commands.first)
   #expect(command["domain"].string == "switch")
@@ -246,14 +247,12 @@ import Testing
   #expect(controller.switchPower[id] == true)
   #expect(controller.pendingSwitches.isEmpty)
   controller.setSwitch(id, power: false)
-  try await Task.sleep(for: .milliseconds(90))
+  #expect(await waitUntil { controller.switchErrors[id] != nil && controller.pendingSwitches.isEmpty })
   #expect(server.commands.last?["service"].string == "turn_off")
   #expect(controller.switchErrors[id] != nil)
   #expect(controller.switchPower[id] == true)
   server.report(lamp("unavailable"))
-  try await Task.sleep(for: .milliseconds(15))
-  #expect(controller.switchPower[id] == nil)
-  controller.disconnect()
+  #expect(await waitUntil { controller.switchPower[id] == nil })
 }
 
 @MainActor @Test func bindPreservesSwitchesWhileClearingPendingAndErrorsAndDisconnectClearsAll() async throws {
