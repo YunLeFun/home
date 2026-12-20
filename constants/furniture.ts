@@ -88,10 +88,17 @@ export function isFurnitureKind(value: unknown): value is FurnitureKind {
   return typeof value === 'string' && Object.hasOwn(FURNITURE_KINDS, value)
 }
 
+export const MASTER_WARDROBE = {
+  id: 'home-bedroom-a-wardrobe',
+  label: '圆角展示推拉衣柜',
+  sceneName: '主卧 · 门边圆角展示推拉衣柜',
+  size: { w: 2.06, d: 0.49, h: 2.41 },
+} as const
+
 export const PHOTO_LABELS: Partial<Record<string, string>> = {
   "home-bedroom-a-coat": "衣帽架",
-  "home-bedroom-a-wardrobe": "圆角展示衣柜",
-  "home-bedroom-a-bed": "米色软包床",
+  [MASTER_WARDROBE.id]: MASTER_WARDROBE.label,
+  "home-bedroom-a-bed": "米色智能软包床",
   "home-tv-cart": "移动电视架",
   "home-bedroom-b-rack": "挂衣架",
   "home-bedroom-b-wardrobe": "雕花衣柜",

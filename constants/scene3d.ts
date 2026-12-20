@@ -1,4 +1,5 @@
 import type { FurnitureVariant } from '~/constants/furniture'
+import { MASTER_WARDROBE } from '~/constants/furniture'
 import type { BuiltInHomeTemplateId, FurnitureKind, HomePoint } from '~/types'
 import type { TabletopSpec } from '~/utils/scene3d/projection'
 import { floorDepth, planX, planZ, wallHeight, worldX } from '~/utils/scene3d/projection'
@@ -190,7 +191,7 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
       { id: "home-bath-shower", kind: "shower", roomId: "home-bathroom", x: myX(131), z: myZ(189), w: 0.48, d: 0.7, h: 2, rotation: 0 },
       { id: "home-bedroom-a-bed", kind: "bed", roomId: "home-bedroom-a", x: myX(867), z: myZ(433), w: 1.5, d: 2.06, h: 1.32, rotation: 270 },
       { id: "home-bedroom-a-side-table", kind: "nightstand", roomId: "home-bedroom-a", x: myX(951), z: myZ(534), w: 0.42, d: 0.4, h: 0.56, rotation: 270, tabletop: "home-bedroom-a-table" },
-      { id: "home-bedroom-a-wardrobe", kind: "wardrobe", roomId: "home-bedroom-a", x: myX(860), z: myZ(294), w: 2.06, d: 0.49, h: 2.41, rotation: 0 },
+      { id: MASTER_WARDROBE.id, kind: 'wardrobe', variant: 'fitted', roomId: 'home-bedroom-a', x: myX(860), z: myZ(294), ...MASTER_WARDROBE.size, rotation: 0 },
       { id: "home-bedroom-a-bay", kind: "bay-seat", roomId: "home-bedroom-a", x: myX(858), z: myZ(598), w: 1.3, d: 0.64, h: 0.61, rotation: 180 },
       { id: "home-bedroom-a-coat", kind: "wardrobe", roomId: "home-bedroom-a", x: myX(679), z: myZ(537), w: 0.36, d: 0.36, h: 1.8, rotation: 0 },
       { id: "home-bedroom-b-bed", kind: "bed", roomId: "home-bedroom-b", x: myX(888), z: myZ(115), w: 1.5, d: 2.07, h: 1.33, rotation: 0 },

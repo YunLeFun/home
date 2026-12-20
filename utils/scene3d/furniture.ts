@@ -6,6 +6,7 @@ import { PALETTE } from './kit'
 import { makeDuvet, pillowDepth, pillowOffset } from './bedding'
 import { fixture } from './fixtures'
 import { buildKitchenPiece } from './kitchen'
+import { buildMasterWardrobe } from './master-wardrobe'
 import { buildShower } from './shower'
 
 /** A lamp whose glow follows the time of day. */
@@ -617,6 +618,8 @@ function windowFrame(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets): Buil
  */
 export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets, ceiling: number = SCENE3D.height): BuiltFurniture {
   if (spec.variant === 'fitted') {
+    if (spec.kind === 'wardrobe')
+      return buildMasterWardrobe(kit, spec)
     const fitted = buildKitchenPiece(kit, spec)
     if (fitted)
       return fitted

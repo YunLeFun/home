@@ -98,11 +98,17 @@ export function furnishMaster(T, view, kit, root) {
   box(jamb, 0, 1.044, -0.046, 0.723, 2.076, 0.035, '#373942', 0.008)
   box(jamb, -0.296, 0.98, -0.008, 0.066, 0.192, 0.039, '#2a2e36')
   box(jamb, -0.24, 1.01, 0.026, 0.145, 0.026, 0.035, metal)
-  const bed = item('bedroom-a-bed', '主卧 · 奶油软包床')
+  const bed = item('bedroom-a-bed', '主卧 · 奶油智能软包床')
   if (bed) {
     box(bed, 0, 0.045, 0, 1.42, 0.09, 1.96, '#c5bcae', 0.018)
     box(bed, 0, 0.205, 0, 1.5, 0.3, 2.05, ivory, 0.025)
-    box(bed, 0, 0.418, 0.045, 1.51, 0.235, 1.97, '#f8f8f3', 0.061)
+    // Recessed dark steel subframe for the motorized smart bed base.
+    const subframe = box(bed, 0, 0.31, 0, 1.34, 0.04, 1.82, charcoal, 0.008)
+    subframe.name = 'SmartBedSubframe'
+    // Stationary lower mattress (foot section facing the TV cart along +Z).
+    box(bed, 0, 0.418, 0.375, 1.51, 0.235, 1.31, '#f8f8f3', 0.06)
+    // Rounded hinge seam bolster hiding the flex joint across tilt angles.
+    box(bed, 0, 0.41, -0.28, 1.49, 0.21, 0.14, '#f8f8f3', 0.06)
     box(bed, 0, 0.64, -0.964, 1.52, 1.28, 0.115, '#e1d4bf', 0.047)
     const cloth = kit.canvasTexture(1024, 512, (ctx) => {
       ctx.fillStyle = '#ede1ca'
@@ -155,8 +161,69 @@ export function furnishMaster(T, view, kit, root) {
     box(bed, 0, 0.894, -0.896, 1.498, 0.79, 0.08, '#ebdec6', 0.038)
     const pad = mesh(bed, kit.plane(1.447, 0.73), tufted, 0, 0.895, -0.855, false)
     pad.name = '米色绗缝与向日葵刺绣'
-    box(bed, -0.32, 0.59, -0.67, 0.643, 0.119, 0.395, mint, 0.057).rotation.y = -0.06
-    box(bed, 0.34, 0.58, -0.65, 0.578, 0.1, 0.367, '#fbfaf5', 0.049).rotation.y = 0.085
+    // Motorized hinged backrest pivoting upward (+rotation.x lifts -Z head end).
+    // Hinge sits at z = -0.28 so the backrest rises cleanly behind the folded duvet cuff.
+    const pivotY = 0.345
+    const pivotZ = -0.28
+    const maxAngle = 0.78
+    const backrest = frame(bed, 'SmartBedBackrest', 0, pivotY, pivotZ)
+    box(backrest, 0, -0.005, -0.32, 1.38, 0.035, 0.62, charcoal, 0.006)
+    box(backrest, 0, 0.082, -0.33, 1.51, 0.222, 0.66, '#f8f8f3', 0.06)
+    box(backrest, -0.32, 0.59 - pivotY, -0.67 - pivotZ, 0.643, 0.119, 0.395, mint, 0.057).rotation.y = -0.06
+    box(backrest, 0.34, 0.58 - pivotY, -0.65 - pivotZ, 0.578, 0.1, 0.367, '#fbfaf5', 0.049).rotation.y = 0.085
+    // Twin linear actuators beneath the rising backrest deck.
+    const pistonMat = kit.material('#cfd6dc', { metalness: 0.72, roughness: 0.26 })
+    const actuators = [
+      { key: 'L', x: -0.56 },
+      { key: 'R', x: 0.56 },
+    ].map(({ key, x }) => {
+      const basePos = new T.Vector3(x, 0.315, -0.34)
+      const group = frame(bed, `SmartBedActuator${key}`, basePos.x, basePos.y, basePos.z)
+      const housing = cylinder(group, 0, 0.11, 0, 0.022, 0.22, charcoal)
+      housing.name = `SmartBedHousing${key}`
+      const piston = mesh(group, kit.cylinder(0.012, 0.012, 1, 20), pistonMat, 0, 0.2, 0)
+      piston.name = `SmartBedPiston${key}`
+      return { basePos, group, piston, x }
+    })
+    // Side-rail control strip + status LED facing the room/camera (+X local -> +Z world).
+    box(bed, 0.756, 0.265, -0.42, 0.016, 0.065, 0.22, charcoal, 0.008)
+    for (const dz of [-0.05, 0.01]) box(bed, 0.766, 0.265, -0.42 + dz, 0.008, 0.024, 0.04, '#b8c4cf', 0.003)
+    const ledMat = kit.ownMaterial('#334155', { emissive: '#38bdf8', emissiveIntensity: 0, roughness: 0.25 })
+    const led = mesh(bed, kit.sphere(0.01, 14, 10), ledMat, 0.766, 0.265, -0.35, false)
+    led.name = 'SmartBedControlLed'
+    const upAxis = new T.Vector3(0, 1, 0)
+    const targetPt = new T.Vector3()
+    const dirVec = new T.Vector3()
+    const applySmartBed = (fraction) => {
+      const clamped = Math.max(0, Math.min(1, Number(fraction) || 0))
+      const angle = clamped * maxAngle
+      backrest.rotation.x = angle
+      for (const part of textiles) part.morphTargetInfluences[1] = clamped
+      const sinA = Math.sin(angle)
+      const cosA = Math.cos(angle)
+      const attachLocalY = -0.015
+      const attachLocalZ = -0.46
+      const ay = pivotY + (attachLocalY * cosA - attachLocalZ * sinA)
+      const az = pivotZ + (attachLocalY * sinA + attachLocalZ * cosA)
+      for (const { basePos, group, piston, x } of actuators) {
+        targetPt.set(x, ay, az)
+        dirVec.copy(targetPt).sub(basePos)
+        const dist = Math.max(0.05, dirVec.length())
+        group.quaternion.setFromUnitVectors(upAxis, dirVec.normalize())
+        piston.scale.set(1, dist, 1)
+        piston.position.set(0, dist * 0.5, 0)
+      }
+      if (clamped > 0.02) {
+        ledMat.color.set('#38bdf8')
+        ledMat.emissiveIntensity = 0.5 + clamped * 1.1
+      }
+      else {
+        ledMat.color.set('#334155')
+        ledMat.emissiveIntensity = 0
+      }
+    }
+    view.setSmartBedFraction = applySmartBed
+    bed.userData.setSmartBedFraction = applySmartBed
     box(bed, -0.585, 1.304, -0.95, 0.143, 0.049, 0.078, '#79b7bf', 0.012)
     box(bed, -0.454, 1.29, -0.931, 0.099, 0.023, 0.045, charcoal)
     const tartan = (check) => {
@@ -193,9 +260,16 @@ export function furnishMaster(T, view, kit, root) {
           c.fillRect(i, 0, 1, 512)
           c.fillRect(0, i, 512, 1)
         }
+        // Shadow the gaps between the warp and weft.
+        c.globalAlpha = 0.055
+        c.fillStyle = '#182334'
+        for (let i = 2; i < 512; i += 4) {
+          c.fillRect(i, 0, 1, 512)
+          c.fillRect(0, i, 512, 1)
+        }
       })
       fabric.wrapS = fabric.wrapT = T.RepeatWrapping
-      return kit.ownMaterial('#ffffff', { map: fabric, roughness: 0.97 })
+      return kit.ownMaterial('#ffffff', { map: fabric, bumpMap: fabric, bumpScale: 0.0045, roughness: 0.94 })
     }
     // Deform both the resting and tucked-in meshes identically, preserving
     // the native breathing morph targets when Xiaoyun gets under the quilt.
@@ -204,12 +278,14 @@ export function furnishMaster(T, view, kit, root) {
       const fold = i === 1
       const g = part.geometry,
         p = g.attributes.position,
-        raised = g.morphAttributes.position[0]
+        raised = g.morphAttributes.position[0],
+        seated = p.clone()
+      const offsetZ = part.position?.z ?? 0
       part.name = fold ? '藏蓝小格翻边' : '橄榄蓝格棉被'
       part.material = tartan(fold)
       for (let k = 0; k < p.count; k++) {
         const x = p.getX(k),
-          z = p.getZ(k) + part.position.z
+          z = p.getZ(k) + offsetZ
         const u = (x + 0.75) / 1.5
         const seam = 0.067 * Math.sin(x * 9 + 0.6) + 0.032 * Math.sin(17 * x + z)
         const slip = 0.148 + 0.092 * Math.sin(z * 4.2 - 0.6)
@@ -225,24 +301,43 @@ export function furnishMaster(T, view, kit, root) {
         const tx = xx - dx + 0.082 * Math.tanh(dx / 0.082)
         const tz = zz - dz + 0.084 * Math.tanh(dz / 0.084)
         for (const pos of [p, raised]) {
-          const pull = pos.getZ(k) + part.position.z - z
+          const pull = pos.getZ(k) + offsetZ - z
           const tucked = pos === raised ? Math.exp(-(((x + 0.318) / 0.265) ** 2 + ((z + 0.35) / 0.46) ** 2)) : 0
           pos.setXYZ(
             k,
             tx - 0.047 * tucked,
             pos.getY(k) + y - 0.107 * tucked,
-            tz - part.position.z + pull * (1 - u * 0.12) + 0.083 * tucked,
+            tz - offsetZ + pull * (1 - u * 0.12) + 0.083 * tucked,
           )
         }
+        // Sample both layers in bed space. Absolute targets each add their
+        // own displacement to the resting fabric, even at full tuck.
+        const anchor = (1 - T.MathUtils.smoothstep(tx, 0.42, 0.72)) * (1 - T.MathUtils.smoothstep(tz, 0.48, 0.72))
+        const across = 1 - 0.65 * T.MathUtils.smoothstep(Math.abs(tx + 0.25), 0.32, 0.86)
+        const torso = across * T.MathUtils.smoothstep(tz, -0.62, -0.36) * (1 - T.MathUtils.smoothstep(tz, -0.13, 0.16))
+        const knees = Math.exp(-(((tx + 0.3) / 0.32) ** 2 + ((tz - 0.29) / 0.21) ** 2))
+        const crease = Math.sin(23 * tx + 8 * tz) * Math.cos(14 * tz - 5 * tx)
+        const rise = anchor * (0.115 * torso + knees * (0.105 + 0.011 * crease))
+        const slide = anchor * (0.032 * torso + 0.014 * knees)
+        seated.setXYZ(k, tx, p.getY(k) + rise, tz - offsetZ + slide)
         g.attributes.uv.setXY(k, x / (fold ? 0.315 : 0.455), z / (fold ? 0.315 : 0.455))
       }
       g.setAttribute('position', raised)
       g.computeVertexNormals()
-      g.morphAttributes.normal[0] = g.attributes.normal.clone()
+      const raisedNormals = g.attributes.normal.clone()
+      g.setAttribute('position', seated)
+      g.computeVertexNormals()
+      const seatedNormals = g.attributes.normal.clone()
       g.setAttribute('position', p)
       g.computeVertexNormals()
+      g.morphAttributes.position = [raised, seated]
+      g.morphAttributes.normal = [raisedNormals, seatedNormals]
       g.computeBoundingSphere()
+      part.updateMorphTargets?.()
+      part.morphTargetDictionary = { tucked: 0, seatedRise: 1 }
+      part.morphTargetInfluences = [0, 0]
     }
+    applySmartBed(view.smartBedFraction || 0)
     // A corner of the blue gingham lining spills out below the covers.
     const lining = kit.track(new T.PlaneGeometry(0.69, 0.71, 42, 40))
     const attributes = lining.attributes
@@ -287,81 +382,8 @@ export function furnishMaster(T, view, kit, root) {
     box(table, 0.015, 0.429, 0.043, 0.289, 0.028, 0.246, ash)
     box(table, -0.14, 0.594, -0.125, 0.099, 0.067, 0.063, '#88b1b3', 0.012)
   }
-  const closet = item('bedroom-a-wardrobe', '主卧 · 门边圆角展示柜')
-  if (closet) {
-    // The open return faces the door. Cabinet fronts run alongside the bed.
-    box(closet, 0.196, 1.185, -0.012, 1.665, 2.37, 0.46, '#ebe8e2', 0.012)
-    for (let i = 0; i < 4; i++) {
-      const x = -0.428 + 0.414 * i
-      box(closet, x, 1.204, 0.227, 0.409, 2.318, 0.031, '#f7f6f2', 0.01)
-      box(closet, x + (i % 2 ? -0.168 : 0.168), 1.08, 0.249, 0.012, 0.18, 0.016, '#bfa589')
-    }
-    box(closet, -0.829, 1.19, -0.229, 0.396, 2.38, 0.024, ivory)
-    const end = frame(closet, '五层开放端架', -0.829, 0, 0, -Math.PI / 2)
-    for (const y of [0.043, 0.486, 0.947, 1.394, 1.931, 2.377])
-      mesh(end, kit.roundedSlab(0.485, 0.4, 0.058, 0.026), porcelain, 0, y, 0)
-    const softToy = (x, y, z, r, color, accent) => {
-      ball(end, x, y + r, z, r, r, r * 0.78, color)
-      for (const s of [-1, 1]) {
-        ball(end, x + s * r * 0.69, y + 1.75 * r, z - 0.01, 0.24 * r, 0.25 * r, 0.16 * r, color)
-        ball(end, x + s * r * 0.33, y + 1.08 * r, z + r * 0.725, 0.085 * r, 0.116 * r, 0.066 * r, black)
-      }
-      ball(end, x, y + 0.81 * r, z + 0.767 * r, r * 0.19, r * 0.13, 0.012, accent)
-    }
-    softToy(-0.113, 1.959, -0.04, 0.119, '#c85e4b', '#efac43')
-    softToy(0.111, 1.959, 0.061, 0.104, porcelain, charcoal)
-    box(end, 0, 2.408, 0.177, 0.457, 0.042, 0.013, '#f6e0c7')
-    for (let i = 0; i < 7; i++) ball(end, -0.177 + i * 0.059, 2.405, 0.185, 0.019, 0.018, 0.004, i % 2 ? navy : '#bd725a')
-    // Small frames, stacked books and shelf figures drawn as model details.
-    const award = frame(end, '相框', -0.058, 1.62, -0.137)
-    award.rotation.x = -0.14
-    box(award, 0, 0, 0, 0.296, 0.366, 0.026, '#d7c3a6')
-    box(award, 0, 0, 0.014, 0.27, 0.338, 0.008, porcelain)
-    for (let i = 0; i < 5; i++) box(award, 0, 0.107 - 0.031 * i, 0.02, i ? 0.18 : 0.095, 0.006, 0.002, i ? '#a7a399' : navy)
-    box(award, 0, -0.079, 0.021, 0.256, 0.045, 0.003, '#bc6150')
-    for (let j = 0; j < 3; j++) {
-      const x = [0.147, -0.134, 0.134][j],
-        y = [1.422, 0.974, 0.512][j]
-      for (let i = 0; i < 3; i++)
-        box(end, x, y + 0.018 + 0.034 * i, 0.035, 0.156, 0.034, 0.19, [navy, ash, '#bb7752'][i]).rotation.y = i * 0.07
-    }
-    cylinder(end, 0.151, 1.616, 0.03, 0.034, 0.19, black)
-    cylinder(end, -0.132, 1.481, 0.134, 0.033, 0.127, '#b69a65')
-    softToy(-0.01, 1.42, 0.103, 0.052, '#76b3c0', porcelain)
-    softToy(0.012, 0.974, 0.006, 0.071, '#4483a7', '#b24d41')
-    softToy(0.149, 0.974, 0.113, 0.042, '#d9afa6', charcoal)
-    softToy(-0.128, 0.512, 0.074, 0.067, porcelain, '#dba33d')
-    // A clock, canister, figurines and small stationery on the rounded shelves.
-    const clock = frame(end, '小圆钟', 0.146, 1.49, 0.128, -0.18)
-    cylinder(clock, 0, 0, 0, 0.057, 0.028, '#d5d9d4').rotation.x = Math.PI / 2
-    cylinder(clock, 0, 0, 0.016, 0.05, 0.006, porcelain).rotation.x = Math.PI / 2
-    bar(clock, [0, 0, 0.02], [-0.016, 0.023, 0.02], 0.002, charcoal)
-    bar(clock, [0, 0, 0.02], [0.031, -0.011, 0.02], 0.002, charcoal)
-    box(clock, 0, -0.055, 0.003, 0.093, 0.017, 0.046, ash)
-    cylinder(end, -0.132, 1.548, 0.134, 0.034, 0.01, '#796854')
-    cylinder(end, -0.132, 1.556, 0.134, 0.014, 0.008, '#baa36d')
-    box(end, -0.133, 1.477, 0.166, 0.047, 0.056, 0.003, '#f2dca7')
-    for (const s of [-1, 1]) ball(end, s * 0.018 - 0.01, 1.445, 0.133, 0.015, 0.015, 0.023, '#487a97')
-    const toy = frame(end, '白底小摆件', -0.126, 1.075, 0.025, 0.12)
-    cylinder(toy, 0, 0.005, 0, 0.048, 0.013, ash)
-    cylinder(toy, 0, 0.058, 0, 0.021, 0.09, '#272738', 0.04)
-    ball(toy, 0, 0.119, 0, 0.043, 0.048, 0.037, charcoal)
-    for (const s of [-1, 1]) {
-      ball(toy, s * 0.015, 0.12, 0.034, 0.007, 0.005, 0.004, '#ed9f4d')
-      bar(toy, [0, 0.068, 0], [s * 0.056, 0.084, 0.014], 0.009, black)
-    }
-    for (let i = 0; i < 5; i++) {
-      const x = -0.182 + i * 0.031
-      cylinder(end, x, 0.99, 0.142, 0.015, 0.082, porcelain).rotation.x = Math.PI / 2
-      cylinder(end, x, 0.99, 0.183, 0.008, 0.004, metal).rotation.x = Math.PI / 2
-    }
-    box(end, 0.073, 0.988, 0.144, 0.119, 0.022, 0.081, '#efe7cf')
-    box(end, 0.065, 1.007, 0.134, 0.084, 0.016, 0.056, porcelain).rotation.y = 0.24
-    cylinder(end, 0.171, 0.641, 0.145, 0.024, 0.246, '#dfc04d')
-    cylinder(end, 0.171, 0.783, 0.145, 0.016, 0.039, black)
-    box(end, -0.043, 0.188, 0, 0.29, 0.221, 0.294, charcoal, 0.024)
-    box(end, -0.043, 0.263, 0.143, 0.266, 0.014, 0.012, '#b7a47d')
-  }
+  // home-bedroom-a-wardrobe (variant: 'fitted') is built directly by buildMasterWardrobe
+  // via buildFurniture so geometry, doors, exports, and posters share one source of truth.
 
   const bay = item('bedroom-a-bay', '主卧 · 石台飘窗')
   if (bay) {

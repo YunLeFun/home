@@ -749,6 +749,10 @@ function handlePointerUp(event: PointerEvent) {
     scene.invalidate()
     return
   }
+  if (!props.editMode && !hit.deviceId && hit.furnitureId === 'home-bedroom-a-bed' && scene?.setSmartBedFraction) {
+    scene.toggleSmartBed()
+    return
+  }
   if (!props.editMode && !hit.deviceId && hit.furnitureId === 'home-balcony-laundry') {
     if (live.value) chooseRemote('washer')
     else washerInfo.value?.showModal()

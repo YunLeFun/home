@@ -204,6 +204,22 @@ export class HomeScene3D {
   officeDoorsOpen = false
   setCurtainFraction?: (left: number, right?: number) => void
   curtainFraction = 0
+  setSmartBedFraction?: (fraction: number) => void
+  smartBedFraction = 0
+  smartBedTarget = 0
+
+  setSmartBedTarget(target: number) {
+    this.smartBedTarget = Math.max(0, Math.min(1, target))
+    if (this.options.reducedMotion) {
+      this.smartBedFraction = this.smartBedTarget
+      this.setSmartBedFraction?.(this.smartBedFraction)
+    }
+    this.invalidate()
+  }
+
+  toggleSmartBed() {
+    this.setSmartBedTarget(this.smartBedTarget > 0.5 ? 0 : 1)
+  }
   get robotCleaning() {return this.robot.cleaning}
   readonly renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
@@ -1838,6 +1854,15 @@ export class HomeScene3D {
     busy = this.stepDevices(dt, time) || busy
     for (const door of this.doors.values())
       busy = door.step(dt, this.options.reducedMotion) || busy
+    if (Math.abs(this.smartBedFraction - this.smartBedTarget) > 0.002) {
+      this.smartBedFraction = this.options.reducedMotion
+        ? this.smartBedTarget
+        : approach(this.smartBedFraction, this.smartBedTarget, dt, 2.8)
+      if (Math.abs(this.smartBedFraction - this.smartBedTarget) <= 0.002)
+        this.smartBedFraction = this.smartBedTarget
+      this.setSmartBedFraction?.(this.smartBedFraction)
+      busy = busy || this.smartBedFraction !== this.smartBedTarget
+    }
     const video = this.televisionTexture?.image as HTMLVideoElement | undefined
     busy = busy || Boolean(video && !video.requestVideoFrameCallback && !video.paused)
     const pulsing = this.editing && Boolean(this.drag ?? this.selected)
