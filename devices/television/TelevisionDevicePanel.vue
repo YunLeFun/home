@@ -121,28 +121,28 @@ function applySource() {
 </template>
 
 <style scoped>
-.television-panel { display: grid; gap: 17px; width: min(100%, 560px); padding: 20px; border: 1px solid rgba(153, 169, 204, .66); border-radius: 26px; background: rgba(244, 247, 253, .94); box-shadow: 0 28px 78px rgba(42, 55, 87, .22); color: #35405a; backdrop-filter: blur(24px); }
+.television-panel { display: grid; gap: 17px; width: min(100%, 560px); padding: 20px; border: 1px solid var(--brand-line); border-radius: 26px; background: var(--brand-glass-strong); box-shadow: var(--shadow-lg), inset 0 1px 0 var(--brand-highlight); color: var(--brand-ink); backdrop-filter: blur(24px); }
 .television-panel__header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .television-panel__header > span:first-child { display: grid; gap: 2px; }
-.television-panel__header small { color: #8994aa; font-size: 9px; font-weight: 700; letter-spacing: .08em; }
+.television-panel__header small { color: var(--brand-muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
 .television-panel__header strong { font-size: 16px; }
-.television-panel__sync { display: inline-flex; align-items: center; gap: 7px; color: #8792a7; font-size: 9px; }
-.television-panel__sync i { width: 6px; height: 6px; border-radius: 50%; background: #63c7a6; box-shadow: 0 0 0 4px rgba(99, 199, 166, .12); }
+.television-panel__sync { display: inline-flex; align-items: center; gap: 7px; color: var(--brand-muted); font-size: 11px; }
+.television-panel__sync i { width: 6px; height: 6px; border-radius: 50%; background: var(--tone-active); box-shadow: 0 0 0 4px var(--tone-active-soft); }
 .television-panel__remote { display: grid; grid-template-columns: 46px 1fr 1fr minmax(150px, 1.5fr); gap: 8px; }
-.television-panel__remote > button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; border: 1px solid rgba(154, 171, 210, .52); border-radius: 13px; background: #f9faff; color: #65749a; font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; }
-.television-panel__remote > button:disabled { cursor: not-allowed; opacity: .42; }
-.television-panel__remote .remote-power { padding: 0; border-color: rgba(113, 125, 151, .5); background: #343c4b; color: #aeb9cf; font-size: 16px; }
-.television-panel__remote .remote-power.is-on { border-color: #708bd2; background: #627bc0; color: white; box-shadow: 0 7px 16px rgba(77, 99, 167, .27); }
-.remote-volume { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 7px; min-height: 42px; padding: 0 10px; border-radius: 13px; background: #e9eef8; color: #7c879e; font-size: 9px; }
-.remote-volume input { min-width: 0; width: 100%; accent-color: #6f87cf; }
-.remote-volume strong { color: #5c6d98; font-size: 9px; }
+.television-panel__remote > button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 1px solid var(--brand-line-strong); border-radius: 13px; background: var(--brand-glass); color: var(--brand-ink); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.television-panel__remote > button:disabled { cursor: not-allowed; opacity: .45; }
+.television-panel__remote .remote-power { padding: 0; border-color: var(--brand-line-strong); background: var(--brand-glass-sunken); color: var(--brand-muted); font-size: 18px; }
+.television-panel__remote .remote-power.is-on { border-color: var(--brand-primary); background: var(--brand-primary); color: var(--ylf-c-text-on-accent); box-shadow: 0 7px 16px rgba(var(--brand-focus-rgb), .28); }
+.remote-volume { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--brand-line); border-radius: 13px; background: var(--brand-glass-sunken); color: var(--brand-muted); font-size: 12px; }
+.remote-volume input { min-width: 0; width: 100%; accent-color: var(--brand-primary); }
+.remote-volume strong { color: var(--brand-ink); font-size: 12px; }
 .television-panel__source { display: grid; gap: 7px; }
-.television-panel__source > label { color: #697691; font-size: 10px; font-weight: 750; }
-.television-panel__source > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; overflow: hidden; border: 1px solid rgba(151, 169, 207, .62); border-radius: 13px; background: white; }
-.television-panel__source input { min-width: 0; min-height: 42px; padding: 0 12px; border: 0; outline: 0; background: transparent; color: #3d4964; font: inherit; font-size: 10px; }
-.television-panel__source input:focus-visible { box-shadow: inset 0 0 0 2px #7890d4; }
-.television-panel__source button { border: 0; padding: 0 14px; background: #7185c9; color: white; font: inherit; font-size: 10px; font-weight: 750; cursor: pointer; }
-.television-panel__source p { display: flex; align-items: center; gap: 6px; margin: 0; color: #8a95aa; font-size: 9px; }
-.television-panel__source p.is-error { color: #c8757f; }
-@media (max-width: 560px) { .television-panel { padding: 14px; border-radius: 21px; } .television-panel__header { align-items: flex-start; } .television-panel__sync { max-width: 130px; text-align: right; } .television-panel__remote { grid-template-columns: 44px 1fr 1fr; } .remote-volume { grid-column: 1 / -1; } .television-panel__source > div { grid-template-columns: 1fr; } .television-panel__source button { min-height: 38px; } }
+.television-panel__source > label { color: var(--brand-muted); font-size: 12px; font-weight: 700; }
+.television-panel__source > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; overflow: hidden; border: 1px solid var(--brand-line-strong); border-radius: 13px; background: var(--brand-glass-sunken); }
+.television-panel__source input { min-width: 0; min-height: 44px; padding: 0 12px; border: 0; outline: 0; background: transparent; color: var(--brand-ink); font: inherit; font-size: 13px; }
+.television-panel__source input:focus-visible { box-shadow: inset 0 0 0 2px var(--brand-primary); }
+.television-panel__source button { border: 0; padding: 0 16px; background: var(--brand-primary); color: var(--ylf-c-text-on-accent); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.television-panel__source p { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--brand-muted); font-size: 11px; }
+.television-panel__source p.is-error { color: var(--tone-danger); }
+@media (max-width: 560px) { .television-panel { padding: 14px; border-radius: 21px; } .television-panel__header { align-items: flex-start; } .television-panel__sync { max-width: 140px; text-align: right; } .television-panel__remote { grid-template-columns: 46px 1fr 1fr; } .remote-volume { grid-column: 1 / -1; } .television-panel__source > div { grid-template-columns: 1fr; } .television-panel__source button { min-height: 44px; } }
 </style>

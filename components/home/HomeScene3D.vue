@@ -61,9 +61,12 @@ const emit = defineEmits<{
   televisionPause: []
   toggleTheme: []
   cycleWeather: []
+  hubTabChange: [tab: 'devices' | 'lights']
   ready: []
   failed: []
 }>()
+
+const { haptic } = useYunleHost()
 
 const lightingMenu = shallowRef(false)
 const bedroomViews = [
@@ -76,6 +79,7 @@ const showBedroomViews = computed(
   () => !props.editMode && !props.overviewMode && props.home.template.id === 'my-home' && props.activeRoomId === 'home-bedroom-a',
 )
 function lookFrom(mode: typeof bedroomView.value) {
+  haptic('light')
   if (bedroomView.value === mode) scene?.resetView()
   else scene?.setBedroomView(mode)
   bedroomView.value = mode
@@ -103,6 +107,12 @@ watch(roomSettings, (settings) => {
   }
 })
 function switchHub(tab: string) {
+  const next = tab === 'lights' ? 'lights' : 'devices'
+  remoteOpen.value = false
+  lightingMenu.value = next === 'lights'
+  emit('hubTabChange', next)
+}
+function openHubTab(tab: 'devices' | 'lights') {
   remoteOpen.value = false
   lightingMenu.value = tab === 'lights'
 }
@@ -131,6 +141,7 @@ const timeToggleLabel = computed(() =>
       : '关灯',
 )
 function toggleLighting() {
+  haptic('light')
   lighting.value = phase.value === 'night' ? 'day' : 'night'
   scene?.wakeResident()
 }
@@ -488,6 +499,7 @@ watch(live, (on, _, cleanup) => {
 const curtain = shallowRef(0)
 function cycleCurtain() {
   if (!scene?.setCurtainFraction) return
+  haptic('light')
   curtain.value = (curtain.value + 1) % 3
   scene.curtainFraction = [0, 0.66, 1][curtain.value] ?? 0
   scene.setCurtainFraction(scene.curtainFraction)
@@ -725,7 +737,7 @@ function handlePointerMove(event: PointerEvent) {
     if (press.dragging && press.deviceId) previewDrop(press.deviceId, event.clientX, event.clientY)
     else if (press.dragging && press.furnitureId) previewFurniture(press.furnitureId, event.clientX, event.clientY)
     else if (press.dragging && press.gesture === 'pan') scene?.panBy(dx, dy)
-    else if (press.dragging) scene?.rotateBy(dx, event.pointerType === 'touch' ? 0 : dy)
+    else if (press.dragging) scene?.rotateBy(dx, dy)
     if (press.dragging && !press.deviceId && !press.furnitureId) viewMoved.value = true
     press.lastX = event.clientX
     press.lastY = event.clientY
@@ -945,7 +957,7 @@ function handleHotspotKeydown(id: DeviceKind, event: KeyboardEvent) {
   event.preventDefault()
 }
 
-defineExpose({ getWorldPoint, previewDrop, endDrag })
+defineExpose({ getWorldPoint, previewDrop, endDrag, openHubTab })
 
 function handlePointerLeave() {
   overDoor.value = false
@@ -1249,11 +1261,11 @@ watch(
       <button
         v-if="!live && !editMode && home.template.id === 'my-home'"
         type="button"
-        aria-label="模拟电动窗帘"
+        :aria-label="`模拟电动窗帘：${['全开', '半开', '合上'][curtain]}`"
         title="仅切换模型，不会操作真机"
         @click="cycleCurtain"
       >
-        窗帘 · {{ ['全开', '半开', '合上'][curtain] }}
+        <i class="i-carbon-column" aria-hidden="true" /><span class="scene-life__label">窗帘 · {{ ['全开', '半开', '合上'][curtain] }}</span>
       </button>
       <button
         v-if="!editMode"
@@ -1261,10 +1273,11 @@ watch(
         class="scene-life__theme"
         :class="{ 'is-christmas': theme === 'christmas' }"
         :aria-pressed="theme === 'christmas'"
+        :aria-label="theme === 'christmas' ? '关闭圣诞家园装扮' : '开启圣诞家园装扮'"
         :title="theme === 'christmas' ? '关闭圣诞家园装扮' : '开启圣诞家园装扮'"
         @click="emit('toggleTheme')"
       >
-        <i class="i-carbon-snowflake" /><span>圣诞<span v-if="theme === 'christmas'" class="scene-life__label">装扮</span></span>
+        <i class="i-carbon-snowflake" aria-hidden="true" /><span class="scene-life__label">{{ theme === 'christmas' ? '圣诞装扮' : '圣诞' }}</span>
       </button>
       <button
         v-if="!editMode"
@@ -1276,16 +1289,17 @@ watch(
         title="开空调钻被窝，关灯睡觉，扫地时搭便车"
         @click="toggleGuest"
       >
-        <i class="i-carbon-cloud" /><span class="scene-life__label">{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}</span>
+        <i class="i-carbon-cloud" aria-hidden="true" /><span class="scene-life__label">{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}</span>
       </button>
       <button
         v-if="!editMode"
         type="button"
         :aria-pressed="(weather ?? 'clear') !== 'clear'"
+        :aria-label="`天气氛围：${weatherMeta.label}`"
         title="切换天气氛围：晴朗 / 多云 / 细雨 / 飘雪"
         @click="emit('cycleWeather')"
       >
-        <i :class="weatherMeta.icon" /><span>{{ weatherMeta.label }}</span>
+        <i :class="weatherMeta.icon" aria-hidden="true" /><span class="scene-life__label">{{ weatherMeta.label }}</span>
       </button>
       <button
         v-if="!editMode && weather === 'rain'"
@@ -1515,7 +1529,10 @@ watch(
   width: 100%;
   height: 100%;
   cursor: grab;
-  touch-action: pan-y;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .home-scene3d__canvas:active {
@@ -1849,9 +1866,77 @@ watch(
 
 @media (max-width: 720px) {
   .home-scene3d {
-    max-height: max(340px, 100dvh - 300px);
+    max-height: max(320px, 100dvh - 280px);
     aspect-ratio: 1 / 1;
-    border-radius: 24px;
+    border-radius: 22px;
+  }
+  .home-scene3d__toolbar {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: fit-content;
+    max-width: calc(100% - 16px);
+    margin-inline: auto;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 4px;
+  }
+  .home-scene3d__toolbar button {
+    flex: none;
+    min-height: 36px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .home-scene3d__toolbar strong {
+    display: none;
+  }
+  /* Avoid 7 giant overlapping pills on small screens while editing; keep compact pins and expand the active one. */
+  .is-editing .home-scene3d__hotspot:not([data-selected='true']):not([data-dragging='true']):not(:focus-visible) .home-scene3d__label {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.85);
+  }
+  .is-editing .home-scene3d__hotspot:not([data-selected='true'])::after {
+    top: -10px;
+    left: -10px;
+    width: 20px;
+    height: 20px;
+    border-width: 2px;
+    background: color-mix(in srgb, var(--brand-primary) 26%, var(--brand-glass-strong));
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+    opacity: 0.92;
+    transform: scale(1);
+    animation: none;
+  }
+  .is-editing .home-scene3d__hotspot[data-active='true']:not([data-selected='true'])::after {
+    border-color: var(--tone-active);
+    background: color-mix(in srgb, var(--tone-active) 28%, var(--brand-glass-strong));
+  }
+  .scene-life .scene-life__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .scene-life {
+    inset: 8px 8px auto auto;
+    flex-wrap: nowrap;
+    max-width: calc(100% - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 2px;
+    padding: 3px;
+  }
+  .scene-life button {
+    flex: none;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0 8px;
+  }
+  .home-scene3d__hint {
+    left: 50%;
+    translate: -50% 0;
+    white-space: nowrap;
   }
   /* The furniture bar takes the bottom edge on phones. */
   .home-scene3d__hint.is-edit {
@@ -1862,6 +1947,9 @@ watch(
   }
   .home-scene3d__hint .is-phone {
     display: inline;
+  }
+  .is-drawing .home-scene3d__hint {
+    display: none;
   }
 }
 
@@ -1993,38 +2081,12 @@ watch(
   }
 }
 @media (max-width: 600px) {
-  .scene-life .scene-life__theme i {
-    display: none;
-  }
   .scene-life .scene-life__label {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-}
-@media (max-width: 480px) {
-  .home-scene3d__toolbar strong {
-    display: none;
-  }
-  .scene-life {
-    inset: 8px 8px auto auto;
-    gap: 2px;
-    padding: 3px;
-  }
-  .scene-life button {
-    padding: 0 4px;
-  }
-  .home-scene3d__hint {
-    left: 50%;
-    translate: -50% 0;
-    white-space: nowrap;
-  }
-}
-@media (max-width: 720px) {
-  .is-drawing .home-scene3d__hint {
-    display: none;
   }
 }
 </style>

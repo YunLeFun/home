@@ -525,13 +525,14 @@ onUnmounted(() => {
 <style scoped>
 .tree-studio {
   --panel-tone: var(--brand-secondary);
+  --panel-tone-text: var(--brand-primary);
   display: grid;
   gap: 20px;
   width: 100%;
   color: var(--brand-ink);
 }
-.tree-studio[data-tone="cool"] { --panel-tone: var(--tone-cool); }
-.tree-studio[data-tone="warm"] { --panel-tone: var(--tone-warm); }
+.tree-studio[data-tone="cool"] { --panel-tone: var(--tone-cool); --panel-tone-text: var(--tone-cool-text); }
+.tree-studio[data-tone="warm"] { --panel-tone: var(--tone-warm); --panel-tone-text: var(--tone-warm-text); }
 
 .tree-studio__header {
   display: flex;
@@ -543,7 +544,7 @@ onUnmounted(() => {
 .tree-studio__heading { display: grid; gap: 4px; }
 .tree-studio__heading p {
   margin: 0;
-  color: var(--panel-tone);
+  color: var(--panel-tone-text);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;

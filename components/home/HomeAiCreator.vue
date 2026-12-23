@@ -779,7 +779,7 @@ defineExpose({
 
 .ai-creator__status[data-valid="true"] {
   background: var(--tone-active-soft);
-  color: var(--tone-active);
+  color: var(--tone-active-text);
 }
 
 .ai-creator__status span {

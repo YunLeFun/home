@@ -295,7 +295,7 @@ async function confirmDelete(id: string) {
 
 .model-uploader__notice {
   background: var(--tone-active-soft);
-  color: var(--tone-active);
+  color: var(--tone-active-text);
 }
 
 .model-uploader__list-wrap {

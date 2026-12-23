@@ -56,7 +56,7 @@ useResizeObserver(navRef, measure)
       :style="{ transform: `translateX(${indicator.left}px)`, width: `${indicator.width}px` }"
       aria-hidden="true"
     />
-    <button class="room-tabs__overview" :class="{ compact: !handDrawn && !navigationOnly }" type="button" :aria-pressed="overview" @click="emit('selectOverview')">
+    <button class="room-tabs__overview" :class="{ compact: !handDrawn && !navigationOnly && !overview }" type="button" :aria-pressed="overview" @click="emit('selectOverview')">
       <span class="i-carbon-grid" /><span>全屋</span><small v-if="placedCount && !navigationOnly" class="numeric">{{ placedCount }}</small>
     </button>
     <button
@@ -163,9 +163,25 @@ useResizeObserver(navRef, measure)
 }
 
 @media (max-width: 720px) {
+  .room-tabs {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 4px;
+    gap: 4px;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
   .room-tabs__overview.compact { display: none !important; }
-  .room-tabs button { min-width: 64px; min-height: 36px; gap: 5px; padding: 0 10px; font-size: 12px; }
-  .room-tabs button.is-empty { min-width: 44px; }
+  .room-tabs button {
+    min-width: auto;
+    min-height: 36px;
+    gap: 5px;
+    padding: 0 12px;
+    font-size: 13px;
+    scroll-snap-align: center;
+  }
+  .room-tabs button.is-empty { min-width: auto; }
   .room-tabs button.is-empty small { display: none; }
 }
 /* The fifth home has separate time, lights and curtain controls. */
@@ -178,7 +194,7 @@ useResizeObserver(navRef, measure)
   .room-tabs.has-light-controls button.is-empty small { display: none; }
 }
 @media(max-width:390px) {
-  .room-tabs.has-light-controls { gap: 2px; }
-  .room-tabs.has-light-controls button { min-width: 38px; padding: 0 5px; gap: 4px; }
+  .room-tabs.has-light-controls { gap: 3px; }
+  .room-tabs.has-light-controls button { min-width: auto; padding: 0 11px; gap: 4px; }
 }
 </style>

@@ -53,7 +53,7 @@ const caption = computed(() => {
         :key="mode.id"
         type="button"
         :aria-pressed="state.power && state.lightMode === mode.id"
-        :style="{ '--segment-tone': orbTone === 'cool' ? 'var(--tone-cool)' : 'var(--tone-warm)' }"
+        :style="{ '--segment-tone': orbTone === 'cool' ? 'var(--tone-cool-text)' : 'var(--tone-warm-text)' }"
         @click="device.dispatch({ type: 'set-light-mode', lightMode: mode.id })"
       >
         {{ mode.label }}

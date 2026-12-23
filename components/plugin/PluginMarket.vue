@@ -6,6 +6,7 @@ import { HOME_DEVICE_ORDER } from '~/constants/home'
 import { getDevicePlugin } from '~/devices/registry'
 
 const library = usePluginLibrary()
+const { haptic } = useYunleHost()
 
 const CATEGORY_LABELS: Record<DevicePluginCategory, string> = {
   climate: '冷暖',
@@ -94,6 +95,7 @@ watch(detailKind, (kind) => {
 })
 
 function toggleInstall(kind: DeviceKind) {
+  haptic('light')
   const name = getDevicePlugin(kind)!.manifest.name
   if (library.isInstalled(kind)) {
     library.uninstall(kind)
@@ -106,6 +108,7 @@ function toggleInstall(kind: DeviceKind) {
 }
 
 function restoreSuite() {
+  haptic('success')
   library.installAll()
   showNotice('云家电已全部安装')
 }
@@ -345,7 +348,7 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
 .market__ambient span:nth-child(1) { top: -20vmax; left: -12vmax; background: var(--ambient-a); }
 .market__ambient span:nth-child(2) { top: 10vmax; right: -18vmax; background: var(--ambient-b); animation-delay: -12s; }
 
-.market__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 1080px; margin: 0 auto; padding: 18px 24px 0; }
+.market__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 1080px; margin: 0 auto; padding: calc(18px + var(--safe-top, 0px)) max(24px, var(--app-capsule-right, 0px)) 0 24px; }
 
 .market__main { display: grid; gap: 22px; max-width: 1080px; margin: 0 auto; padding: 18px 24px 64px; }
 .market__intro h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); letter-spacing: -0.03em; }
@@ -362,7 +365,7 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
 .market-suite__copy p { margin: 0; color: var(--brand-muted); font-size: 14px; line-height: 1.7; }
 .market-suite__meta { display: flex; align-items: center; gap: 12px; margin-top: 14px; color: var(--brand-muted); font-size: 11px; font-weight: 650; }
 
-.market__badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--tone-active-soft); color: var(--tone-active); font-size: 10px; font-weight: 700; }
+.market__badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--tone-active-soft); color: var(--tone-active-text); font-size: 11px; font-weight: 700; }
 
 .market__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .market__search { display: flex; flex: 1 1 220px; align-items: center; gap: 8px; min-height: 40px; padding: 0 13px; border: 1px solid var(--brand-outline); border-radius: 13px; background: var(--brand-glass); color: var(--brand-muted); backdrop-filter: blur(12px); }
@@ -438,16 +441,16 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
 @keyframes suite-pop { from { opacity: 0; transform: translateY(16px) scale(0.6); } }
 
 @media (max-width: 720px) {
-  .market__top { padding: 12px 14px 0; }
-  .market__main { gap: 18px; padding: 12px 14px 48px; }
+  .market__top { padding: calc(12px + var(--safe-top, 0px)) max(14px, var(--app-capsule-right, 0px)) 0 14px; }
+  .market__main { gap: 18px; padding: 12px 14px calc(48px + var(--safe-bottom, 0px)); }
   .market__main { grid-template-columns: minmax(0, 1fr); }
   .market__filters { width: 100%; }
-  .market__filters button { flex: 1 0 auto; padding-inline: 6px; }
+  .market__filters button { flex: 1 0 auto; min-height: 38px; padding-inline: 8px; }
   .market-suite { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 22px 18px; }
   .market-suite__icons .plugin-icon { --pi-size: min(12vw, 52px) !important; }
   .market-dev { grid-template-columns: 1fr; padding: 18px; }
   .market-sheet { align-items: end; justify-items: stretch; }
-  .market-sheet__panel { width: 100%; height: auto; max-height: 88dvh; border-left: 0; border-radius: 26px 26px 0 0; }
+  .market-sheet__panel { width: 100%; height: auto; max-height: 88dvh; padding-bottom: calc(24px + var(--safe-bottom, 0px)); border-left: 0; border-radius: 26px 26px 0 0; }
   .market-sheet-enter-from .market-sheet__panel, .market-sheet-leave-to .market-sheet__panel { transform: translateY(40px); }
 }
 

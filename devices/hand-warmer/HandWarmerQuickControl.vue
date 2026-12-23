@@ -25,7 +25,7 @@ const state = computed(() => device.state.value)
       <div><strong><RollingNumber :value="state.temperature" /><sup>°C</sup></strong><small>{{ state.power ? '暖意正在缓缓升温' : '轻触开启温暖' }}</small></div>
     </div>
     <div class="ui-segments" :style="{ '--count': 3, '--index': HAND_WARMER_LEVELS.indexOf(state.level) }" role="group" aria-label="温度档位">
-      <button v-for="level in HAND_WARMER_LEVELS" :key="level" type="button" :aria-pressed="state.level === level" style="--segment-tone: var(--tone-warm)" @click="device.dispatch({ type: 'set-level', level })">
+      <button v-for="level in HAND_WARMER_LEVELS" :key="level" type="button" :aria-pressed="state.level === level" style="--segment-tone: var(--tone-warm-text)" @click="device.dispatch({ type: 'set-level', level })">
         {{ LEVEL_LABELS[level] }}
       </button>
     </div>

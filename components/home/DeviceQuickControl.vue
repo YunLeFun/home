@@ -120,7 +120,12 @@ const syncLabel = computed(() => {
 .body-swap-leave-to { opacity: 0; transform: translateY(-6px); }
 
 @media (max-width: 720px) {
-  .quick-control { width: 100%; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; }
-  .quick-control:not(.is-standalone)::before { justify-self: center; width: 38px; height: 4px; margin: -6px 0 2px; border-radius: 999px; background: var(--brand-line-strong); content: ''; }
+  .quick-control {
+    width: 100%;
+    padding: 16px 16px calc(18px + var(--safe-bottom, env(safe-area-inset-bottom)));
+    border-radius: 26px 26px 0 0;
+  }
+  .quick-control:not(.is-standalone)::before { justify-self: center; width: 40px; height: 4px; margin: -6px 0 2px; border-radius: 999px; background: var(--brand-line-strong); content: ''; }
+  .quick-control__close { width: 38px; height: 38px; }
 }
 </style>

@@ -1,3 +1,7 @@
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   color: rgb(var(--foreground-rgb));
   background: linear-gradient(
@@ -10,10 +14,25 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+a,
+button,
+summary,
+label {
+  -webkit-tap-highlight-color: transparent;
+}
+
 button,
 select,
 input {
   font: inherit;
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 * {

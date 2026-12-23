@@ -362,10 +362,16 @@ function toggleLighting() {
   }
 
   .scene-life {
-    top: 12px;
+    top: 10px;
     bottom: auto;
-    right: 12px;
-    max-width: calc(100% - 24px);
+    right: 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: calc(100% - 20px);
+  }
+  .scene-life button {
+    flex: none;
   }
 
   .home-model-viewer__info {

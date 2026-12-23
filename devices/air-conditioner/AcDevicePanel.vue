@@ -476,7 +476,7 @@ function toggleCoolingAssist() {
               type="button"
               :disabled="!controllable || !limits.hvacModes.includes('cool')"
               :aria-pressed="modeIndex === 0"
-              style="--segment-tone: var(--tone-cool)"
+              style="--segment-tone: var(--tone-cool-text)"
               @click="setMode('cold')"
             >
               <span class="i-carbon-snowflake" />
@@ -486,7 +486,7 @@ function toggleCoolingAssist() {
               type="button"
               :disabled="!controllable || !limits.hvacModes.includes('heat')"
               :aria-pressed="modeIndex === 1"
-              style="--segment-tone: var(--tone-heat)"
+              style="--segment-tone: var(--tone-heat-text)"
               @click="setMode('hot')"
             >
               <span class="i-carbon-sun" />
@@ -559,6 +559,7 @@ function toggleCoolingAssist() {
 <style scoped>
 .ac-studio {
   --panel-tone: var(--brand-secondary);
+  --panel-tone-text: var(--brand-primary);
   display: grid;
   gap: 20px;
   width: 100%;
@@ -567,10 +568,12 @@ function toggleCoolingAssist() {
 
 .ac-studio[data-tone="cool"] {
   --panel-tone: var(--tone-cool);
+  --panel-tone-text: var(--tone-cool-text);
 }
 
 .ac-studio[data-tone="heat"] {
   --panel-tone: var(--tone-heat);
+  --panel-tone-text: var(--tone-heat-text);
 }
 
 .ac-studio__header {
@@ -588,7 +591,7 @@ function toggleCoolingAssist() {
 
 .ac-studio__heading p {
   margin: 0;
-  color: var(--panel-tone);
+  color: var(--panel-tone-text);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;

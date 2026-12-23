@@ -295,22 +295,32 @@ async function onModalDrop(event: DragEvent) {
 
 @media (max-width: 720px) {
   .floorplan-backdrop {
-    padding: 4px;
+    padding: 0;
+    align-items: end;
   }
 
   .floorplan-dialog.workshop {
-    height: calc(100dvh - 8px);
+    width: 100%;
+    height: calc(100dvh - max(12px, var(--safe-top, 0px)));
     max-height: none;
-    border-radius: 16px;
-    padding: 12px;
+    border-radius: 22px 22px 0 0;
+    padding: 12px 12px calc(12px + var(--safe-bottom, 0px));
+    gap: 8px;
+  }
+
+  .floorplan-dialog__head {
     gap: 8px;
   }
 
   .floorplan-tabs {
-    gap: 12px;
+    gap: 14px;
+    padding-right: 16px;
+    -webkit-overflow-scrolling: touch;
+    mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 18px), transparent 100%);
   }
 
   .floorplan-tabs button {
+    min-height: 36px;
     font-size: 13px;
   }
 

@@ -29,7 +29,7 @@ const caption = computed(() => {
       <div><strong v-if="state.speed!=null"><RollingNumber :value="state.speed" /><sup>档</sup></strong><small>{{ caption }}</small></div>
     </div>
     <div class="ui-segments" :data-empty="!state.speed" :style="{ '--count': 3, '--index': state.speed - 1 }" role="group" aria-label="风速">
-      <button v-for="speed in SPEEDS" :key="speed" type="button" :aria-pressed="state.speed === speed" style="--segment-tone: var(--tone-cool)" :disabled="(!!haDevice && !haDevice.allows({ type: 'set-speed', speed }))" @click="device.dispatch({ type: 'set-speed', speed })">
+      <button v-for="speed in SPEEDS" :key="speed" type="button" :aria-pressed="state.speed === speed" style="--segment-tone: var(--tone-cool-text)" :disabled="(!!haDevice && !haDevice.allows({ type: 'set-speed', speed }))" @click="device.dispatch({ type: 'set-speed', speed })">
         {{ speed }} 档
       </button>
     </div>

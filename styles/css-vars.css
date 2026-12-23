@@ -27,15 +27,25 @@
   --brand-line-strong: rgba(30, 64, 115, 0.22);
   --brand-highlight: var(--ylf-c-highlight);
 
+  /* Safe-area tokens (bridged by window.ylf in YunLeFun iOS/Android App, or env() in browsers) */
+  --safe-top: var(--app-safe-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--app-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--app-safe-left, env(safe-area-inset-left, 0px));
+  --safe-right: var(--app-safe-right, env(safe-area-inset-right, 0px));
+
   /* Device tones from the shared accent palette */
   --tone-active: var(--ylf-accent-green);
   --tone-active-soft: var(--ylf-accent-green-soft);
+  --tone-active-text: var(--ylf-accent-green-text);
   --tone-cool: var(--ylf-accent-cyan);
   --tone-cool-soft: var(--ylf-accent-cyan-soft);
+  --tone-cool-text: var(--ylf-accent-cyan-text);
   --tone-heat: var(--ylf-accent-coral);
   --tone-heat-soft: var(--ylf-accent-coral-soft);
+  --tone-heat-text: var(--ylf-accent-coral-text);
   --tone-warm: #f2a93b;
   --tone-warm-soft: var(--ylf-accent-sun-soft);
+  --tone-warm-text: var(--ylf-accent-sun-text);
   --tone-danger: var(--ylf-status-danger-text);
 
   --shadow-sm: var(--ylf-shadow-sm);

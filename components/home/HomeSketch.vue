@@ -723,11 +723,11 @@ textarea { resize: vertical; min-height: 74px; }
   .panel { grid-column: 1 / -1; grid-row: 1; padding: 4px 0; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; }
   .room-list, .panel strong, .palette { grid-column: 1 / -1; }
   .palette { grid-template-columns: repeat(5, 1fr); }
-  .drawing button { padding: 7px 5px; }
-  .drawing-tools, .drawing-foot { gap: 2px; justify-content: space-between; }
-  .drawing-tools button { flex-direction: column; min-width: 30px; gap: 2px; }
+  .drawing button { padding: 8px 9px; min-height: 40px; }
+  .drawing-tools { gap: 4px; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; -webkit-overflow-scrolling: touch; }
+  .drawing-tools button { flex: none; flex-direction: column; min-width: 48px; gap: 2px; }
   .drawing-tools > span { display: none; }
-  .drawing-foot { flex-wrap: wrap; }
+  .drawing-foot { gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
   small { flex-basis: 100%; }
 }
 </style>

@@ -1,5 +1,15 @@
 # Yun Home Design QA
 
+## Mobile, Light-Mode Contrast & YunLeFun iOS Host Check · 2026-12-23
+
+Verified static output (`.output/public`) in Chromium across `320×568`, `390×844` (light day, light night, dark-OS day switch, edit mode, quick control, floorplan workshop, `/market`, `/items/christmas-tree`, `/privacy`), simulated YunLeFun iOS `window.ylf` (`titlebar` single-row & `immersive` capsule-safe modes), and `1280×820` desktop.
+
+| Area | Checks that passed |
+| --- | --- |
+| Mobile shell | At 320 and 390 px, `overflowX = 0` and `brandOverlap = 0`. Mobile home uses a `100dvh` app shell with bottom dock (`设备` / `灯光` / `足迹`) and live split-height sheet so 3D lighting updates remain visible while toggling controls. |
+| Light-mode contrast | Isolated all Atlas day/night tokens from `html.dark` bleed (`--brand-glass`, `--ylf-c-text-on-accent`, `--brand-outline`, `--brand-surface-raised`) and switched light-mode badges, eyebrows, and active segment labels to `--tone-*-text` tokens. |
+| Touch & iOS host | 3D canvas uses `touch-action: none` with two-axis single-finger orbit and two-finger pinch/pan; mobile form fields use `16px` font size to prevent iOS focus zoom; `viewport-fit=cover` + `composables/yunle-host.ts` (`window.ylf`) handle safe-area insets, capsule clearance, titlebar collapse/toggle, haptics, and clipboard fallback. |
+
 ## 3D Web release check · 2026-12-14
 
 Tested a local static export in Chromium with SwiftShader, guest data, and reduced motion. The production deployment and authenticated device sync were outside this check.

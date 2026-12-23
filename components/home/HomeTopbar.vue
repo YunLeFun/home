@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, shallowRef, useTemplateRef } from 'vue'
 import { appName } from '~/constants'
 import { getHomeTemplate, listHomeTemplates } from '~/utils/floorplan-registry'
 import { isLocalModelId } from '~/utils/local-models'
@@ -38,6 +38,12 @@ const emit = defineEmits<{
 }>()
 
 const { session, pending, login, logout, refresh, ownerAccess } = useYunleSession()
+const { haptic, isImmersiveApp, titleBarVisible, canToggleTitleBar, toggleImmersive } = useYunleHost()
+const moreMenuRef = useTemplateRef<HTMLElement>('moreMenu')
+const moreOpen = shallowRef(false)
+onClickOutside(moreMenuRef, () => {
+  moreOpen.value = false
+})
 const curatedHomes = computed(() => listHomeTemplates())
 const customHomes = computed(() => props.customPlans ?? [])
 const modelHomes = computed(() => props.localModels ?? [])
@@ -81,7 +87,14 @@ onMounted(refresh)
 </script>
 
 <template>
-  <header class="home-topbar" :class="{ 'is-editing': editMode }">
+  <header
+    class="home-topbar"
+    :class="{
+      'is-editing': editMode,
+      'is-app-immersive': isImmersiveApp,
+      'is-app-titlebar': titleBarVisible,
+    }"
+  >
     <NuxtLink class="home-brand" to="/" :aria-label="`${appName}首页`">
       <img class="home-brand__mark" src="/brand-mark.svg" alt="">
       <span><strong>{{ appName }}</strong><small>我的家园</small></span>
@@ -154,8 +167,65 @@ onMounted(refresh)
       <button v-if="!activeModelId" class="ui-btn ui-btn--primary home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
         <span v-if="editMode" class="i-carbon-checkmark" />
         <span v-else class="i-carbon-edit" />
-        {{ editMode ? '完成摆放' : '编辑家园' }}
+        <span class="home-edit-button__full">{{ editMode ? '完成摆放' : '编辑家园' }}</span>
+        <span class="home-edit-button__short">{{ editMode ? '完成' : '编辑' }}</span>
       </button>
+      <div ref="moreMenu" class="home-more" @keydown.esc="moreOpen = false">
+        <button
+          class="ui-btn home-more__trigger"
+          :class="{ 'is-open': moreOpen }"
+          type="button"
+          :aria-expanded="moreOpen"
+          aria-haspopup="menu"
+          aria-label="更多操作"
+          title="更多操作"
+          @click="haptic('light'); moreOpen = !moreOpen"
+        >
+          <span class="i-carbon-overflow-menu-horizontal" />
+        </button>
+        <Transition name="more-menu">
+          <div v-if="moreOpen" class="home-more__panel" role="menu" aria-label="更多操作">
+            <button
+              type="button"
+              role="menuitem"
+              class="home-more__item"
+              :class="{ 'is-christmas': theme === 'christmas' }"
+              @click="haptic('light'); emit('toggleTheme'); moreOpen = false"
+            >
+              <span class="i-carbon-snowflake" />
+              <span>{{ theme === 'christmas' ? '圣诞主题 · 已开启' : '开启节日主题' }}</span>
+            </button>
+            <NuxtLink class="home-more__item" role="menuitem" to="/market" @click="moreOpen = false">
+              <span class="i-carbon-store" />
+              <span>家电市场</span>
+            </NuxtLink>
+            <button
+              type="button"
+              role="menuitem"
+              class="home-more__item"
+              @click="haptic('light'); emit('openFloorplan'); moreOpen = false"
+            >
+              <span class="i-carbon-floorplan" />
+              <span>制作与管理小家</span>
+              <small v-if="myHomesCount">{{ myHomesCount }}</small>
+            </button>
+            <button
+              v-if="canToggleTitleBar"
+              type="button"
+              role="menuitem"
+              class="home-more__item"
+              @click="haptic('light'); void toggleImmersive(); moreOpen = false"
+            >
+              <span :class="titleBarVisible ? 'i-carbon-fit-to-screen' : 'i-carbon-minimize'" />
+              <span>{{ titleBarVisible ? '沉浸全屏显示' : '恢复顶部导航栏' }}</span>
+            </button>
+            <NuxtLink class="home-more__item" role="menuitem" to="/privacy" @click="moreOpen = false">
+              <span class="i-carbon-security" />
+              <span>隐私说明</span>
+            </NuxtLink>
+          </div>
+        </Transition>
+      </div>
       <button
         v-if="!session?.authenticated"
         class="home-avatar account-login"
@@ -206,6 +276,60 @@ onMounted(refresh)
 .home-history button + button { border-left: 1px solid var(--brand-outline); }
 .home-history button:disabled { cursor: default; opacity: 0.32; }
 .home-edit-button { gap: 7px; padding: 0 14px; }
+.home-edit-button__short { display: none; }
+.home-more { position: relative; display: none; }
+.home-more__trigger { width: 38px; padding: 0; }
+.home-more__trigger.is-open { border-color: var(--brand-primary); color: var(--brand-primary); }
+.home-more__panel {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  gap: 4px;
+  min-width: 184px;
+  padding: 6px;
+  border: 1px solid var(--brand-line);
+  border-radius: 16px;
+  background: var(--brand-glass-strong);
+  box-shadow: var(--shadow-lg);
+  color: var(--brand-ink);
+  backdrop-filter: blur(18px);
+}
+.home-more__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+.home-more__item:hover,
+.home-more__item:active { background: var(--brand-glass-sunken); }
+.home-more__item.is-christmas { color: var(--brand-primary); background: var(--brand-primary-soft); }
+.home-more__item.is-christmas > span:first-child { color: #d99326; }
+.home-more__item small {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+.more-menu-enter-active { transition: opacity var(--dur-2) ease, translate var(--dur-3) var(--ease-spring); }
+.more-menu-leave-active { transition: opacity var(--dur-1) ease; }
+.more-menu-enter-from, .more-menu-leave-to { opacity: 0; translate: 0 -6px; }
 .home-avatar { display: grid; place-items: center; width: 38px; height: 38px; border: 2px solid var(--brand-surface); border-radius: 50%; background: linear-gradient(145deg, var(--ylf-c-brand-hover), var(--brand-primary)); box-shadow: var(--ylf-glow-brand); color: var(--ylf-c-text-on-accent); font-size: 12px; font-weight: 800; text-decoration: none; cursor: pointer; transition: transform var(--dur-3) var(--ease-spring); }
 .home-avatar:hover { transform: scale(1.06); }
 .home-avatar.is-pending { opacity: 0.65; }
@@ -246,18 +370,84 @@ html.dark .home-theme-toggle.is-christmas > span:first-child { color: #ffd07a; }
   .home-template-select { gap: 5px; padding-inline: 8px; }
 }
 @media (max-width: 720px) {
-  .home-topbar { grid-template-columns: minmax(0, 1fr) auto; }
-  .home-topbar__templates { grid-area: 2 / 1 / 3 / -1; border: 0; padding: 0; }
-  .home-template-select { flex: 1; }
-  .home-brand { gap: 6px; }
-  .home-brand strong { font-size: 15px; }
-  .home-avatar { width: 34px; height: 34px; }
-  .home-history button { width: 36px; height: 36px; }
+  .home-topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    min-height: auto;
+    padding: calc(8px + var(--safe-top, 0px)) max(12px, var(--safe-right, 0px)) 6px max(12px, var(--safe-left, 0px));
+  }
+  .home-topbar__templates {
+    grid-area: 2 / 1 / 3 / -1;
+    border: 0;
+    padding: 0;
+    gap: 8px;
+  }
+  .home-template-select {
+    flex: 1;
+    width: auto;
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+  .home-template-select select { font-size: 14px; }
+  .home-brand { gap: 7px; min-width: 0; overflow: hidden; }
+  .home-brand > span:last-child { min-width: 0; overflow: hidden; }
+  .home-brand strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .home-brand__mark { flex: none; width: 30px; height: 30px; }
+  .home-topbar__actions { gap: 6px; }
+  .home-theme-toggle,
+  .home-market-link { display: none; }
+  .home-more { display: block; }
+  .home-edit-button { min-height: 38px; padding: 0 12px; }
+  .home-edit-button__full { display: none; }
+  .home-edit-button__short { display: inline; }
+  .home-floorplan-btn { min-height: 40px; padding-inline: 11px; }
+  .home-avatar { width: 38px; height: 38px; }
+  .home-topbar .account-login { width: auto; min-width: 48px; padding-inline: 10px; height: 38px; border-radius: 12px; }
+  .home-history button { width: 40px; height: 40px; }
+  .home-topbar.is-editing .home-floorplan-btn { display: none; }
 }
-@media (max-width: 360px) {
-  .home-brand > span:last-child { display: none; }
-  .home-floorplan-btn { padding-inline: 8px; }
+@media (max-width: 380px) {
+  .home-floorplan-btn__label { display: none; }
+  .home-floorplan-btn { min-width: 40px; padding-inline: 9px; }
   .home-template-select > span:first-child { display: none; }
+}
+@media (max-width: 350px) {
+  .home-brand > span:last-child { display: none; }
+}
+.home-topbar.is-app-immersive .home-topbar__actions {
+  padding-right: max(0px, calc(var(--app-capsule-right, 0px) - 12px));
+}
+.home-topbar.is-app-titlebar .home-brand {
+  display: none;
+}
+@media (max-width: 720px) {
+  .home-topbar.is-app-immersive .home-brand > span:last-child {
+    display: none;
+  }
+  /* In YunLeFun App titlebar mode, the native iOS navigation bar already owns the title:
+     collapse the web topbar into one crisp row so the 3D home gets maximum height. */
+  .home-topbar.is-app-titlebar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-top: 6px;
+  }
+  .home-topbar.is-app-titlebar .home-topbar__templates {
+    grid-area: 1 / 1 / 2 / 2;
+  }
+  .home-topbar.is-app-titlebar .home-topbar__actions {
+    grid-area: 1 / 2 / 2 / 3;
+  }
+  .home-topbar.is-app-titlebar .home-floorplan-btn,
+  .home-topbar.is-app-titlebar .layout-menu {
+    display: none;
+  }
+  .home-topbar.is-app-titlebar.is-editing .home-topbar__templates {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .home-topbar.is-app-titlebar.is-editing .home-topbar__actions {
+    grid-area: 1 / 1 / 2 / -1;
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 .home-topbar .account-login {font-size:12px;white-space:nowrap;width:42px;border-radius:13px}
 #home-account {position:fixed;inset:60px 18px auto auto; margin:0; padding:16px;min-width:190px;background:var(--sheet,#fff);color:var(--text,#162844);border:1px solid var(--hair,#dce5ef);border-radius:16px;box-shadow:0 8px 35px #17294226}

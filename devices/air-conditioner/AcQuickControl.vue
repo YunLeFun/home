@@ -60,10 +60,10 @@ function setMode(mode: AirConditionerState['mode']) {
         <span class="i-carbon-power" />
       </button>
       <div class="ui-segments" :style="{ '--index': Math.max(0, modeIndex) }" :data-empty="modeIndex < 0" role="group" aria-label="运行模式">
-        <button type="button" :disabled="!controllable || !limits.hvacModes.includes('cool')" :aria-pressed="modeIndex === 0" style="--segment-tone: var(--tone-cool)" @click="setMode('cold')">
+        <button type="button" :disabled="!controllable || !limits.hvacModes.includes('cool')" :aria-pressed="modeIndex === 0" style="--segment-tone: var(--tone-cool-text)" @click="setMode('cold')">
           <span class="i-carbon-snowflake" />制冷
         </button>
-        <button type="button" :disabled="!controllable || !limits.hvacModes.includes('heat')" :aria-pressed="modeIndex === 1" style="--segment-tone: var(--tone-heat)" @click="setMode('hot')">
+        <button type="button" :disabled="!controllable || !limits.hvacModes.includes('heat')" :aria-pressed="modeIndex === 1" style="--segment-tone: var(--tone-heat-text)" @click="setMode('hot')">
           <span class="i-carbon-sun" />制热
         </button>
       </div>

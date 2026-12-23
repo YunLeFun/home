@@ -21,6 +21,7 @@ interface Scene3dApi {
   getWorldPoint: (clientX: number, clientY: number, deviceId: DeviceKind) => SurfaceTarget | null
   previewDrop: (deviceId: DeviceKind, clientX: number, clientY: number) => void
   endDrag: () => void
+  openHubTab: (tab: 'devices' | 'lights') => void
 }
 
 const HomeFloorplanModal = defineAsyncComponent(() => import('./HomeFloorplanModal.vue'))
@@ -30,6 +31,25 @@ const editor = useHomeEditor()
 const homeTheme = useHomeTheme()
 const sceneWeather = useSceneWeather()
 const localModels = useLocalModels()
+const { haptic, copyText } = useYunleHost()
+type MobileSheetMode = 'closed' | 'devices' | 'lights' | 'footprints'
+const mobileSheet = shallowRef<MobileSheetMode>('closed')
+
+function toggleMobileSheet(target: Exclude<MobileSheetMode, 'closed'>) {
+  haptic('light')
+  if (mobileSheet.value === target) {
+    mobileSheet.value = 'closed'
+    return
+  }
+  mobileSheet.value = target
+  if (target === 'devices' || target === 'lights')
+    scene3dRef.value?.openHubTab(target)
+}
+
+function handleHubTabChange(tab: 'devices' | 'lights') {
+  if (mobileSheet.value === 'devices' || mobileSheet.value === 'lights')
+    mobileSheet.value = tab
+}
 const customFloorplans = computed(() => listCustomFloorplans())
 const activeLocalModel = computed(() => localModels.activeModel.value)
 const drawings = computed(() => customFloorplans.value.filter(item => item.plan.sketch).map(item => item.plan))
@@ -152,6 +172,7 @@ const deviceVisuals = computed(() => {
 })
 
 function selectDevice(deviceId: DeviceKind) {
+  haptic('light')
   editor.selectedFurnitureId.value = null
   editor.selectedDeviceId.value = deviceId
   const placement = editor.placements.value.find(item => item.deviceId === deviceId)
@@ -301,17 +322,21 @@ function removeLayout(id: string) {
 }
 
 function changeTemplate(templateId: HomeTemplateId) {
+  haptic('light')
   localModels.selectModel(null)
   editor.changeTemplate(templateId)
   overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
+  mobileSheet.value = 'closed'
   showNotice(`已切换到${editor.template.value.name}`)
 }
 
 function selectLocalModel(modelId: string) {
+  haptic('light')
   localModels.selectModel(modelId)
   editor.editMode.value = false
   editor.selectedDeviceId.value = null
   editor.selectedFurnitureId.value = null
+  mobileSheet.value = 'closed'
   const model = localModels.models.value.find(item => item.id === modelId)
   if (model)
     showNotice(`已打开本机 3D 小家「${model.name}」`)
@@ -331,11 +356,8 @@ const receiptLabel = computed(() => {
 })
 async function copyReceipt() {
   const label = receiptLabel.value
-  try {
-    await navigator.clipboard.writeText(label)
-    showNotice('已复制「' + label + '」，发编号就够了')
-  }
-  catch { showNotice('请手动记下「' + label + '」') }
+  const ok = await copyText(label)
+  showNotice(ok ? '已复制「' + label + '」，发编号就够了' : '请手动记下「' + label + '」')
 }
 function applyCustomFloorplan(templateId: HomeTemplateId, name: string, receipt?: string) {
   localModels.selectModel(null)
@@ -358,30 +380,36 @@ function handleRemovedCustomFloorplan(templateId: string) {
 }
 
 function selectRoom(roomId: string) {
+  haptic('light')
   editor.activeRoomId.value = roomId
   editor.selectedDeviceId.value = null
   overviewMode.value = false
 }
 
 function selectOverview() {
+  haptic('light')
   editor.selectedDeviceId.value = null
   overviewMode.value = true
 }
 
 function cycleWeather() {
+  haptic('light')
   sceneWeather.cycleWeather()
   const current = SCENE_WEATHER_OPTIONS.find(option => option.id === sceneWeather.weather.value)!
   showNotice(`已切换天气氛围：${current.label}`)
 }
 
 function toggleHomeTheme() {
+  haptic('light')
   homeTheme.toggleChristmas()
   showNotice(homeTheme.isChristmas.value ? '已开启圣诞家园装扮' : '已切回默认家园主题')
 }
 
 function toggleEditMode() {
+  haptic('medium')
   editor.editMode.value = !editor.editMode.value
   editor.selectedFurnitureId.value = null
+  mobileSheet.value = 'closed'
   if (!editor.editMode.value)
     editor.selectedDeviceId.value = null
 }
@@ -443,7 +471,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="home-experience atlas" :class="{'with-hub': !activeLocalModel && currentHome && !editor.editMode.value && scene3dReady}">
+  <div
+    class="home-experience atlas"
+    :class="{
+      'with-hub': !activeLocalModel && currentHome && !editor.editMode.value && scene3dReady,
+      'has-mobile-sheet': mobileSheet !== 'closed',
+    }"
+    :data-mobile-sheet="mobileSheet"
+  >
     <div class="home-ambient" aria-hidden="true">
       <span /><span /><span />
     </div>
@@ -547,11 +582,20 @@ onUnmounted(() => {
               @television-pause="pauseTelevision"
               @toggle-theme="toggleHomeTheme"
               @cycle-weather="cycleWeather"
+              @hub-tab-change="handleHubTabChange"
               @failed="handle3dFailed"
             />
           </ClientOnly>
         </div>
 
+        <Transition name="backdrop-fade">
+          <div
+            v-if="editor.selectedDeviceId.value && !editor.editMode.value"
+            class="home-stage__backdrop"
+            aria-hidden="true"
+            @click="editor.selectedDeviceId.value = null"
+          />
+        </Transition>
         <Transition name="control-panel">
           <div v-if="editor.selectedDeviceId.value && !editor.editMode.value" class="home-stage__control">
             <HomeDeviceQuickControl :device-id="editor.selectedDeviceId.value" @close="editor.selectedDeviceId.value = null" />
@@ -566,7 +610,7 @@ onUnmounted(() => {
       </Transition>
     </main>
 
-    <section v-if="browsing" class="drawing-strip">
+    <section v-if="browsing" class="drawing-strip" :class="{ 'is-mobile-open': mobileSheet === 'footprints' }">
       <div class="atlas-history"><i class="i-carbon-time" aria-hidden="true" />家的足迹</div><nav ref="strip" aria-label="我的图纸">
         <button v-for="plan in memories" :key="plan.id" type="button" :aria-pressed="!activeLocalModel && editor.state.value.templateId === plan.id" @click="changeTemplate(plan.id)">
           <svg :viewBox="'-6 -6 ' + (plan.width + 12) + ' ' + (plan.height + 12)" aria-hidden="true">
@@ -616,6 +660,37 @@ onUnmounted(() => {
       @move-room="moveDeviceToRoom"
       @request-edit="requestEditMode"
     />
+
+    <nav
+      v-if="!activeLocalModel && currentHome && !editor.editMode.value && scene3dReady"
+      class="mobile-dock"
+      aria-label="家园快捷面板"
+    >
+      <button
+        type="button"
+        :aria-pressed="mobileSheet === 'devices'"
+        @click="toggleMobileSheet('devices')"
+      >
+        <span class="i-carbon-devices" aria-hidden="true" />
+        <span>设备</span>
+      </button>
+      <button
+        type="button"
+        :aria-pressed="mobileSheet === 'lights'"
+        @click="toggleMobileSheet('lights')"
+      >
+        <span class="i-carbon-light" aria-hidden="true" />
+        <span>灯光</span>
+      </button>
+      <button
+        type="button"
+        :aria-pressed="mobileSheet === 'footprints'"
+        @click="toggleMobileSheet('footprints')"
+      >
+        <span class="i-carbon-time" aria-hidden="true" />
+        <span>足迹</span>
+      </button>
+    </nav>
 
     <div
       v-if="trayDrag"
@@ -679,7 +754,11 @@ onUnmounted(() => {
 }
 .poster-leave-active { transition: opacity 700ms var(--ease-out); }
 .poster-leave-to { opacity: 0; }
+.home-stage__backdrop { display: none; }
 .home-stage__control { position: absolute; z-index: 12; top: 50%; right: 42px; transform: translateY(-50%); }
+.backdrop-fade-enter-active, .backdrop-fade-leave-active { transition: opacity var(--dur-2) ease; }
+.backdrop-fade-enter-from, .backdrop-fade-leave-to { opacity: 0; }
+.mobile-dock { display: none; }
 .home-notice { position: absolute; z-index: 16; bottom: 28px; left: 50%; transform: translateX(-50%); }
 .device-drag-ghost { position: fixed; z-index: 100; display: grid; place-items: center; width: 92px; height: 92px; border: 1px solid var(--brand-line-strong); border-radius: 50%; background: var(--brand-glass-strong); box-shadow: var(--shadow-lg); pointer-events: none; transform: translate(-50%, -50%) rotate(-4deg) scale(1.04); backdrop-filter: blur(12px); animation: ghost-in var(--dur-2) var(--ease-spring); }
 .device-drag-ghost :deep(.device-glyph) { width: 76%; height: 76%; }
@@ -693,10 +772,11 @@ onUnmounted(() => {
 @keyframes ghost-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } }
 
 @media (max-width: 720px) {
-  .home-experience { display: block; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
+  .home-experience { display: block; overflow-y: auto; padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom)); }
   .home-stage { display: block; padding: 0 10px 12px; }
-  .home-stage__control { position: fixed; z-index: 40; top: auto; right: 0; bottom: 0; left: 0; max-height: 80vh; overflow-y: auto; transform: none; }
-  .home-notice { position: fixed; bottom: 84px; width: max-content; max-width: calc(100vw - 32px); text-align: center; white-space: normal; }
+  .home-stage__backdrop { display: block; position: fixed; z-index: 38; inset: 0; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(3px); }
+  .home-stage__control { position: fixed; z-index: 40; top: auto; right: 0; bottom: 0; left: 0; max-height: 82dvh; overflow-y: auto; overscroll-behavior: contain; transform: none; }
+  .home-notice { position: fixed; bottom: calc(76px + var(--safe-bottom, env(safe-area-inset-bottom))); width: max-content; max-width: calc(100vw - 32px); text-align: center; white-space: normal; }
   .control-panel-enter-from, .control-panel-leave-to { filter: none; transform: translateY(100%); }
   .control-panel-enter-active { transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2) ease; }
 }
@@ -718,19 +798,36 @@ onUnmounted(() => {
 <style>
 /* The canvas and the control rail share a common baseline. */
 .home-experience.atlas {
-  --paper:#edf2f8; --sheet:#fff; --wash:#f1f5fb; --text:#192b44; --muted:#62758c;
-  --accent:#2863d6; --hair:#dce5ef; --tint:#e7efff; --good:#087c67; --warn:#ab5917;
-  --panel-shadow:0 4px 12px #2e527407,0 1px 2px #2e52740a;
+  color-scheme: light;
+  --paper:#edf2f8; --sheet:#fff; --wash:#f1f5fb; --text:#192b44; --muted:#4b6078;
+  --accent:#2563eb; --hair:#d4dfec; --tint:#e6efff; --good:#0a745f; --warn:#9a4d12;
+  --panel-shadow:0 4px 12px #2e52740a,0 1px 2px #2e52740f;
   --rail:clamp(324px,24vw,390px);
-  --brand-ink:var(--text);--brand-muted:var(--muted);--brand-primary:var(--accent);
-  --brand-line:var(--hair);--brand-glass-sunken:var(--wash);--brand-glass-strong:var(--sheet);
+  --brand-ink:var(--text); --brand-muted:var(--muted); --brand-faint:#60748b;
+  --brand-primary:var(--accent); --brand-primary-soft:var(--tint);
+  --brand-surface:var(--paper); --brand-surface-raised:var(--sheet);
+  --brand-line:var(--hair); --brand-line-strong:rgba(25,43,68,0.22); --brand-outline:#c7d5e6;
+  --brand-glass:rgba(255,255,255,0.88); --brand-glass-sunken:var(--wash); --brand-glass-strong:var(--sheet);
+  --brand-highlight:rgba(255,255,255,0.92);
+  --ylf-c-text-on-accent:#ffffff;
+  --tone-active-text:#166534; --tone-cool-text:#155e75; --tone-heat-text:#9a3412; --tone-warm-text:#854d0e;
+  --shadow-sm:0 2px 8px -2px rgba(15,23,42,0.1);
+  --shadow-md:0 10px 26px -8px rgba(15,23,42,0.14);
+  --shadow-lg:0 20px 48px -14px rgba(15,23,42,0.2);
   font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;
   color:var(--text);background:var(--paper);grid-template-columns:minmax(0,1fr);
 }
 .atlas:has(.home-scene3d[data-phase=night]) {
+  color-scheme: dark;
   --paper:#101926; --sheet:#192639; --wash:#233449; --text:#e8f1ff; --muted:#a6b8d1;
   --accent:#88baff; --hair:#2c3e58; --tint:#233e63; --good:#69dfbb; --warn:#ffc179;
-  --ylf-c-text-on-accent:#12223b; --brand-glass:#192639ed; --brand-highlight:#ffffff08;
+  --brand-faint:#8da3c0; --brand-outline:#374c6b; --brand-line-strong:rgba(168,197,238,0.34);
+  --brand-surface:#101926; --brand-surface-raised:#1e2f47;
+  --ylf-c-text-on-accent:#0f1d33; --brand-glass:rgba(25,38,57,0.92); --brand-highlight:rgba(255,255,255,0.06);
+  --tone-active-text:#86efac; --tone-cool-text:#67e8f9; --tone-heat-text:#fda48c; --tone-warm-text:#fde047;
+  --shadow-sm:0 2px 10px -2px rgba(2,6,15,0.5);
+  --shadow-md:0 12px 30px -8px rgba(2,6,15,0.58);
+  --shadow-lg:0 22px 54px -14px rgba(2,6,15,0.65);
 }
 .atlas .home-ambient { display:none; }
 .atlas .home-topbar { min-height:72px; padding:12px 24px; gap:22px; }
@@ -738,13 +835,16 @@ onUnmounted(() => {
 .atlas .home-brand strong { font-size:18px; letter-spacing:.02em; }
 .atlas .home-brand small {color:var(--muted)}
 .atlas .home-topbar .ui-btn,.atlas .home-template-select,.atlas .home-layout-menu>button {
-  font-size:13px; font-weight:550; min-height:36px; border-radius:11px; box-shadow:none;
+  font-size:13px; font-weight:600; min-height:36px; border-radius:11px; box-shadow:none;
   color:var(--text);background:transparent;border-color:transparent;
 }
 .atlas .home-topbar .home-template-select {background:var(--sheet);border:1px solid var(--hair)}
-.atlas .home-topbar .ui-btn:hover {background:var(--tint);color:var(--accent)}
-.atlas .home-topbar .home-edit-button,.atlas .home-topbar .home-edit-button:hover {color:#fff;background:#3068db;padding-inline:16px}
-.atlas .home-avatar {color:var(--accent);background:var(--tint);border:1px solid var(--hair);box-shadow:none}
+.atlas .home-topbar .home-floorplan-btn {
+  background:var(--sheet);border:1px solid var(--hair);color:var(--text);
+}
+.atlas .home-topbar .ui-btn:hover {background:var(--tint);color:var(--accent);border-color:color-mix(in srgb, var(--accent) 26%, transparent)}
+.atlas .home-topbar .home-edit-button,.atlas .home-topbar .home-edit-button:hover {color:#fff;background:#2563eb;border-color:#2563eb;padding-inline:16px}
+.atlas .home-avatar {color:var(--accent);background:var(--tint);border:1px solid color-mix(in srgb, var(--accent) 30%, var(--hair));box-shadow:none}
 .atlas #house-hub { display:none }
 .atlas .home-stage { padding:0 22px 16px; }
 .atlas .home-scene3d { border-radius:22px;box-shadow:var(--panel-shadow);border-color:var(--hair) }
@@ -775,20 +875,20 @@ onUnmounted(() => {
   mask-image:radial-gradient(ellipse,transparent 30%,black 95%);
 }
 .atlas .room-tabs,.atlas .scene-life,.atlas .bedroom-angles {
-  border:1px solid color-mix(in srgb,var(--hair) 80%,transparent);
-  background:color-mix(in srgb,var(--sheet) 92%,transparent);box-shadow:0 3px 12px #1831540b;
+  border:1px solid color-mix(in srgb,var(--hair) 88%,transparent);
+  background:color-mix(in srgb,var(--sheet) 94%,transparent);box-shadow:0 3px 12px #1831540f;
   border-radius:16px;gap:3px;padding:4px;color:var(--text)
 }
 .atlas .room-tabs button,.atlas .scene-life button,.atlas .bedroom-angles button {
-  color:var(--muted);font-weight:580;font-size:13px;height:36px;border-radius:12px;
+  color:var(--muted);font-weight:600;font-size:13px;height:36px;border-radius:12px;
 }
-.atlas .room-tabs button[aria-pressed=true],.atlas .bedroom-angles button[aria-pressed=true] {color:white}
-.atlas .room-tabs .room-tabs__indicator,.atlas .bedroom-angles button[aria-pressed=true] {background:#316ddd;box-shadow:none;border-radius:12px}
+.atlas .room-tabs button[aria-pressed=true],.atlas .bedroom-angles button[aria-pressed=true] {color:#ffffff}
+.atlas .room-tabs .room-tabs__indicator,.atlas .bedroom-angles button[aria-pressed=true] {background:#2563eb;box-shadow:none;border-radius:12px}
 .atlas .scene-life button[aria-pressed=true] {background:var(--tint);color:var(--accent)}
 .atlas .scene-life button:hover,.atlas .room-tabs button[aria-pressed=false]:hover {background:var(--wash);color:var(--accent)}
 .atlas .scene-life .hub-jump { display:none }
 .atlas .scene-life {top:auto;right:16px;bottom:16px}
-.atlas .home-scene3d__hint {background:transparent;color:var(--muted);font-size:12px;bottom:20px;backdrop-filter:none}
+.atlas .home-scene3d__hint {background:color-mix(in srgb,var(--sheet) 84%,transparent);border:1px solid color-mix(in srgb,var(--hair) 76%,transparent);color:var(--muted);font-size:12px;bottom:16px;backdrop-filter:blur(10px)}
 .atlas .bedroom-angles {bottom:16px}
 .atlas .drawing-strip {border:1px solid var(--hair);background:var(--sheet);padding:10px 14px;gap:16px;border-radius:20px;box-shadow:var(--panel-shadow);margin:0 22px 16px;min-width:0;align-items:center}
 .atlas .drawing-strip nav {scrollbar-width:thin;scrollbar-color:var(--hair) transparent;gap:5px}
@@ -904,19 +1004,132 @@ onUnmounted(() => {
  .atlas .ha-preview .light-row {min-height:clamp(34px,calc((100dvh - 585px)/8),44px)}
 }
 @media(max-width:720px){
- .atlas .home-topbar .home-edit-button {padding-inline:10px}
- .atlas .home-topbar .home-brand strong {white-space:nowrap;font-size:15px}
- .atlas .home-topbar .home-brand__mark {width:32px;height:32px}
- .atlas.with-hub .room-tabs.has-light-controls {gap:1px;width:100%;padding:4px}
- .atlas.with-hub .room-tabs.has-light-controls button {min-width:0;flex:1;justify-content:center;padding:0;gap:0}
- .atlas.with-hub .room-tabs__overview i,.atlas.with-hub .room-tabs__overview span:first-child {display:none}
- .atlas .vista {padding-block:11px}
- .atlas.with-hub .ha-preview {height:clamp(485px,86dvh,740px)}
- .atlas .ha-list .ha-row {padding-block:4px;min-height:44px}
- .atlas .ha-list h3 {height:26px}
- .atlas .hub-tabs {margin-block:10px 4px}
- .atlas .ha-top {padding-block:8px}
- .atlas .home-scene3d__hint {bottom:12px}
+ .home-experience.atlas.with-hub {
+  display:flex;
+  flex-direction:column;
+  height:100dvh;
+  overflow:hidden;
+  padding-bottom:0;
+  overscroll-behavior:none;
+ }
+ .atlas .home-topbar { padding:calc(8px + var(--safe-top, 0px)) max(12px, var(--safe-right, 0px)) 6px max(12px, var(--safe-left, 0px)); gap:8px; min-height:auto; flex:none }
+ .atlas .home-topbar .layout-menu__toggle,
+ .atlas .home-topbar .home-more__trigger { background:var(--sheet); border:1px solid var(--hair); color:var(--text) }
+ .atlas .home-topbar .home-edit-button { padding-inline:12px }
+ .atlas .home-topbar .home-brand strong { white-space:nowrap; font-size:15px }
+ .atlas .home-topbar .home-brand__mark { width:30px; height:30px }
+ .atlas.with-hub .home-stage {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:8px;
+  padding:0 10px 8px;
+ }
+ .atlas.with-hub .room-tabs.has-light-controls {
+  flex:none;
+  width:100%;
+  max-width:100%;
+  margin:0;
+  padding:4px;
+  gap:4px;
+  justify-content:flex-start;
+  overflow-x:auto;
+ }
+ .atlas.with-hub .room-tabs.has-light-controls button {
+  flex:none;
+  min-width:auto;
+  padding:0 12px;
+  gap:5px;
+ }
+ .atlas.with-hub .room-tabs__overview i,.atlas.with-hub .room-tabs__overview span:first-child { display:none }
+ .atlas.with-hub .home-scene-stack {
+  flex:1;
+  min-height:0;
+  display:flex;
+ }
+ .home-experience.atlas.with-hub .home-scene-stack > *,
+ .home-experience.atlas.with-hub:has(.drawing-strip) .home-scene-stack .home-scene3d {
+  flex:1;
+  min-height:0;
+  height:100%;
+  max-height:none;
+  aspect-ratio:auto;
+ }
+ .atlas.with-hub .scene-life { top:8px; bottom:auto; right:8px }
+ .atlas.with-hub .scene-life .hub-jump { display:none }
+ .atlas.with-hub #house-hub {
+  display:none;
+  flex:none;
+  order:3;
+ }
+ .atlas.with-hub[data-mobile-sheet="devices"] #house-hub,
+ .atlas.with-hub[data-mobile-sheet="lights"] #house-hub {
+  display:block;
+  flex:0 0 min(46dvh, 400px);
+  min-height:220px;
+ }
+ .atlas.with-hub .ha-preview {
+  position:relative;
+  inset:auto;
+  height:100%;
+  border-radius:20px;
+ }
+ .atlas.with-hub .vista,
+ .atlas.with-hub .hub-tabs { display:none }
+ .atlas.with-hub .hub-scroll { overscroll-behavior:contain; -webkit-overflow-scrolling:touch }
+ .atlas.with-hub .ha-list .ha-row { padding-block:4px; min-height:44px }
+ .atlas.with-hub .ha-list h3 { height:26px }
+ .atlas.with-hub .ha-top { padding:8px 14px }
+ .atlas.with-hub .drawing-strip {
+  display:none;
+  margin:0 10px 8px;
+  padding:8px;
+  flex:none;
+  border-radius:18px;
+ }
+ .atlas.with-hub .drawing-strip.is-mobile-open {
+  display:flex;
+ }
+ .atlas.with-hub .mobile-dock {
+  display:grid;
+  grid-template-columns:repeat(3, minmax(0, 1fr));
+  gap:6px;
+  flex:none;
+  margin:0 10px calc(8px + var(--safe-bottom, env(safe-area-inset-bottom)));
+  padding:5px;
+  border:1px solid var(--hair);
+  border-radius:18px;
+  background:color-mix(in srgb, var(--sheet) 94%, transparent);
+  box-shadow:var(--panel-shadow);
+  backdrop-filter:blur(16px);
+ }
+ .atlas.with-hub .mobile-dock button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:42px;
+  border:0;
+  border-radius:13px;
+  background:transparent;
+  color:var(--muted);
+  font:inherit;
+  font-size:13px;
+  font-weight:650;
+  cursor:pointer;
+  transition:background var(--dur-2) ease, color var(--dur-2) ease, transform var(--dur-1) ease;
+ }
+ .atlas.with-hub .mobile-dock button:active { transform:scale(0.96) }
+ .atlas.with-hub .mobile-dock button > span:first-child { font-size:17px }
+ .atlas.with-hub .mobile-dock button[aria-pressed="true"] {
+  background:var(--tint);
+  color:var(--accent);
+ }
+ .atlas .home-scene3d__hint { bottom:10px; font-size:11px; padding:5px 10px }
+ .atlas.has-mobile-sheet .home-scene3d__hint { display:none }
+ .atlas .bedroom-angles { bottom:10px }
 }
 
 /* Winter atmosphere for the Atlas shell — keeps brand blue & glass grammar intact */

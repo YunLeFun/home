@@ -79,6 +79,7 @@ export default defineNuxtConfig({
         '/',
         '/auth/callback',
         '/market',
+        '/privacy',
         '/items/air-conditioner',
         '/items/fan',
         '/items/robot-vacuum',
@@ -95,14 +96,13 @@ export default defineNuxtConfig({
       htmlAttrs: {
         lang: 'zh-CN',
       },
-      viewport: 'width=device-width,initial-scale=1',
+      viewport: 'width=device-width, initial-scale=1, viewport-fit=cover',
       link: [
         { rel: 'icon', type: 'image/svg+xml', href: '/brand-mark.svg' },
         { rel: 'icon', type: 'image/png', href: '/favicon-32x32.png', sizes: '32x32' },
         { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
       ],
       meta: [
-        { name: 'viewport', content: 'width=device-width, initial-scale=1' },
         { name: 'description', content: appDescription },
         { name: 'theme-color', content: '#eef5ff' },
         { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },

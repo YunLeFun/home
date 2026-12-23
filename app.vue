@@ -2,6 +2,7 @@
 import { appName } from '~/constants'
 
 useHomeTheme()
+useYunleHost()
 
 useHead({
   title: appName,
@@ -16,8 +17,8 @@ useHead({
 </template>
 
 <style>
-html, body , #__nuxt{
-  height: 100vh;
+html, body, #__nuxt {
+  min-height: 100dvh;
   margin: 0;
   padding: 0;
 }

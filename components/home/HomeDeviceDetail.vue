@@ -14,11 +14,13 @@ const isStudio = computed(() => plugin.value?.manifest.detailLayout === 'studio'
 const device = useDeviceState(props.deviceId)
 const { refresh: refreshSession } = useYunleSession()
 const colorMode = useColorMode()
+const { haptic } = useYunleHost()
 const running = computed(() => isDeviceRunning(props.deviceId, device.state.value))
 const tone = computed(() => getDeviceTone(props.deviceId, device.state.value))
 const motionSpeed = computed(() => getDeviceMotionSpeed(props.deviceId, device.state.value))
 
 function toggleTheme() {
+  haptic('light')
   colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark'
 }
 const topbarStatus = computed(() => {
@@ -95,7 +97,7 @@ useHead({ title: () => definition.value.name })
   --detail-tone: var(--brand-secondary);
   position: relative;
   min-height: 100dvh;
-  padding: 0 24px 40px;
+  padding: var(--safe-top, 0px) 24px calc(40px + var(--safe-bottom, 0px));
   color: var(--brand-ink);
 }
 
@@ -103,7 +105,7 @@ useHead({ title: () => definition.value.name })
 .device-detail[data-tone="heat"] { --detail-tone: var(--tone-heat); }
 .device-detail[data-tone="warm"] { --detail-tone: var(--tone-warm); }
 
-.device-detail__topbar { display: flex; align-items: center; justify-content: space-between; min-height: 76px; max-width: 1100px; margin: 0 auto; animation: rise-in var(--dur-3) var(--ease-out) backwards; }
+.device-detail__topbar { display: flex; align-items: center; justify-content: space-between; min-height: 76px; max-width: 1100px; margin: 0 auto; padding-right: var(--app-capsule-right, 0px); animation: rise-in var(--dur-3) var(--ease-out) backwards; }
 .device-detail__topbar-right { display: flex; align-items: center; gap: 8px; }
 .device-detail__theme { justify-content: center; width: 38px; min-height: 38px; padding: 0; color: var(--brand-ink); font-size: 14px; cursor: pointer; transition: transform var(--dur-2) var(--ease-spring), border-color var(--dur-2) ease; }
 .device-detail__theme:hover { transform: translateY(-1px); border-color: var(--brand-line-strong); }
@@ -137,9 +139,9 @@ useHead({ title: () => definition.value.name })
 .device-detail__panel { display: grid; place-items: center; min-width: 0; animation: rise-in var(--dur-3) var(--ease-out) 160ms backwards; }
 
 @media (max-width: 860px) {
-  .device-detail { padding: 0 14px 30px; }
+  .device-detail { padding: var(--safe-top, 0px) 14px calc(32px + var(--safe-bottom, 0px)); }
   .device-detail__main { grid-template-columns: 1fr; gap: 24px; padding-top: 12px; }
-  .device-detail__topbar { min-height: 62px; }
+  .device-detail__topbar { min-height: 60px; }
   .device-detail__integrations { justify-content: center; }
   .device-detail__vector { width: min(40%, 158px); margin-bottom: 16px; }
 }
