@@ -85,6 +85,7 @@ export default defineNuxtConfig({
         '/items/hand-warmer',
         '/items/television',
         '/items/night-light',
+        '/items/christmas-tree',
       ],
     },
   },

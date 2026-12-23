@@ -1,5 +1,5 @@
 import type { FurnitureSpec } from '~/constants/scene3d'
-import type { DevicePlacement, FurnitureEdit, FurnitureKind, FurnitureRotation, HomeObstacle, HomePoint, HomeRobotRoute, HomeSurface, HomeTemplate, HomeTemplateId } from '~/types'
+import type { BeddingFormId, BeddingSkinId, DevicePlacement, FurnitureEdit, FurnitureKind, FurnitureRotation, HomeObstacle, HomePoint, HomeRobotRoute, HomeSurface, HomeTemplate, HomeTemplateId } from '~/types'
 import type { FloorBounds, TabletopSpec, Vec3 } from './projection'
 import { FURNITURE_KINDS } from '~/constants/furniture'
 import { getHomeTemplate, getScene3DTemplate } from '~/utils/floorplan-registry'
@@ -336,7 +336,9 @@ export function resolveHomeLayout(templateId: HomeTemplateId, edits: readonly Fu
       changedRooms.add(spec.roomId)
       continue
     }
-    const to = { x: edit.x ?? spec.x, z: edit.z ?? spec.z ?? 0, rotation: quarterTurn(edit.rotation) }
+    if (edit.x === undefined || edit.z === undefined || edit.rotation === undefined)
+      continue
+    const to = { x: edit.x, z: edit.z, rotation: quarterTurn(edit.rotation) }
     const footprint = furnitureFootprint(spec, to)
     if (footprint && !insideRoom(base, spec.roomId, footprint))
       continue
@@ -349,19 +351,31 @@ export function resolveHomeLayout(templateId: HomeTemplateId, edits: readonly Fu
     const owner = spec.on ?? spec.id
     if (removed.has(owner))
       continue
+    const styleEdit = byId.get(spec.id)
+    const stylePatch = styleEdit && !styleEdit.kind && !styleEdit.removed
+      ? {
+          ...(styleEdit.skin !== undefined ? { skin: styleEdit.skin } : {}),
+          ...(styleEdit.form !== undefined ? { form: styleEdit.form } : {}),
+        }
+      : {}
     const move = moves.get(owner)
     if (!move) {
-      furniture.push(spec)
+      furniture.push(Object.keys(stylePatch).length ? { ...spec, ...stylePatch } : spec)
       continue
     }
     const at = carryPoint({ x: spec.x, z: spec.z ?? 0 }, move.from, move.to)
-    furniture.push({ ...spec, x: roundCm(at.x), z: roundCm(at.z), rotation: quarterTurn((spec.rotation ?? 0) + move.to.rotation - move.from.rotation) })
+    furniture.push({ ...spec, ...stylePatch, x: roundCm(at.x), z: roundCm(at.z), rotation: quarterTurn((spec.rotation ?? 0) + move.to.rotation - move.from.rotation) })
   }
   const known = new Set(piecesOf(templateId).map(spec => spec.id))
   for (const edit of edits) {
     if (!edit.kind || !edit.roomId || known.has(edit.id) || !FURNITURE_KINDS[edit.kind].movable || !base.rooms.some(room => room.id === edit.roomId))
       continue
-    const spec = cataloguePiece(edit.id, edit.kind, edit.roomId, { x: edit.x ?? 0, z: edit.z ?? 0, rotation: quarterTurn(edit.rotation) })
+    const baseSpec = cataloguePiece(edit.id, edit.kind, edit.roomId, { x: edit.x ?? 0, z: edit.z ?? 0, rotation: quarterTurn(edit.rotation) })
+    const spec: FurnitureSpec = {
+      ...baseSpec,
+      ...(edit.skin !== undefined ? { skin: edit.skin } : {}),
+      ...(edit.form !== undefined ? { form: edit.form } : {}),
+    }
     const footprint = furnitureFootprint(spec)
     if (footprint && !insideRoom(base, spec.roomId, footprint))
       continue
@@ -549,11 +563,46 @@ export function moveFurnitureEdit(templateId: HomeTemplateId, edits: readonly Fu
   const spec = piecesOf(templateId).find(item => item.id === id)
   if (!spec)
     return [...edits]
+  const stylePatch = {
+    ...(current?.skin !== undefined ? { skin: current.skin } : {}),
+    ...(current?.form !== undefined ? { form: current.form } : {}),
+  }
   const home = poseOf(spec)
-  // Back where the template put it: no edit needed.
-  if (home.x === at.x && home.z === at.z && home.rotation === at.rotation)
+  // Back where the template put it: keep the edit only if it carries a style override.
+  if (roundCm(home.x) === at.x && roundCm(home.z) === at.z && home.rotation === at.rotation)
+    return Object.keys(stylePatch).length ? [...rest, { id, ...stylePatch }] : rest
+  return [...rest, { id, ...at, ...stylePatch }]
+}
+
+/**
+ * Update a piece's bedding skin or arrangement form while preserving its pose.
+ */
+export function styleFurnitureEdit(
+  templateId: HomeTemplateId,
+  edits: readonly FurnitureEdit[],
+  id: string,
+  style: { skin?: BeddingSkinId, form?: BeddingFormId },
+): FurnitureEdit[] {
+  const rest = edits.filter(edit => edit.id !== id)
+  const current = edits.find(edit => edit.id === id)
+  if (!current?.kind && !isTemplatePiece(templateId, id))
+    return [...edits]
+  const nextSkin = 'skin' in style ? (style.skin && style.skin !== 'default' ? style.skin : undefined) : current?.skin
+  const nextForm = 'form' in style ? style.form : current?.form
+  const base: FurnitureEdit = current
+    ? { ...current }
+    : { id }
+  delete base.skin
+  delete base.form
+  if (nextSkin)
+    base.skin = nextSkin
+  if (nextForm)
+    base.form = nextForm
+  const hasPose = base.x !== undefined && base.z !== undefined && base.rotation !== undefined
+  const hasStyle = base.skin !== undefined || base.form !== undefined
+  if (!base.kind && !base.removed && !hasPose && !hasStyle)
     return rest
-  return [...rest, { id, ...at }]
+  return [...rest, base]
 }
 
 /**

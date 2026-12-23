@@ -3,7 +3,8 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { WarmerProfile } from '~/devices/hand-warmer/outline'
 import { cloud, sleeve } from '~/devices/hand-warmer/outline'
 import type { DeviceTone } from '~/devices/types'
-import type { DeviceKind } from '~/types'
+import type { ChristmasTreeLightMode, ChristmasTreePalette, DeviceKind } from '~/types'
+import { buildChristmasTree } from './christmas-tree'
 import type { Kit } from './kit'
 import { PALETTE, TONE_COLORS } from './kit'
 
@@ -18,6 +19,14 @@ export interface DeviceVisual {
   oscillating?: boolean
   /** Short reading shown on the device, such as the AC's target temperature. */
   display?: string
+  /** Christmas tree light effect mode. */
+  lightMode?: ChristmasTreeLightMode
+  /** Christmas tree ornament & gift color palette. */
+  palette?: ChristmasTreePalette
+  /** Whether the Christmas tree star topper is shown. */
+  topper?: boolean
+  /** Whether snow dust sits on the Christmas tree boughs. */
+  snowDust?: boolean
 }
 
 export interface DeviceModel {
@@ -29,6 +38,10 @@ export interface DeviceModel {
   light?: THREE.PointLight
   setVisual: (visual: DeviceVisual) => void
   setVideoTexture?: (texture: THREE.VideoTexture | null) => void
+  /**
+   * Whether the model has steady ambient motion that can render at the throttled ambient rate.
+   */
+  ambient?: () => boolean
   /**
    * Advance the model's own motion.
    *
@@ -952,5 +965,6 @@ export function buildDevice(kit: Kit, kind: DeviceKind): DeviceModel {
     case 'robot-vacuum': return robotVacuum(kit)
     case 'hand-warmer': return handWarmer(kit)
     case 'night-light': return nightLight(kit)
+    case 'christmas-tree': return buildChristmasTree(kit)
   }
 }

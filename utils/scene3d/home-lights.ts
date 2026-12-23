@@ -1,3 +1,5 @@
+import type { SceneWeather } from '~/composables/scene-weather'
+
 // Local preview preferences for the fifth set. Never shared with HA or device state.
 export const zones = [
   ['lounge', '客厅', '六头吊灯'],
@@ -15,6 +17,16 @@ export type LightMode = 'off' | 'auto' | 'on'
 export type RoomLighting = { modes: Partial<Record<Zone, LightMode>>; brightness: number }
 export const defaultLighting: RoomLighting = { modes: {}, brightness: 100 }
 export const phaseLamp = { day: 0, dawn: 0.4, dusk: 0.75, night: 1 }
+export const weatherLampFloor: Record<SceneWeather, number> = {
+  clear: 0,
+  cloudy: 0.25,
+  rain: 0.55,
+  snow: 0.22,
+}
+
+export function ambientLamp(phase: keyof typeof phaseLamp, weather: SceneWeather = 'clear') {
+  return Math.max(phaseLamp[phase], weatherLampFloor[weather])
+}
 
 export function normaliseLighting(value: unknown): RoomLighting {
   const saved = value as Partial<RoomLighting> | null

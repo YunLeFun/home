@@ -147,6 +147,75 @@ export async function loadResident() {
       root.rotation.y = -pitch * 0.15 + Math.sin(t * 0.8) * 0.1
     }
   }
+  const santaHat = new THREE.Group()
+  santaHat.name = 'SantaHat'
+  santaHat.visible = false
+  // Meshopt GLB, head-local coordinates. Clip_Home ends at .319, the
+  // side buns at .457 and Crown at .532. Keep the brim above the clip.
+  santaHat.position.set(0, 0.411, -0.036)
+  head.add(santaHat)
+  const foretuft = ['Crescent', 'Ink_Crescent'].map(name => model.getObjectByName(name))
+    .filter((node): node is THREE.Object3D => !!node)
+    .map(node => ({ node, visible: node.visible }))
+
+  // The resident's existing traversal disposes each geometry. Register the
+  // two fabrics separately because the GLB material pass has already run.
+  const fur = new THREE.MeshStandardMaterial({ color: '#fff8ec', roughness: 0.96 })
+  const velvet = new THREE.MeshStandardMaterial({ color: '#ce283c', roughness: 0.88 })
+  materials.add(fur)
+  materials.add(velvet)
+  function hatPart(geometry: THREE.BufferGeometry, material: THREE.Material) {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.castShadow = mesh.receiveShadow = true
+    santaHat.add(mesh)
+    return mesh
+  }
+  const cuff = new THREE.TorusGeometry(0.343, 0.07, 16, 144)
+  const trim = cuff.getAttribute('position')
+  for (let i = 0; i < trim.count; i++) {
+    const a = Math.atan2(trim.getY(i), trim.getX(i))
+    const fluff = 1 + 0.1 * Math.cos(24 * a)
+    const r = 0.343 + (Math.hypot(trim.getX(i), trim.getY(i)) - 0.343) * fluff
+    trim.setXYZ(i, r * Math.cos(a), trim.getZ(i) * fluff, -r * Math.sin(a) * 0.97)
+  }
+  cuff.computeVertexNormals()
+  hatPart(cuff, fur)
+
+  const bend = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.016, 0), new THREE.Vector3(0, 0.11, 0),
+    new THREE.Vector3(0.055, 0.264, 0.015), new THREE.Vector3(0.185, 0.357, 0.037),
+    new THREE.Vector3(0.334, 0.324, 0.082), new THREE.Vector3(0.421, 0.17, 0.113),
+  ])
+  const steps = 48
+  const sides = 48
+  const cone = new THREE.TubeGeometry(bend, steps, 1, sides)
+  const cloth = cone.getAttribute('position')
+  const point = new THREE.Vector3()
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const center = bend.getPointAt(t)
+    // Keep the wide base level. Only turn the cross sections once the
+    // velvet has narrowed enough to follow the bend without folding over.
+    const tilt = 2.68 * THREE.MathUtils.smootherstep(t, 0.27, 1)
+    for (let j = 0; j <= sides; j++) {
+      const index = i * (sides + 1) + j
+      const fold = 1 + 0.027 * Math.sin(16 * Math.PI * j / sides + t * 4)
+      const radius = 0.025 + 0.326 * (1 - t) ** 1.65 * fold
+      const a = j * Math.PI * 2 / sides
+      point.set(Math.cos(a) * Math.cos(tilt), -Math.cos(a) * Math.sin(tilt), Math.sin(a))
+      point.multiplyScalar(radius).add(center)
+      cloth.setXYZ(index, point.x, point.y, point.z)
+    }
+  }
+  cone.computeVertexNormals()
+  hatPart(cone, velvet)
+  const pom = hatPart(new THREE.SphereGeometry(0.092, 24, 16), fur)
+  pom.position.copy(bend.getPoint(1))
+  function setFestive(enabled: boolean) {
+    santaHat.visible = enabled
+    for (const { node, visible } of foretuft)
+      node.visible = visible && !enabled
+  }
   function dispose() {
     mixer.stopAllAction()
     mixer.uncacheRoot(model)
@@ -160,5 +229,5 @@ export async function loadResident() {
     })
     materials.forEach(m => m.dispose())
   }
-  return { root, update, setLighting, dispose }
+  return { root, update, setLighting, setFestive, dispose }
 }

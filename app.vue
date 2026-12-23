@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { appName } from '~/constants'
 
+useHomeTheme()
+
 useHead({
   title: appName,
 })

@@ -1,6 +1,6 @@
 import type { FurnitureVariant } from '~/constants/furniture'
 import { MASTER_WARDROBE } from '~/constants/furniture'
-import type { BuiltInHomeTemplateId, FurnitureKind, HomePoint } from '~/types'
+import type { BeddingFormId, BeddingSkinId, BuiltInHomeTemplateId, FurnitureKind, HomePoint } from '~/types'
 import type { TabletopSpec } from '~/utils/scene3d/projection'
 import { floorDepth, planX, planZ, wallHeight, worldX } from '~/utils/scene3d/projection'
 
@@ -21,6 +21,10 @@ export interface FurnitureSpec {
   d?: number
   h?: number
   variant?: FurnitureVariant
+  /** Optional bedding fabric skin override for beds. */
+  skin?: BeddingSkinId
+  /** Optional bedding drape/fold form for beds. */
+  form?: BeddingFormId
   /** Turn about the vertical, in degrees: 0 faces the viewer, 90 east, 180 north, 270 west. */
   rotation?: number
   /** Lamps glow in the evening and at night. */

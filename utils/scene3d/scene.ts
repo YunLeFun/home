@@ -2,7 +2,10 @@ import { dressSet } from './details.mjs'
 import * as THREE from 'three'
 import { eyeCamera } from './master-views.mjs'
 import { partitionLights } from './room-lamps.mjs'
-import { defaultLighting, intensity, type RoomLighting } from './home-lights'
+import { ambientLamp, defaultLighting, intensity, type RoomLighting } from './home-lights'
+import type { HomeThemeId } from '~/composables/home-theme'
+import type { SceneWeather } from '~/composables/scene-weather'
+import { createRainfield, createSnowfield, type ParticleField } from './props/particles'
 import type { ScenePhase } from '~/composables/scene-time'
 import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/constants/scene3d'
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
@@ -15,6 +18,8 @@ import type { FloorBounds, Ray3, TabletopSpec, Vec3 } from './projection'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
 import { createPlacementAtPoint, getPointAlongRoute, getRobotRoute, pointInPolygon } from '~/utils/home'
 import { apartmentWallKeys, followsWall, insideSide, nearFacade, panelDistance, placedDeviceIsVisible, planPanel, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
+import type { BeddingController } from './bedding'
+import { buildChristmasDecor, type ChristmasDecor } from './christmas-decor'
 import { buildDevice, buildRobotDock } from './devices'
 import { buildFurniture } from './furniture'
 import { EDIT_COLORS, Kit, PALETTE, TONE_COLORS } from './kit'
@@ -243,6 +248,15 @@ export class HomeScene3D {
   private wallSightlines: Vec3[] = []
   private overlayKit = new Kit()
   private deviceKit = new Kit()
+  private decorRoot = new THREE.Group()
+  private decorKit = new Kit()
+  private decor: ChristmasDecor | null = null
+  private weather: SceneWeather = 'clear'
+  private weatherRoot = new THREE.Group()
+  private weatherKit = new Kit()
+  private weatherField: ParticleField | null = null
+  private weatherDt = 0
+  private theme: HomeThemeId = 'default'
   private phaseTargets: PhaseTargets
   private lamps: SceneLamp[] = []
   private roomLighting: RoomLighting = defaultLighting
@@ -328,7 +342,7 @@ export class HomeScene3D {
     this.sun.shadow.bias = -0.0004
     this.sun.shadow.normalBias = 0.018
     this.sun.shadow.radius = options.mobile ? 2 : 3.5
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.templateRoot, this.furnitureRoot, this.deviceRoot, this.editRoot)
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.templateRoot, this.furnitureRoot, this.deviceRoot, this.decorRoot, this.weatherRoot, this.editRoot)
     this.editRoot.visible = false
 
     const beam = new THREE.MeshBasicMaterial({
@@ -404,6 +418,128 @@ export class HomeScene3D {
     this.current = lighting
   }
 
+  private phaseTargetFor(phase: ScenePhase) {
+    const base = this.snapshotLighting(PHASE_LIGHTING[phase])
+    if (phase === 'night' && this.theme === 'christmas') {
+      base.hemiSky.set('#7ca3bd')
+      base.hemiGround.set('#28373e')
+      base.hemi = 0.68
+      base.sky.set('#0f242c')
+      base.cloud.set('#3e5a6b')
+    }
+    const night = phase === 'night'
+    if (this.weather === 'cloudy') {
+      base.sunIntensity *= 0.56
+      base.sky.lerp(new THREE.Color(night ? '#182842' : '#b9c8d8'), night ? 0.5 : 0.42)
+      base.beam *= 0.2
+    }
+    else if (this.weather === 'rain') {
+      base.sunIntensity *= 0.36
+      base.hemi *= 0.86
+      base.sky.lerp(new THREE.Color(night ? '#111e33' : '#8ba4be'), night ? 0.6 : 0.58)
+      base.beam = 0
+    }
+    else if (this.weather === 'snow') {
+      base.sunIntensity *= 0.8
+      base.hemi *= 1.04
+      base.sky.lerp(new THREE.Color(night ? '#11223c' : '#dde9f6'), night ? 0.5 : 0.48)
+      base.beam *= 0.35
+    }
+    base.lamp = ambientLamp(phase, this.weather)
+    return base
+  }
+
+  setWeather(weather: SceneWeather) {
+    if (weather === this.weather)
+      return
+    this.weather = weather
+    this.rebuildWeather()
+    this.setPhase(this.phase, true)
+    this.invalidate()
+  }
+
+  private rebuildWeather() {
+    this.weatherRoot.clear()
+    this.weatherKit.dispose()
+    this.weatherKit = new Kit()
+    this.weatherField = null
+    this.weatherDt = 0
+    if (!this.home || (this.weather !== 'snow' && this.weather !== 'rain'))
+      return
+    const { template } = this.home
+    const { x0, x1, z0, z1 } = roomBounds(template, null)
+    const bounds = { x0: x0 - 0.4, x1: x1 + 0.4, z0: z0 - 0.4, z1: z1 + 0.4 }
+    const height = (isPlan(template) ? PLAN3D.height : SCENE3D.height) + 0.92
+    this.weatherField = this.weather === 'snow'
+      ? createSnowfield(this.weatherKit, { bounds, height, count: 204, size: 0.082, opacity: 0.87 })
+      : createRainfield(this.weatherKit, { bounds, height, count: 220, opacity: 0.42 })
+    this.weatherRoot.add(this.weatherField.object)
+  }
+
+  /** Toggle the festive theme (`default` ↔ `christmas`). */
+  setTheme(theme: HomeThemeId) {
+    if (theme === this.theme)
+      return
+    this.theme = theme
+    this.resident?.setFestive(theme === 'christmas')
+    this.rebuildDecor()
+    this.applyThemeBedding()
+    this.setPhase(this.phase, true)
+    this.invalidate()
+  }
+
+  private applyThemeBedding() {
+    for (const object of this.furnitureObjects.values()) {
+      const bedding = object.userData.bedding as BeddingController | undefined
+      if (!bedding)
+        continue
+      const targetSkin = bedding.explicitSkin ?? (this.theme === 'christmas' ? 'christmas-plaid' : bedding.defaultSkin)
+      bedding.applySkin(targetSkin)
+    }
+    if (this.home?.template.id === 'my-home')
+      partitionLights(THREE, this.furnitureRoot, true)
+  }
+
+  private rebuildDecor() {
+    this.decorRoot.clear()
+    this.decorKit.dispose()
+    this.decorKit = new Kit()
+    this.decor = null
+    if (this.theme !== 'christmas' || !this.home)
+      return
+    this.decor = buildChristmasDecor(this.decorKit, this.home)
+    this.decorRoot.add(this.decor.object)
+    for (const child of this.decor.object.children) {
+      if (child.userData.balconyRail)
+        continue
+      if (typeof child.userData.surfaceId === 'string') {
+        child.userData.wallKey = this.surfaceWalls.get(child.userData.surfaceId)
+      }
+      else if (child.userData.wallSide === 'back' && typeof child.userData.roomId === 'string') {
+        child.userData.wallKey = apartmentWallKeys(this.home.template, child.userData.roomId)?.back
+      }
+      else if (isPlan(this.home.template)) {
+        child.userData.wallKey = this.nearestPlanWall(child.position.x, child.position.z)
+      }
+    }
+    this.updateDecorVisibility()
+    partitionLights(THREE, this.decorRoot, this.home.template.id === 'my-home')
+  }
+
+  private updateDecorVisibility() {
+    if (!this.decor)
+      return
+    for (const child of this.decor.object.children) {
+      if (child.userData.balconyRail) {
+        child.visible = !this.roomView || this.focusRoomId === 'home-balcony'
+        continue
+      }
+      const key = child.userData.wallKey as string | undefined
+      const roomHidden = this.roomView && typeof child.userData.roomId === 'string' && child.userData.roomId !== this.focusRoomId
+      child.visible = !roomHidden && (!key || wallIsVisible(key, this.wallVisibility))
+    }
+  }
+
   /** Re-light the diorama for a time of day. */
   setPhase(phase: ScenePhase, immediate = false) {
     if (phase === this.phase && !immediate)
@@ -411,13 +547,14 @@ export class HomeScene3D {
     this.phase = phase
     this.phaseFrom = {
       ...this.current,
+      residentTint: this.current.residentTint.clone(),
       hemiSky: this.current.hemiSky.clone(),
       hemiGround: this.current.hemiGround.clone(),
       sun: this.current.sun.clone(),
       sky: this.current.sky.clone(),
       cloud: this.current.cloud.clone(),
     }
-    this.phaseTo = this.snapshotLighting(PHASE_LIGHTING[phase])
+    this.phaseTo = this.phaseTargetFor(phase)
     if (immediate || this.options.reducedMotion) {
       this.applyLighting(this.phaseTo)
       this.phaseStartedAt = -Infinity
@@ -473,6 +610,7 @@ export class HomeScene3D {
     const spec = getScene3DTemplate(template.id)
     const templateChanged = previous?.template.id !== template.id || this.templateSpec !== spec
     if (templateChanged) {
+      this.rebuildWeather()
       this.templateSpec = spec
       this.drag = null
       this.templateRoot.clear()
@@ -499,6 +637,8 @@ export class HomeScene3D {
     this.buildSurfaceOverlays(template)
     this.updateRoute()
     this.setPlacements(this.placements)
+    if (templateChanged || (this.theme === 'christmas' && previous?.furniture !== home.furniture))
+      this.rebuildDecor()
     if (templateChanged)
       this.reframe(true)
   }
@@ -521,7 +661,7 @@ export class HomeScene3D {
     }))
     const movable = new Set(furniture.filter(isMovableFurniture).map(item => item.id))
     for (const item of furniture) {
-      const built = buildFurniture(this.furnitureKit, item, this.phaseTargets, ceiling)
+      const built = buildFurniture(this.furnitureKit, item, this.phaseTargets, ceiling, template.id === 'my-home')
       if (!item.y && !item.on && item.w && item.d && !['window', 'sliding-door', 'rug', 'shower'].includes(item.kind)) {
         const shade = new THREE.Mesh(kit.plane(item.w * 1.55 + 0.2, item.d * 1.55 + 0.2), contact)
         shade.name = 'ground-shadow'
@@ -560,6 +700,7 @@ export class HomeScene3D {
         this.ticks.push(built.tick)
     }
     dressSet(this,template)
+    this.applyThemeBedding()
     for (const tick of this.ticks)
       tick(0)
     this.applyLighting(this.current)
@@ -593,6 +734,7 @@ export class HomeScene3D {
       if (child.userData.plinth || child.userData.planFloor)
         child.visible = !this.roomView || child.userData.roomId === this.focusRoomId
     }
+    this.updateDecorVisibility()
     const template = this.template
     if (!template || !this.roomView) {
       this.renderer.clippingPlanes = []
@@ -704,6 +846,7 @@ export class HomeScene3D {
         && (!key || wallIsVisible(key, this.wallVisibility))
         && (!object.userData.eyeOnly || this.insideMaster)
     }
+    this.updateDecorVisibility()
     if (updated)
       this.options.onWallVisibilityChange?.(this.wallVisibility)
     return true
@@ -1391,6 +1534,7 @@ export class HomeScene3D {
         return
       }
       this.resident = guest
+      guest.setFestive(this.theme === 'christmas')
       this.scene.add(guest.root)
     }
     this.invalidate()
@@ -1866,13 +2010,20 @@ export class HomeScene3D {
     const video = this.televisionTexture?.image as HTMLVideoElement | undefined
     busy = busy || Boolean(video && !video.requestVideoFrameCallback && !video.paused)
     const pulsing = this.editing && Boolean(this.drag ?? this.selected)
-    const ambient = !this.options.reducedMotion && (this.ticks.length > 0 || pulsing || (this.showResident && !!this.resident))
+    const deviceAmbient = [...this.devices.values()].some(entry => entry.holder.visible && entry.model.ambient?.())
+    const ambient = !this.options.reducedMotion && (this.ticks.length > 0 || pulsing || (this.showResident && !!this.resident) || Boolean(this.weatherField) || deviceAmbient)
+    if (this.weatherField)
+      this.weatherDt = Math.min(0.1, this.weatherDt + dt)
     // Ambient motion alone runs at a calmer 30 fps.
     if (busy || wallsChanged || !ambient || now - this.lastRender > 32) {
       if (ambient) {
         for (const tick of this.ticks)
           tick(time)
       }
+      this.weatherField?.update(this.weatherDt || dt, time, this.options.reducedMotion)
+      this.weatherDt = 0
+      if (this.decor && this.theme === 'christmas')
+        this.decor.update(dt, time, this.options.reducedMotion)
       if (this.editing)
         this.styleSurfaceOverlays(time)
       this.stepResident(time)
@@ -1969,6 +2120,8 @@ export class HomeScene3D {
     for (const child of this.footprint.children)
       (child as THREE.Mesh).geometry.dispose()
     this.deviceKit.dispose()
+    this.decorKit.dispose()
+    this.weatherKit.dispose()
     this.resident?.dispose()
     this.renderer.dispose()
     if (!this.renderer.getContext().isContextLost())

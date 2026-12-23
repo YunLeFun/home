@@ -2,9 +2,10 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import HomeDeviceGlyph from './HomeDeviceGlyph.vue'
 import HomeRoomTabs from './HomeRoomTabs.vue'
+import { SCENE_WEATHER_OPTIONS, useSceneWeather } from '~/composables/scene-weather'
 import { useLocalModels } from '~/composables/local-models'
 import type { DeviceTone } from '~/devices/types'
-import type { DeviceKind, FloorplanModalTab, FurnitureKind, HomeTemplateId, SurfaceTarget } from '~/types'
+import type { BeddingFormId, BeddingSkinId, DeviceKind, FloorplanModalTab, FurnitureKind, HomeTemplateId, SurfaceTarget } from '~/types'
 import type { HomeResetScope } from '~/composables/home-editor'
 import type { DeviceVisual } from '~/utils/scene3d/devices'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
@@ -26,6 +27,8 @@ const HomeFloorplanModal = defineAsyncComponent(() => import('./HomeFloorplanMod
 const HomeModelViewer = defineAsyncComponent(() => import('./HomeModelViewer.vue'))
 
 const editor = useHomeEditor()
+const homeTheme = useHomeTheme()
+const sceneWeather = useSceneWeather()
 const localModels = useLocalModels()
 const customFloorplans = computed(() => listCustomFloorplans())
 const activeLocalModel = computed(() => localModels.activeModel.value)
@@ -60,6 +63,7 @@ const deviceStates = {
   'hand-warmer': useDeviceState('hand-warmer'),
   'night-light': useDeviceState('night-light'),
   'television': useDeviceState('television'),
+  'christmas-tree': useDeviceState('christmas-tree'),
 }
 const scene3dRef = shallowRef<Scene3dApi | null>(null)
 const trayDrag = shallowRef<{ deviceId: DeviceKind; x: number; y: number } | null>(null)
@@ -134,6 +138,14 @@ const deviceVisuals = computed(() => {
     tone: deviceTones.value[kind],
   }])) as Record<DeviceKind, DeviceVisual>
   visuals.fan = { ...visuals.fan, speed: fan.speed, oscillating: fan.oscillating }
+  const tree = deviceStates['christmas-tree'].state.value
+  visuals['christmas-tree'] = {
+    ...visuals['christmas-tree'],
+    lightMode: tree.lightMode,
+    palette: tree.palette,
+    topper: tree.topper,
+    snowDust: tree.snowDust,
+  }
   const temperature = ac.targetTemperature.value
   visuals['air-conditioner'] = { ...visuals['air-conditioner'], display: temperature === null ? '' : `${temperature}°` }
   return visuals
@@ -208,6 +220,10 @@ function removeFurniture(id: string) {
   const name = furnitureName(id)
   editor.removeFurniture(id)
   showNotice(`${name}已移除，可以撤销`)
+}
+
+function styleFurniture(id: string, style: { skin?: BeddingSkinId, form?: BeddingFormId }) {
+  editor.styleFurniture(id, style)
 }
 
 function addFurniture(kind: FurnitureKind) {
@@ -352,6 +368,17 @@ function selectOverview() {
   overviewMode.value = true
 }
 
+function cycleWeather() {
+  sceneWeather.cycleWeather()
+  const current = SCENE_WEATHER_OPTIONS.find(option => option.id === sceneWeather.weather.value)!
+  showNotice(`已切换天气氛围：${current.label}`)
+}
+
+function toggleHomeTheme() {
+  homeTheme.toggleChristmas()
+  showNotice(homeTheme.isChristmas.value ? '已开启圣诞家园装扮' : '已切回默认家园主题')
+}
+
 function toggleEditMode() {
   editor.editMode.value = !editor.editMode.value
   editor.selectedFurnitureId.value = null
@@ -422,6 +449,7 @@ onUnmounted(() => {
     </div>
     <HomeTopbar
       :template-id="editor.state.value.templateId"
+      :theme="homeTheme.theme.value"
       :active-model-id="localModels.activeModelId.value"
       :custom-plans="customFloorplans"
       :local-models="localModels.models.value"
@@ -435,6 +463,7 @@ onUnmounted(() => {
       @change-template="changeTemplate"
       @select-model="selectLocalModel"
       @open-floorplan="openFloorplanModal('ai')"
+      @toggle-theme="toggleHomeTheme"
       @toggle-edit="toggleEditMode"
       @undo="editor.undo"
       @redo="editor.redo"
@@ -497,6 +526,8 @@ onUnmounted(() => {
               :robot-progress="robot.visualProgress.value"
               :robot-cleaning="robotState.status === 'cleaning'"
               :edit-mode="editor.editMode.value"
+              :theme="homeTheme.theme.value"
+              :weather="sceneWeather.weather.value"
               :inset-right="editor.selectedDeviceId.value && !editor.editMode.value ? 380 : 0"
               @select="selectDevice"
               @room-select="selectRoom"
@@ -509,10 +540,13 @@ onUnmounted(() => {
               @nudge-furniture="nudgeFurniture"
               @rotate-furniture="rotateFurniture"
               @remove-furniture="removeFurniture"
+              @style-furniture="styleFurniture"
               @add-furniture="addFurniture"
               @reset="resetHome"
               @ready="scene3dReady = true"
               @television-pause="pauseTelevision"
+              @toggle-theme="toggleHomeTheme"
+              @cycle-weather="cycleWeather"
               @failed="handle3dFailed"
             />
           </ClientOnly>
@@ -716,6 +750,25 @@ onUnmounted(() => {
 .atlas .home-scene3d { border-radius:22px;box-shadow:var(--panel-shadow);border-color:var(--hair) }
 .atlas .home-scene3d[data-phase=day] {background:radial-gradient(ellipse at 50% 26%,#fff 0%,#e9f2fb 64%,#deeaf6)}
 .atlas .home-scene3d[data-phase=night] {background:radial-gradient(ellipse at 50% 36%,#354d70,#1c2e47 78%)}
+.atlas .home-scene3d[data-weather="cloudy"] {
+  --weather-sky: #c7d6e5;
+  --weather-night: #202f47;
+}
+.atlas .home-scene3d[data-weather="rain"] {
+  --weather-sky: #a6bed6;
+  --weather-night: #132238;
+}
+.atlas .home-scene3d[data-weather="snow"] {
+  --weather-sky: #dde9f6;
+  --weather-night: #1e3655;
+}
+.atlas .home-scene3d[data-weather]:not([data-weather="clear"]) {
+  --weather-backdrop: radial-gradient(ellipse at 50% 28%, color-mix(in srgb, var(--weather-sky) 24%, white), var(--weather-sky));
+  background: var(--weather-backdrop);
+}
+.atlas .home-scene3d[data-phase="night"][data-weather]:not([data-weather="clear"]) {
+  --weather-backdrop: radial-gradient(ellipse at 50% 36%, color-mix(in srgb, var(--weather-night) 78%, #83abda), var(--weather-night) 80%);
+}
 .atlas .home-scene3d:not(.is-editing)::before {
   content:''; position:absolute;inset:0;pointer-events:none;
   background-image:radial-gradient(circle, #86a4c269 .75px, transparent .9px);background-size:19px 19px;
@@ -759,8 +812,11 @@ onUnmounted(() => {
   .atlas.with-hub .home-stage__control {right:calc(var(--rail) + 54px)}
   .atlas.with-hub .home-notice { left:calc((100% - var(--rail) - 16px)/2);bottom:86px }
   .atlas:not(.with-hub) .room-tabs {max-width:calc(100% - 86px)}
-  .atlas.with-hub .home-scene3d:has(.bedroom-angles) .scene-life {left:16px;right:auto}
+  .atlas.with-hub .home-scene3d:has(.bedroom-angles) .scene-life {left:16px;right:auto;max-width:calc(100% - 260px)}
   .atlas.with-hub .bedroom-angles {left:auto;right:16px;transform:none}
+}
+@media(min-width:961px) and (max-width:1260px) {
+  .atlas.with-hub .home-scene3d:has(.bedroom-angles) .scene-life {bottom:66px;left:16px;right:auto;max-width:calc(100% - 32px)}
 }
 @media(min-width:961px) and (max-width:1170px) {
   .atlas .home-scene3d__hint {display:none}
@@ -861,6 +917,40 @@ onUnmounted(() => {
  .atlas .hub-tabs {margin-block:10px 4px}
  .atlas .ha-top {padding-block:8px}
  .atlas .home-scene3d__hint {bottom:12px}
+}
+
+/* Winter atmosphere for the Atlas shell — keeps brand blue & glass grammar intact */
+html[data-home-theme="christmas"] .atlas .home-scene3d[data-phase=day] {
+  background:
+    radial-gradient(circle at 16% 12%, rgba(255, 234, 184, 0.24), transparent 34%),
+    var(--weather-backdrop, radial-gradient(ellipse at 50% 24%, #ffffff 0%, #ebf4fc 64%, #dfeaf6 100%));
+}
+html[data-home-theme="christmas"] .atlas .home-scene3d[data-phase=night] {
+  background:
+    radial-gradient(circle at 20% 14%, rgba(255, 212, 130, 0.12), transparent 34%),
+    radial-gradient(circle at 82% 16%, rgba(162, 204, 255, 0.14), transparent 30%),
+    var(--weather-backdrop, radial-gradient(ellipse at 50% 34%, #223c63 0%, #142642 68%, #0e1b31 100%));
+}
+html[data-home-theme="christmas"] .atlas .home-topbar .home-theme-toggle.is-christmas {
+  border:1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  background:var(--tint);
+  color:var(--accent);
+}
+html[data-home-theme="christmas"] .atlas .home-topbar .home-theme-toggle.is-christmas > span:first-child {
+  color:#d99326;
+}
+html[data-home-theme="christmas"] .atlas:has(.home-scene3d[data-phase=night]) .home-topbar .home-theme-toggle.is-christmas > span:first-child {
+  color:#ffd07a;
+}
+html[data-home-theme="christmas"] .atlas .scene-life button.is-christmas[aria-pressed=true] {
+  background:var(--tint);
+  color:var(--accent);
+}
+html[data-home-theme="christmas"] .atlas .scene-life button.is-christmas[aria-pressed=true] > i {
+  color:#d99326;
+}
+html[data-home-theme="christmas"] .atlas:has(.home-scene3d[data-phase=night]) .scene-life button.is-christmas[aria-pressed=true] > i {
+  color:#ffd07a;
 }
 
 </style>

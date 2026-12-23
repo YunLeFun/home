@@ -17,6 +17,7 @@ const LEGACY_PLUGIN_KIND_ALIASES: Record<string, DeviceKind> = {
   'cn.elpsy.electric-fan': 'fan',
   'fun.yunle.electric-fan': 'fan',
   'fun.yunle.night-light': 'night-light',
+  'fun.yunle.christmas-tree': 'christmas-tree',
 }
 
 /**

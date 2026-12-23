@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef } from 'vue'
-import { intensity, phaseLamp, zones } from '~/utils/scene3d/home-lights'
-import type { LightMode, RoomLighting, Zone } from '~/utils/scene3d/home-lights'
-const props = defineProps<{ phase: keyof typeof phaseLamp }>()
+import type { SceneWeather } from '~/composables/scene-weather'
+import { ambientLamp, intensity, zones } from '~/utils/scene3d/home-lights'
+import type { LightMode, phaseLamp, RoomLighting, Zone } from '~/utils/scene3d/home-lights'
+const props = withDefaults(defineProps<{ phase: keyof typeof phaseLamp, weather?: SceneWeather }>(), { weather: 'clear' })
 const settings = defineModel<RoomLighting>({ required: true })
 const emit = defineEmits<{ close: [] }>()
 const closeButton = shallowRef<HTMLButtonElement>()
@@ -11,7 +12,7 @@ const modes = [
   ['on', '开'],
   ['off', '关'],
 ] as const
-const level = (id: Zone) => intensity(id, settings.value, phaseLamp[props.phase])
+const level = (id: Zone) => intensity(id, settings.value, ambientLamp(props.phase, props.weather))
 const count = computed(() => zones.filter(([id]) => level(id) > 0).length)
 function change(mode: LightMode, zone?: Zone) {
   const next = { ...settings.value.modes }

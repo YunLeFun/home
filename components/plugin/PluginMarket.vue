@@ -24,6 +24,13 @@ const PREVIEW_TONES: Record<DeviceKind, DeviceTone[]> = {
   'robot-vacuum': ['active'],
   'hand-warmer': ['warm'],
   'night-light': ['warm'],
+  'christmas-tree': ['warm', 'cool'],
+}
+
+function previewToneLabel(kind: DeviceKind, tone: DeviceTone) {
+  if (kind === 'christmas-tree')
+    return tone === 'cool' ? '冰蓝' : '暖金'
+  return tone === 'cool' ? '制冷' : tone === 'heat' ? '制热' : '运行'
 }
 
 const plugins = computed(() => HOME_DEVICE_ORDER.map((kind) => {
@@ -282,7 +289,7 @@ const ICON_SAMPLE = `export const icon = definePluginIcon({
                 :aria-pressed="previewRunning && previewTone === tone"
                 @click="previewRunning = true; previewTone = tone"
               >
-                {{ tone === 'cool' ? '制冷' : tone === 'heat' ? '制热' : '运行' }}
+                {{ previewToneLabel(detail.kind, tone) }}
               </button>
             </div>
           </div>

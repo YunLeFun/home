@@ -95,13 +95,25 @@ describe('cloud home persistence', () => {
     const state = normalizeHomeState({ templateId: 'studio', placements: [{ deviceId: 'fan', u: 7, v: -2 }] })
 
     expect(state.templateId).toBe('studio')
-    expect(state.placements).toHaveLength(6)
+    expect(state.placements).toHaveLength(7)
     expect(state.placements.find(item => item.deviceId === 'night-light')?.surfaceId).toBe('studio-table')
+    expect(state.placements.find(item => item.deviceId === 'christmas-tree')?.surfaceId).toBe('studio-floor')
     expect(state.placements.find(item => item.deviceId === 'fan')).toMatchObject({ u: 1, v: 0 })
     expect(state.placements.find(item => item.deviceId === 'television')?.surfaceId).toBe('studio-wall')
   })
 
   it('starts untouched homes at the migration epoch so cloud state wins', () => {
     expect(createDefaultHomeState().changedAt).toBe('1970-01-01T00:00:00.000Z')
+  })
+
+  it.each(['cloud-apartment', 'studio', 'my-home'] as const)('places the default christmas-tree clearly inside %s without colliding with furniture', (templateId) => {
+    const furnished = resolveHomeLayout(templateId).template
+    const state = createDefaultHomeState(templateId)
+    const tree = state.placements.find(item => item.deviceId === 'christmas-tree')!
+    const others = state.placements.filter(item => item.deviceId !== 'christmas-tree')
+    const surface = furnished.surfaces.find(item => item.id === tree.surfaceId)!
+    const world = surfacePointToWorld(surface, tree.u, tree.v)
+    const placed = createPlacementAtPoint(furnished, 'christmas-tree', world, others, tree.rotation, surface.id)
+    expect(placed?.surfaceId, `${templateId}: ${JSON.stringify(world)}`).toBe(tree.surfaceId)
   })
 })

@@ -6,7 +6,7 @@ import { useHomeEditor } from '~/composables/home-editor'
 import { FURNITURE_KINDS } from '~/constants/furniture'
 import { clearCustomFloorplans, createHomeStateForTemplate, exportCustomFloorplans, getHomeTemplate, getScene3DTemplate, MAX_CUSTOM_FLOORPLANS, registerCustomFloorplan, removeCustomFloorplan, replaceCustomFloorplans } from '~/utils/floorplan-registry'
 import { compileCustomFloorplan, exportHomeToFloorplanJson, SAMPLE_CUSTOM_FLOORPLANS } from '~/utils/floorplan'
-import { createPlacementAtPoint, normalizeHomeState, normalizeSavedLayouts } from '~/utils/home'
+import { createPlacementAtPoint, createPlacementInRoom, hasPlacementCollision, normalizeHomeState, normalizeSavedLayouts, placementToWorld } from '~/utils/home'
 import { resolveHomeLayout } from '~/utils/scene3d/layout'
 import { projectPlacement } from '~/utils/scene3d/projection'
 
@@ -42,7 +42,7 @@ describe('custom floorplan v1 spec', () => {
     expect(result.scene3d.plan?.walls.length).toBeGreaterThanOrEqual(5)
     expect(Object.keys(result.scene3d.tabletops)).toEqual(['f-table-top', 'f-stand-top'])
     expect(result.template.robotRoutes).toHaveLength(2)
-    expect(result.defaultPlacements).toHaveLength(6)
+    expect(result.defaultPlacements).toHaveLength(7)
     for (const placement of result.defaultPlacements) {
       expect(placement.surfaceId, placement.deviceId).not.toBeNull()
       expect(projectPlacement(result.template, placement, result.scene3d.tabletops)).not.toBeNull()
@@ -282,5 +282,168 @@ describe('custom floorplan v1 spec', () => {
       rooms: [{ id: 'room-1', name: '房间', x: 0, y: 0, width: 400, height: 400 }],
     }, false)
     expect(overflow.ok).toBe(false)
+  })
+
+  it('places christmas-tree clear of furniture and other devices on sample and single-room floorplans', () => {
+    for (const sample of SAMPLE_CUSTOM_FLOORPLANS) {
+      const reg = registerCustomFloorplan(sample, false)
+      assert(reg.ok)
+      const resolved = resolveHomeLayout(sample.id)
+      const placements = createHomeStateForTemplate(sample.id).placements
+      const tree = placements.find(item => item.deviceId === 'christmas-tree')!
+      if (tree.surfaceId) {
+        const point = placementToWorld(resolved.template, tree)
+        assert(point)
+        expect(hasPlacementCollision(resolved.template, tree, placements), sample.id).toBe(false)
+        expect(createPlacementAtPoint(resolved.template, 'christmas-tree', point, placements.filter(p => p.deviceId !== 'christmas-tree'), 0, tree.surfaceId), sample.id).not.toBeNull()
+      }
+    }
+
+    const singleRoom = compileCustomFloorplan({
+      schemaVersion: 1,
+      id: 'single-room-tree',
+      name: '单间测试',
+      width: 500,
+      height: 400,
+      rooms: [{ id: 'main', name: '主室', x: 0, y: 0, width: 500, height: 400 }],
+    })
+    assert(singleRoom.ok)
+    assert(registerCustomFloorplan(singleRoom.plan, false).ok)
+    const resolved = resolveHomeLayout(singleRoom.plan.id)
+    const tree = singleRoom.defaultPlacements.find(item => item.deviceId === 'christmas-tree')!
+    assert(tree.surfaceId)
+    expect(hasPlacementCollision(resolved.template, tree, singleRoom.defaultPlacements)).toBe(false)
+  })
+
+  it('migrates legacy generated floor surfaces without widening custom polygons', () => {
+    const legacySketch = compileCustomFloorplan({
+      schemaVersion: 1,
+      sketch: true,
+      id: 'legacy-sketch-floor',
+      name: '旧手绘户型',
+      width: 500,
+      height: 400,
+      rooms: [{ id: 'r1', name: '客厅', x: 0, y: 0, width: 500, height: 400 }],
+      surfaces: [
+        {
+          id: 'r1-floor',
+          roomId: 'r1',
+          name: '客厅地面',
+          kind: 'floor',
+          polygon: [{ x: 18, y: 18 }, { x: 482, y: 18 }, { x: 482, y: 382 }, { x: 18, y: 382 }],
+          accepts: ['fan', 'robot-vacuum'],
+        },
+        {
+          id: 'custom-floor',
+          roomId: 'r1',
+          name: '仅风扇区',
+          kind: 'floor',
+          polygon: [{ x: 40, y: 40 }, { x: 140, y: 40 }, { x: 140, y: 140 }, { x: 40, y: 140 }],
+          accepts: ['fan', 'robot-vacuum'],
+        },
+      ],
+    })
+    assert(legacySketch.ok)
+    const migrated = legacySketch.template.surfaces.find(s => s.id === 'r1-floor')!
+    const custom = legacySketch.template.surfaces.find(s => s.id === 'custom-floor')!
+    expect(migrated.accepts).toContain('christmas-tree')
+    expect(custom.accepts).not.toContain('christmas-tree')
+    expect(createPlacementInRoom(legacySketch.template, 'christmas-tree', 'r1', [])).not.toBeNull()
+
+    // Non-sketch persisted generated plan migrates too.
+    const legacyPlan = compileCustomFloorplan({
+      schemaVersion: 1,
+      id: 'legacy-plan-floor',
+      name: '旧 AI 户型',
+      width: 500,
+      height: 400,
+      rooms: [{ id: 'r1', name: '客厅', x: 0, y: 0, width: 500, height: 400 }],
+      surfaces: [
+        {
+          id: 'r1-floor',
+          roomId: 'r1',
+          name: '客厅地面',
+          kind: 'floor',
+          polygon: [{ x: 18, y: 18 }, { x: 482, y: 18 }, { x: 482, y: 382 }, { x: 18, y: 382 }],
+          accepts: ['fan', 'robot-vacuum'],
+        },
+      ],
+    })
+    assert(legacyPlan.ok)
+    expect(legacyPlan.template.surfaces[0]!.accepts).toContain('christmas-tree')
+
+    // Restricted custom polygon sharing the generated id and name is preserved.
+    const restricted = compileCustomFloorplan({
+      schemaVersion: 1,
+      sketch: true,
+      id: 'restricted-floor-poly',
+      name: '限制地面',
+      width: 500,
+      height: 400,
+      rooms: [{ id: 'r1', name: '客厅', x: 0, y: 0, width: 500, height: 400 }],
+      surfaces: [
+        {
+          id: 'r1-floor',
+          roomId: 'r1',
+          name: '客厅地面',
+          kind: 'floor',
+          polygon: [{ x: 40, y: 40 }, { x: 140, y: 40 }, { x: 140, y: 140 }, { x: 40, y: 140 }],
+          accepts: ['fan', 'robot-vacuum'],
+        },
+      ],
+    })
+    assert(restricted.ok)
+    expect(restricted.template.surfaces[0]!.accepts).not.toContain('christmas-tree')
+  })
+
+  it('keeps automatic tree placement inside room outlines and clear of furniture footprints', () => {
+    const lShaped = compileCustomFloorplan({
+      schemaVersion: 1,
+      id: 'l-shaped-tree-plan',
+      name: 'L 型客厅',
+      width: 800,
+      height: 400,
+      rooms: [
+        {
+          id: 'living',
+          name: '客厅',
+          x: 0,
+          y: 0,
+          width: 500,
+          height: 400,
+          outline: [
+            { x: 0, y: 0 },
+            { x: 500, y: 0 },
+            { x: 500, y: 400 },
+            { x: 250, y: 400 },
+            { x: 250, y: 200 },
+            { x: 0, y: 200 },
+          ],
+        },
+        { id: 'bedroom', name: '卧室', x: 500, y: 0, width: 300, height: 400 },
+      ],
+    })
+    assert(lShaped.ok)
+    const tree = lShaped.defaultPlacements.find(item => item.deviceId === 'christmas-tree')!
+    assert(tree.surfaceId)
+    const point = placementToWorld(lShaped.template, tree)
+    assert(point)
+    if (tree.roomId === 'living')
+      expect(point.x > 250 || point.y < 200).toBe(true)
+
+    const reimportedMyHome = compileCustomFloorplan(exportHomeToFloorplanJson(getHomeTemplate('my-home'), getScene3DTemplate('my-home')))
+    assert(reimportedMyHome.ok)
+    const myTree = reimportedMyHome.defaultPlacements.find(item => item.deviceId === 'christmas-tree')!
+    assert(myTree.surfaceId)
+    const myPoint = placementToWorld(reimportedMyHome.template, myTree)
+    assert(myPoint)
+    const sofa = reimportedMyHome.scene3d.furniture.find(item => item.id === 'home-living-sofa')!
+    const sofaX = reimportedMyHome.template.width / 2 + sofa.x * 100
+    const sofaY = reimportedMyHome.template.height / 2 + (sofa.z ?? 0) * 100
+    const sofaHalfX = ((sofa.d ?? 0.89) / 2) * 100
+    const sofaHalfY = ((sofa.w ?? 2.22) / 2) * 100
+    const dx = Math.max(0, Math.abs(myPoint.x - sofaX) - sofaHalfX)
+    const dy = Math.max(0, Math.abs(myPoint.y - sofaY) - sofaHalfY)
+    expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(20)
   })
 })

@@ -2,6 +2,8 @@ import { FURNITURE_KINDS, isFurnitureKind } from '~/constants/furniture'
 import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
 import { createHomeStateForTemplate, getHomeTemplate, hasHomeTemplate, MAX_CUSTOM_FLOORPLANS, registerCustomFloorplan } from '~/utils/floorplan-registry'
 import type {
+  BeddingFormId,
+  BeddingSkinId,
   CustomFloorplanDocument,
   DeviceKind,
   DevicePlacement,
@@ -349,6 +351,17 @@ function readFurnitureRotation(value: unknown): FurnitureRotation | undefined {
   return value === 0 || value === 90 || value === 180 || value === 270 ? value : undefined
 }
 
+const BEDDING_SKIN_IDS = new Set<BeddingSkinId>(['default', 'olive-tartan', 'christmas-plaid', 'winter-frost', 'warm-cream'])
+const BEDDING_FORM_IDS = new Set<BeddingFormId>(['neat', 'draped', 'folded'])
+
+function readBeddingSkin(value: unknown): BeddingSkinId | undefined {
+  return typeof value === 'string' && BEDDING_SKIN_IDS.has(value as BeddingSkinId) ? value as BeddingSkinId : undefined
+}
+
+function readBeddingForm(value: unknown): BeddingFormId | undefined {
+  return typeof value === 'string' && BEDDING_FORM_IDS.has(value as BeddingFormId) ? value as BeddingFormId : undefined
+}
+
 function readFurnitureEdit(raw: unknown, template: Pick<HomeTemplate, 'rooms'>): FurnitureEdit | null {
   if (!raw || typeof raw !== 'object')
     return null
@@ -361,14 +374,29 @@ function readFurnitureEdit(raw: unknown, template: Pick<HomeTemplate, 'rooms'>):
   const x = typeof record.x === 'number' && Number.isFinite(record.x) ? Math.round(record.x * 100) / 100 : undefined
   const z = typeof record.z === 'number' && Number.isFinite(record.z) ? Math.round(record.z * 100) / 100 : undefined
   const rotation = readFurnitureRotation(record.rotation)
-  if (x === undefined || z === undefined || rotation === undefined)
+  const skin = readBeddingSkin(record.skin)
+  const form = readBeddingForm(record.form)
+  const hasPose = x !== undefined && z !== undefined && rotation !== undefined
+  const hasStyle = skin !== undefined || form !== undefined
+  const stylePatch = {
+    ...(skin !== undefined ? { skin } : {}),
+    ...(form !== undefined ? { form } : {}),
+  }
+  if (record.kind === undefined) {
+    if (!hasPose && !hasStyle)
+      return null
+    return {
+      id,
+      ...(hasPose ? { x, z, rotation } : {}),
+      ...stylePatch,
+    }
+  }
+  if (!hasPose)
     return null
-  if (record.kind === undefined)
-    return { id, x, z, rotation }
   const roomId = typeof record.roomId === 'string' ? record.roomId : null
   if (!isFurnitureKind(record.kind) || !roomId || !template.rooms.some(room => room.id === roomId))
     return null
-  return { id, kind: record.kind, roomId, x, z, rotation }
+  return { id, kind: record.kind, roomId, x, z, rotation, ...stylePatch }
 }
 
 /**

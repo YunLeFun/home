@@ -6,6 +6,8 @@ const props = defineProps({
   live: Boolean,
   lights: Boolean,
   phase: { type: String, default: null },
+  theme: { type: String, default: 'default' },
+  weather: { type: String, default: 'clear' },
   names: { type: Object, default: null },
   report: { type: Object, default: null },
   failed: Boolean,
@@ -75,6 +77,7 @@ watch(
     if (body.value) body.value.scrollTop = 0
   },
 )
+const overcast = computed(() => props.weather === 'cloudy' || props.weather === 'rain')
 const night = computed(() => props.phase === 'night')
 </script>
 <template>
@@ -91,10 +94,16 @@ const night = computed(() => props.phase === 'night')
           </pattern>
         </defs>
         <rect width="360" height="98" fill="url(#horizon)" />
-        <circle cx="285" cy="33" r="27" fill="#fff" opacity=".14" />
-        <circle cx="285" cy="33" r="17" :fill="night ? '#fff4d0' : '#ffdd8f'" />
+        <circle cx="285" cy="33" r="27" fill="#fff" :opacity="overcast ? 0.06 : 0.14" />
+        <circle cx="285" cy="33" r="17" :opacity="overcast ? 0.68 : 1" :fill="night ? '#fff4d0' : '#ffdd8f'" />
         <path
-          v-if="night"
+          v-if="overcast"
+          d="M148 38q3-10 17-10 12-24 32-8 17-4 22 10 11 0 15 8Z M247 43q3-10 17-10 9-18 27-9 19-21 37 2 16-2 24 17Z"
+          fill="#fff"
+          :opacity="night ? 0.32 : 0.78"
+        />
+        <path
+          v-else-if="night"
           d="M212 20v7m-3-3.5h6m108-6v4m-2-2h4m-75 12v4m-2-2h4m-83-21v4m-2-2h4"
           stroke="#fff"
           stroke-linecap="round"
@@ -109,6 +118,27 @@ const night = computed(() => props.phase === 'night')
         <path d="M167 99l26-10h15V76h20v21h8V64l13-6 12 6v34h15V75h22v23h17V54l16-8 15 8v44h14v10" fill="var(--building)" />
         <path d="M238 66h20v30h-20zm80-11h26v41h-26zm-40 24h17v15h-17z" fill="url(#windows)" />
         <path d="M0 98q64-9 138-4t112-2 113-5v12" fill="var(--building)" opacity=".7" />
+        <path
+          v-if="weather === 'rain'"
+          d="M160 44l-3 8m19-6-2 6m16-9-3 9m19-6-2 6m17-9-3 8m20 3-3 9m25-15-3 8m17-10-2 6m17-4-3 9m20-10-3 8m20-7-2 6m18-8-3 8m13 6-2 6"
+          stroke="#eaf6ff"
+          stroke-width="1.6"
+          stroke-linecap="round"
+        />
+        <g v-if="weather === 'snow'" fill="#fff" :opacity="night ? 0.72 : 0.85">
+          <circle cx="152" cy="18" r="1.4" />
+          <circle cx="176" cy="31" r="1.1" opacity="0.65" />
+          <circle cx="204" cy="14" r="1.6" />
+          <circle cx="232" cy="28" r="1.2" opacity="0.7" />
+          <circle cx="248" cy="48" r="1.1" opacity="0.6" />
+          <circle cx="268" cy="16" r="1.4" />
+          <circle cx="312" cy="24" r="1.7" />
+          <circle cx="330" cy="42" r="1.2" opacity="0.7" />
+          <circle cx="344" cy="19" r="1.1" opacity="0.6" />
+          <circle cx="192" cy="54" r="1" opacity="0.55" />
+          <circle cx="222" cy="60" r="1.3" opacity="0.65" />
+          <circle cx="298" cy="56" r="1.1" opacity="0.58" />
+        </g>
       </svg>
       <time>{{ time }}</time><span>{{ day }}</span>
     </header>

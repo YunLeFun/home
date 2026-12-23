@@ -4,10 +4,12 @@ import { appName } from '~/constants'
 import { getHomeTemplate, listHomeTemplates } from '~/utils/floorplan-registry'
 import { isLocalModelId } from '~/utils/local-models'
 import HomeLayoutMenu from './HomeLayoutMenu.vue'
+import type { HomeThemeId } from '~/composables/home-theme'
 import type { CompiledCustomFloorplan, HomeSyncStatus, HomeTemplateId, LocalModelMeta, SavedHomeLayout } from '~/types'
 
 const props = defineProps<{
   templateId: HomeTemplateId
+  theme?: HomeThemeId
   activeModelId?: string | null
   customPlans?: readonly CompiledCustomFloorplan[]
   localModels?: readonly LocalModelMeta[]
@@ -24,6 +26,7 @@ const emit = defineEmits<{
   changeTemplate: [templateId: HomeTemplateId]
   selectModel: [modelId: string]
   openFloorplan: []
+  toggleTheme: []
   toggleEdit: []
   undo: []
   redo: []
@@ -125,6 +128,16 @@ onMounted(refresh)
     </div>
 
     <div class="home-topbar__actions">
+      <button
+        class="ui-btn home-theme-toggle"
+        :class="{ 'is-christmas': theme === 'christmas' }"
+        type="button"
+        :aria-pressed="theme === 'christmas'"
+        :title="theme === 'christmas' ? '切换回默认家园主题' : '切换到圣诞装扮主题'"
+        @click="emit('toggleTheme')"
+      >
+        <span class="i-carbon-snowflake" /><span class="home-market-link__text">{{ theme === 'christmas' ? '圣诞主题' : '节日主题' }}</span>
+      </button>
       <NuxtLink class="ui-btn home-market-link" to="/market" title="家电市场">
         <span class="i-carbon-store" /><span class="home-market-link__text">市场</span>
       </NuxtLink>
@@ -202,6 +215,14 @@ onMounted(refresh)
 .home-history, .home-floorplan-btn { flex: none; }
 .home-market-link { background: transparent; border-color: transparent; }
 .home-market-link:hover { background: var(--brand-glass); }
+.home-theme-toggle { background: transparent; border-color: transparent; }
+.home-theme-toggle.is-christmas {
+  border-color: color-mix(in srgb, var(--brand-primary) 26%, transparent);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+.home-theme-toggle.is-christmas > span:first-child { color: #d99326; }
+html.dark .home-theme-toggle.is-christmas > span:first-child { color: #ffd07a; }
 @media (max-width: 1040px) {
   .home-topbar { gap: 12px; padding-inline: 14px; }
   .home-topbar__templates { padding-left: 12px; }
@@ -220,7 +241,7 @@ onMounted(refresh)
   .home-topbar__actions { gap: 6px; }
   .home-brand small, .home-market-link__text { display: none; }
   .home-brand__mark { width: 34px; height: 34px; }
-  .home-market-link { width: 38px; padding: 0; background: var(--brand-glass); border-color: var(--brand-outline); }
+  .home-market-link, .home-theme-toggle { width: 38px; padding: 0; background: var(--brand-glass); border-color: var(--brand-outline); }
   .home-edit-button { padding: 0 10px; }
   .home-template-select { gap: 5px; padding-inline: 8px; }
 }

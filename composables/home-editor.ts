@@ -1,10 +1,10 @@
 import { computed, onMounted, onUnmounted, readonly, shallowRef, toRaw, watch } from 'vue'
 import { createHomeStateForTemplate, getHomeTemplate, hydrateCustomFloorplans } from '~/utils/floorplan-registry'
-import type { DeviceKind, DevicePlacement, FurnitureEdit, FurnitureKind, HomeSyncStatus, HomeTemplateId, SavedHomeLayout, SurfaceTarget, VirtualHomeState } from '~/types'
+import type { BeddingFormId, BeddingSkinId, DeviceKind, DevicePlacement, FurnitureEdit, FurnitureKind, HomeSyncStatus, HomeTemplateId, SavedHomeLayout, SurfaceTarget, VirtualHomeState } from '~/types'
 import type { FurniturePose, FurnitureProblem } from '~/utils/scene3d/layout'
 import { selectCloudSyncDirection } from '~/utils/cloud-sync'
-import { clamp, createPlacementAtPoint, createPlacementInRoom, defaultRoomId, hasPlacementCollision, MAX_SAVED_LAYOUTS, normalizeHomeState, normalizeLayoutName, settlePlacements } from '~/utils/home'
-import { addFurnitureInRoom, furnitureProblem, moveFurnitureEdit, nearestFurniturePose, poseOf, quarterTurn, removeFurnitureEdit, resolveHomeLayout } from '~/utils/scene3d/layout'
+import { clamp, createPlacementAtPoint, createPlacementInRoom, defaultRoomId, hasPlacementCollision, MAX_SAVED_LAYOUTS, normalizeHomeState, normalizeLayoutName, pointInPolygon, settlePlacements, surfacePointToWorld } from '~/utils/home'
+import { addFurnitureInRoom, furnitureProblem, moveFurnitureEdit, nearestFurniturePose, poseOf, quarterTurn, removeFurnitureEdit, resolveHomeLayout, styleFurnitureEdit } from '~/utils/scene3d/layout'
 
 const STORAGE_KEY = 'yun-home:layout:v1'
 const ACTIVE_ROOM_STORAGE_KEY = 'yun-home:active-room:v1'
@@ -33,14 +33,19 @@ function restoreHome(value: unknown): VirtualHomeState {
     if (fan?.u === 0.43 && fan.v === 0.14 && fan.rotation === 0) Object.assign(fan, { u: 0.27, v: 0.925 })
   }
   for (const layout of [state, ...state.layouts]) {
-    const lamp = layout.placements.find(placement => placement.deviceId === 'night-light')
-    if (!lamp?.roomId || !lamp.surfaceId)
-      continue
     const { template } = resolveHomeLayout(layout.templateId, layout.furniture)
-    if (template.surfaces.some(surface => surface.id === lamp.surfaceId) && !hasPlacementCollision(template, lamp, layout.placements))
-      continue
-    const free = createPlacementInRoom(template, 'night-light', lamp.roomId, layout.placements, lamp.rotation)
-    Object.assign(lamp, free ?? { roomId: null, surfaceId: null, u: 0.5, v: 0.5 })
+    for (const deviceId of ['night-light', 'christmas-tree'] as const) {
+      const item = layout.placements.find(placement => placement.deviceId === deviceId)
+      if (!item?.roomId || !item.surfaceId)
+        continue
+      const surface = template.surfaces.find(entry => entry.id === item.surfaceId && entry.accepts.includes(deviceId))
+      const point = surface ? surfacePointToWorld(surface, item.u, item.v) : null
+      const blocked = Boolean(surface?.kind === 'floor' && point && template.obstacles?.some(obstacle => obstacle.roomId === surface.roomId && pointInPolygon(point, obstacle.polygon)))
+      if (surface && !blocked && !hasPlacementCollision(template, item, layout.placements))
+        continue
+      const free = createPlacementInRoom(template, deviceId, item.roomId, layout.placements, item.rotation)
+      Object.assign(item, free ?? { roomId: null, surfaceId: null, u: 0.5, v: 0.5 })
+    }
   }
   return state
 }
@@ -232,6 +237,10 @@ export function useHomeEditor() {
     if (selectedFurnitureId.value === id)
       selectedFurnitureId.value = null
     setFurniture(removeFurnitureEdit(state.value.templateId, state.value.furniture, id))
+  }
+
+  function styleFurniture(id: string, style: { skin?: BeddingSkinId, form?: BeddingFormId }) {
+    setFurniture(styleFurnitureEdit(state.value.templateId, state.value.furniture, id, style))
   }
 
   /**
@@ -511,6 +520,7 @@ export function useHomeEditor() {
     rotateFurniture,
     nudgeFurniture,
     removeFurniture,
+    styleFurniture,
     addFurniture,
     reset,
     saveLayout,

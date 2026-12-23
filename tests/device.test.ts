@@ -70,4 +70,14 @@ describe('device state reducers', () => {
     expect(isDeviceAction('television', { type: 'set-source', sourceUrl: 'https://user:secret@media.example.com/video.mp4' })).toBe(false)
     expect(isDeviceAction('television', { type: 'set-source', sourceUrl: 'https://media.example.com/video.mp4' })).toBe(true)
   })
+
+  it('controls christmas-tree state and validates actions', () => {
+    let state = createDefaultDeviceState('christmas-tree', changedAt)
+    state = reduceDeviceState('christmas-tree', state, { type: 'set-palette', palette: 'pastel' }, changedAt)
+    state = reduceDeviceState('christmas-tree', state, { type: 'set-light-mode', lightMode: 'breathe' }, changedAt)
+    state = reduceDeviceState('christmas-tree', state, { type: 'set-power', power: false }, changedAt)
+    expect(state).toMatchObject({ power: false, palette: 'pastel', lightMode: 'breathe', topper: true, snowDust: true })
+    expect(isDeviceAction('christmas-tree', { type: 'set-palette', palette: 'pastel' })).toBe(true)
+    expect(isDeviceAction('christmas-tree', { type: 'set-palette', palette: 'invalid' })).toBe(false)
+  })
 })

@@ -3,7 +3,10 @@ import { isLocalPanel, ownerHeaders } from '~/utils/local-account'
 import HaStatus from './HaStatus.vue'
 import HaQuick from './HaQuick.vue'
 import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
-import type { DeviceKind, DevicePlacement, FurnitureKind, SurfaceTarget, TelevisionState } from '~/types'
+import { type SceneWeather, SCENE_WEATHER_OPTIONS, useRainAmbiance } from '~/composables/scene-weather'
+import type { HomeThemeId } from '~/composables/home-theme'
+import type { BeddingFormId, BeddingSkinId, DeviceKind, DevicePlacement, FurnitureKind, SurfaceTarget, TelevisionState } from '~/types'
+import { BEDDING_FORMS, BEDDING_SKINS } from '~/constants/bedding'
 import type { ApartmentWallSide, WallMode, WallVisibility } from '~/utils/scene3d/apartment-walls'
 import type { DeviceVisual } from '~/utils/scene3d/devices'
 import type { HomeResetScope } from '~/composables/home-editor'
@@ -35,6 +38,9 @@ const props = defineProps<{
   editMode?: boolean
   /** Width of an overlay covering the right side, in CSS pixels. */
   insetRight?: number
+  /** Active home theme (`default` or `christmas`). */
+  theme?: HomeThemeId
+  weather?: SceneWeather
 }>()
 
 const emit = defineEmits<{
@@ -49,9 +55,12 @@ const emit = defineEmits<{
   nudgeFurniture: [id: string, dx: number, dz: number]
   rotateFurniture: [id: string]
   removeFurniture: [id: string]
+  styleFurniture: [id: string, style: { skin?: BeddingSkinId, form?: BeddingFormId }]
   addFurniture: [kind: FurnitureKind]
   reset: [scope: HomeResetScope]
   televisionPause: []
+  toggleTheme: []
+  cycleWeather: []
   ready: []
   failed: []
 }>()
@@ -107,6 +116,8 @@ function revealHub() {
 watch([() => props.home.template.id, () => props.editMode], () => {
   lightingMenu.value = false
 })
+const weatherMeta = computed(() => SCENE_WEATHER_OPTIONS.find(option => option.id === props.weather) ?? SCENE_WEATHER_OPTIONS[0])
+const rain = useRainAmbiance()
 const { phase: clockPhase } = useSceneTime()
 const lighting = shallowRef<'night' | 'day' | null>(null)
 const phase = computed(() => lighting.value ?? (props.handDrawn ? 'day' : clockPhase.value))
@@ -122,6 +133,33 @@ const timeToggleLabel = computed(() =>
 function toggleLighting() {
   lighting.value = phase.value === 'night' ? 'day' : 'night'
   scene?.wakeResident()
+}
+
+const isBespokeMasterBed = computed(() => props.home.template.id === 'my-home' && selectedFurniture.value?.id === 'home-bedroom-a-bed')
+const isSelectedBed = computed(() => selectedFurniture.value?.kind === 'bed'
+  && selectedFurniture.value?.variant !== 'bare'
+  && !(props.home.template.id === 'my-home' && selectedFurniture.value?.id === 'home-bedroom-b-bed'))
+const selectedBedSkin = computed<BeddingSkinId>(() => selectedFurniture.value?.skin ?? 'default')
+const selectedBedForm = computed<BeddingFormId>(() => selectedFurniture.value?.form ?? (isBespokeMasterBed.value ? 'draped' : 'neat'))
+const bedSkinLabel = computed(() => BEDDING_SKINS.find(item => item.id === selectedBedSkin.value)?.label ?? '跟随主题')
+const bedFormLabel = computed(() => BEDDING_FORMS.find(item => item.id === selectedBedForm.value)?.label ?? '整洁铺平')
+
+function cycleBedSkin() {
+  const bed = selectedFurniture.value
+  if (!bed)
+    return
+  const idx = BEDDING_SKINS.findIndex(item => item.id === selectedBedSkin.value)
+  const next = BEDDING_SKINS[(idx + 1) % BEDDING_SKINS.length]!
+  emit('styleFurniture', bed.id, { skin: next.id })
+}
+
+function cycleBedForm() {
+  const bed = selectedFurniture.value
+  if (!bed)
+    return
+  const idx = BEDDING_FORMS.findIndex(item => item.id === selectedBedForm.value)
+  const next = BEDDING_FORMS[(idx + 1) % BEDDING_FORMS.length]!
+  emit('styleFurniture', bed.id, { form: next.id })
 }
 const washerInfo = shallowRef<HTMLDialogElement | null>(null)
 const resident = shallowRef(false)
@@ -956,6 +994,8 @@ onMounted(async () => {
     scene.setPhase(phase.value, true)
     scene.setPlacements(props.placements)
     scene.setHome(props.home)
+    scene.setTheme(props.theme ?? 'default')
+    scene.setWeather(props.weather ?? 'clear')
     scene.setWallVisibility(wallMode.value, manualWalls.value)
     scene.setFurnitureSelection(props.selectedFurnitureId ?? null)
     scene.setVisuals(props.visuals)
@@ -1067,7 +1107,19 @@ watch(
   () => props.insetRight,
   () => scene?.setInsetRight(insetFor()),
 )
+watch(
+  () => props.weather,
+  (weather) => {
+    if (weather !== 'rain')
+      rain.stop()
+    scene?.setWeather(weather ?? 'clear')
+  },
+)
 watch(phase, (value) => scene?.setPhase(value))
+watch(
+  () => props.theme,
+  (value) => scene?.setTheme(value ?? 'default'),
+)
 </script>
 
 <template>
@@ -1083,6 +1135,7 @@ watch(phase, (value) => scene?.setPhase(value))
       'is-over-door': overDoor && !editMode,
     }"
     :data-phase="phase"
+    :data-weather="weather ?? 'clear'"
     aria-label="云之彼端 3D 家园"
   >
     <Teleport v-if="ready && home.template.id === 'my-home' && !editMode" to="#house-hub">
@@ -1091,6 +1144,8 @@ watch(phase, (value) => scene?.setPhase(value))
         :live="live"
         :lights="lightingMenu"
         :phase="phase"
+        :theme="theme"
+        :weather="props.weather ?? 'clear'"
         :names="names"
         :report="report ?? undefined"
         :failed="failed"
@@ -1107,7 +1162,7 @@ watch(phase, (value) => scene?.setPhase(value))
         @authorize="authorizeHA"
         @tab="switchHub"
       >
-        <RoomLights v-if="lightingMenu" v-model="roomSettings" :phase="phase" @close="closeLights" />
+        <RoomLights v-if="lightingMenu" v-model="roomSettings" :phase="phase" :weather="props.weather ?? 'clear'" @close="closeLights" />
         <HaQuick
           v-else-if="remoteOpen"
           :key="selectedHA"
@@ -1189,7 +1244,7 @@ watch(phase, (value) => scene?.setPhase(value))
         </button>
       </Transition>
       <button v-if="!editMode && home.template.id === 'my-home'" class="hub-jump" type="button" @click="revealHub">
-        <i class="i-carbon-settings-adjust" aria-hidden="true" />控制
+        <i class="i-carbon-settings-adjust" aria-hidden="true" /><span class="scene-life__label">控制</span>
       </button>
       <button
         v-if="!live && !editMode && home.template.id === 'my-home'"
@@ -1203,6 +1258,17 @@ watch(phase, (value) => scene?.setPhase(value))
       <button
         v-if="!editMode"
         type="button"
+        class="scene-life__theme"
+        :class="{ 'is-christmas': theme === 'christmas' }"
+        :aria-pressed="theme === 'christmas'"
+        :title="theme === 'christmas' ? '关闭圣诞家园装扮' : '开启圣诞家园装扮'"
+        @click="emit('toggleTheme')"
+      >
+        <i class="i-carbon-snowflake" /><span>圣诞<span v-if="theme === 'christmas'" class="scene-life__label">装扮</span></span>
+      </button>
+      <button
+        v-if="!editMode"
+        type="button"
         :aria-label="loadingGuest ? '小云搬家中' : failedGuest ? '重试加载小云' : '小云入住'"
         :aria-busy="loadingGuest"
         :aria-pressed="resident"
@@ -1210,11 +1276,30 @@ watch(phase, (value) => scene?.setPhase(value))
         title="开空调钻被窝，关灯睡觉，扫地时搭便车"
         @click="toggleGuest"
       >
-        <i class="i-carbon-cloud" />{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}
+        <i class="i-carbon-cloud" /><span class="scene-life__label">{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}</span>
+      </button>
+      <button
+        v-if="!editMode"
+        type="button"
+        :aria-pressed="(weather ?? 'clear') !== 'clear'"
+        title="切换天气氛围：晴朗 / 多云 / 细雨 / 飘雪"
+        @click="emit('cycleWeather')"
+      >
+        <i :class="weatherMeta.icon" /><span>{{ weatherMeta.label }}</span>
+      </button>
+      <button
+        v-if="!editMode && weather === 'rain'"
+        type="button"
+        aria-label="雨声"
+        :title="rain.playing.value ? '关闭雨声' : '开启雨声'"
+        :aria-pressed="rain.playing.value"
+        @click="rain.toggle"
+      >
+        <i :class="rain.playing.value ? 'i-carbon-volume-up-filled' : 'i-carbon-volume-mute'" />
       </button>
       <button v-if="!editMode" type="button" :aria-label="timeToggleLabel" :title="timeToggleLabel" @click="toggleLighting">
         <i :class="phase === 'night' ? 'i-carbon-asleep' : 'i-carbon-sun'" />
-        <span v-if="home.template.id === 'my-home'">{{ phase === 'night' ? '夜景' : '日景' }}</span>
+        <span v-if="home.template.id === 'my-home'" class="scene-life__label">{{ phase === 'night' ? '夜景' : '日景' }}</span>
       </button>
     </div>
     <HomeSceneWalls
@@ -1285,6 +1370,14 @@ watch(phase, (value) => scene?.setPhase(value))
         @keydown="handleFurnitureKeydown"
       >
         <strong>{{ PHOTO_LABELS[selectedFurniture.id] ?? FURNITURE_KINDS[selectedFurniture.kind].name }}</strong>
+        <template v-if="isSelectedBed">
+          <button type="button" title="切换床品皮肤" @click="cycleBedSkin">
+            <span class="i-carbon-color-palette" />床品 · {{ bedSkinLabel }}
+          </button>
+          <button type="button" title="切换被子形态" @click="cycleBedForm">
+            <span class="i-carbon-layers" />被形 · {{ bedFormLabel }}
+          </button>
+        </template>
         <button type="button" title="旋转 (R)" @click="emit('rotateFurniture', selectedFurniture.id)">
           <span class="i-carbon-rotate-clockwise" />旋转
         </button>
@@ -1787,6 +1880,9 @@ watch(phase, (value) => scene?.setPhase(value))
   z-index: 4;
   inset: 12px 12px auto auto;
   display: flex;
+  max-width: calc(100% - 32px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--brand-line);
@@ -1799,6 +1895,7 @@ watch(phase, (value) => scene?.setPhase(value))
   display: none;
 }
 .scene-life button {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1895,6 +1992,18 @@ watch(phase, (value) => scene?.setPhase(value))
     display: none;
   }
 }
+@media (max-width: 600px) {
+  .scene-life .scene-life__theme i {
+    display: none;
+  }
+  .scene-life .scene-life__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 @media (max-width: 480px) {
   .home-scene3d__toolbar strong {
     display: none;
@@ -1905,7 +2014,7 @@ watch(phase, (value) => scene?.setPhase(value))
     padding: 3px;
   }
   .scene-life button {
-    padding: 0 6px;
+    padding: 0 4px;
   }
   .home-scene3d__hint {
     left: 50%;

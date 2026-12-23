@@ -1,5 +1,6 @@
 import type { AnyDevicePlugin } from './types'
 import { airConditionerPlugin } from './air-conditioner'
+import { christmasTreePlugin } from './christmas-tree'
 import { fanPlugin } from './fan'
 import { handWarmerPlugin } from './hand-warmer'
 import { nightLightPlugin } from './night-light'
@@ -18,6 +19,7 @@ export const BUILTIN_DEVICE_PLUGINS: AnyDevicePlugin[] = [
   handWarmerPlugin,
   televisionPlugin,
   nightLightPlugin,
+  christmasTreePlugin,
 ]
 
 /**

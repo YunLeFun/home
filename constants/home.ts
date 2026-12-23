@@ -2,6 +2,7 @@ import type { DevicePluginIcon } from '~/devices/icon'
 import type { DevicePluginManifest } from '~/devices/types'
 import type { BuiltInHomeTemplateId, DeviceKind, HomeTemplate, VirtualHomeState } from '~/types'
 import { airConditionerManifest } from '~/devices/air-conditioner/manifest'
+import { christmasTreeManifest } from '~/devices/christmas-tree/manifest'
 import { fanManifest } from '~/devices/fan/manifest'
 import { handWarmerManifest } from '~/devices/hand-warmer/manifest'
 import { nightLightManifest } from '~/devices/night-light/manifest'
@@ -43,6 +44,7 @@ export const HOME_DEVICE_ORDER: DeviceKind[] = [
   'robot-vacuum',
   'hand-warmer',
   'night-light',
+  'christmas-tree',
 ]
 
 export const HOME_DEVICES: Record<DeviceKind, HomeDeviceDefinition> = {
@@ -52,6 +54,7 @@ export const HOME_DEVICES: Record<DeviceKind, HomeDeviceDefinition> = {
   'robot-vacuum': fromManifest(robotVacuumManifest),
   'hand-warmer': fromManifest(handWarmerManifest),
   'night-light': fromManifest(nightLightManifest),
+  'christmas-tree': fromManifest(christmasTreeManifest),
 }
 
 export const HOME_TEMPLATES: Record<BuiltInHomeTemplateId, HomeTemplate> = {
@@ -69,14 +72,14 @@ export const HOME_TEMPLATES: Record<BuiltInHomeTemplateId, HomeTemplate> = {
     surfaces: [
       { id: 'living-wall', roomId: 'living-room', name: '客厅墙面', kind: 'wall', polygon: [{ x: 55, y: 125 }, { x: 570, y: 125 }, { x: 570, y: 430 }, { x: 55, y: 430 }], accepts: ['air-conditioner', 'television'] },
       { id: 'living-left-wall', roomId: 'living-room', name: '客厅左墙', kind: 'wall', wallSide: 'left', polygon: [{ x: 54, y: 65 }, { x: 386, y: 65 }, { x: 386, y: 405 }, { x: 54, y: 405 }], accepts: ['air-conditioner'] },
-      { id: 'living-floor', roomId: 'living-room', name: '客厅地面', kind: 'floor', polygon: [{ x: 35, y: 585 }, { x: 600, y: 585 }, { x: 620, y: 790 }, { x: 15, y: 790 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'living-floor', roomId: 'living-room', name: '客厅地面', kind: 'floor', polygon: [{ x: 35, y: 585 }, { x: 600, y: 585 }, { x: 620, y: 790 }, { x: 15, y: 790 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'living-table', roomId: 'living-room', name: '客厅桌面', kind: 'tabletop', polygon: [{ x: 336, y: 535 }, { x: 526, y: 535 }, { x: 526, y: 590 }, { x: 336, y: 590 }], accepts: ['hand-warmer', 'night-light'] },
       { id: 'bedroom-wall', roomId: 'bedroom', name: '卧室墙面', kind: 'wall', polygon: [{ x: 640, y: 130 }, { x: 995, y: 130 }, { x: 995, y: 430 }, { x: 640, y: 430 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'bedroom-floor', roomId: 'bedroom', name: '卧室地面', kind: 'floor', polygon: [{ x: 635, y: 590 }, { x: 1005, y: 590 }, { x: 1005, y: 716 }, { x: 635, y: 716 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'bedroom-floor', roomId: 'bedroom', name: '卧室地面', kind: 'floor', polygon: [{ x: 635, y: 590 }, { x: 1005, y: 590 }, { x: 1005, y: 716 }, { x: 635, y: 716 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'bedroom-table', roomId: 'bedroom', name: '卧室床头柜', kind: 'tabletop', polygon: [{ x: 933, y: 500 }, { x: 985, y: 500 }, { x: 985, y: 565 }, { x: 933, y: 565 }], accepts: ['hand-warmer', 'night-light'] },
       { id: 'bathroom-floor', roomId: 'bathroom', name: '卫浴干区', kind: 'floor', polygon: [{ x: 1035, y: 646 }, { x: 1295, y: 646 }, { x: 1295, y: 715 }, { x: 1035, y: 715 }], accepts: ['robot-vacuum'] },
       { id: 'utility-wall', roomId: 'utility-room', name: '家政区墙面', kind: 'wall', polygon: [{ x: 1325, y: 130 }, { x: 1495, y: 130 }, { x: 1495, y: 390 }, { x: 1325, y: 390 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'utility-floor', roomId: 'utility-room', name: '厨洗区地面', kind: 'floor', polygon: [{ x: 1325, y: 605 }, { x: 1565, y: 605 }, { x: 1565, y: 780 }, { x: 1325, y: 780 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'utility-floor', roomId: 'utility-room', name: '厨洗区地面', kind: 'floor', polygon: [{ x: 1325, y: 605 }, { x: 1565, y: 605 }, { x: 1565, y: 780 }, { x: 1325, y: 780 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'utility-table', roomId: 'utility-room', name: '家政操作台', kind: 'tabletop', polygon: [{ x: 1334, y: 425 }, { x: 1480, y: 425 }, { x: 1480, y: 505 }, { x: 1334, y: 505 }], accepts: ['hand-warmer', 'night-light'] },
     ],
     robotRoutes: [
@@ -96,7 +99,7 @@ export const HOME_TEMPLATES: Record<BuiltInHomeTemplateId, HomeTemplate> = {
     ],
     surfaces: [
       { id: 'studio-wall', roomId: 'studio-room', name: '单间墙面', kind: 'wall', polygon: [{ x: 90, y: 110 }, { x: 1500, y: 110 }, { x: 1500, y: 420 }, { x: 90, y: 420 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'studio-floor', roomId: 'studio-room', name: '单间地面', kind: 'floor', polygon: [{ x: 45, y: 585 }, { x: 1550, y: 585 }, { x: 1600, y: 790 }, { x: 0, y: 790 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'studio-floor', roomId: 'studio-room', name: '单间地面', kind: 'floor', polygon: [{ x: 45, y: 585 }, { x: 1550, y: 585 }, { x: 1600, y: 790 }, { x: 0, y: 790 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'studio-table', roomId: 'studio-room', name: '书桌桌面', kind: 'tabletop', polygon: [{ x: 1040, y: 440 }, { x: 1345, y: 440 }, { x: 1360, y: 520 }, { x: 1025, y: 520 }], accepts: ['hand-warmer', 'night-light'] },
     ],
     robotRoutes: [
@@ -127,17 +130,17 @@ export const HOME_TEMPLATES: Record<BuiltInHomeTemplateId, HomeTemplate> = {
       { id: 'home-bathroom-wall', roomId: 'home-bathroom', name: '卫生间墙面', kind: 'wall', run: [{ x: 162, y: 142 }, { x: 162, y: 325 }], polygon: [{ x: 8, y: 30 }, { x: 88, y: 30 }, { x: 88, y: 150 }, { x: 8, y: 150 }], accepts: ['air-conditioner', 'television'] },
       { id: 'home-bathroom-floor', roomId: 'home-bathroom', name: '卫生间地面', kind: 'floor', polygon: [{ x: 12, y: 154 }, { x: 150, y: 154 }, { x: 150, y: 313 }, { x: 12, y: 313 }], accepts: ['fan', 'robot-vacuum'] },
       { id: 'home-kitchen-wall', roomId: 'home-kitchen', name: '厨房墙面', kind: 'wall', run: [{ x: 232, y: 325 }, { x: 232, y: 565 }], polygon: [{ x: 20, y: 30 }, { x: 220, y: 30 }, { x: 220, y: 140 }, { x: 20, y: 140 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'home-kitchen-floor', roomId: 'home-kitchen', name: '厨房地面', kind: 'floor', polygon: [{ x: 12, y: 337 }, { x: 220, y: 337 }, { x: 220, y: 553 }, { x: 12, y: 553 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'home-kitchen-floor', roomId: 'home-kitchen', name: '厨房地面', kind: 'floor', polygon: [{ x: 12, y: 337 }, { x: 220, y: 337 }, { x: 220, y: 553 }, { x: 12, y: 553 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'home-kitchen-counter', roomId: 'home-kitchen', name: '厨房台面', kind: 'tabletop', polygon: [{ x: 32, y: 451 }, { x: 59, y: 451 }, { x: 59, y: 475 }, { x: 32, y: 475 }], accepts: ['hand-warmer', 'night-light'] },
-      { id: 'home-balcony-floor', roomId: 'home-balcony', name: '阳台地面', kind: 'floor', polygon: [{ x: 192, y: 577 }, { x: 600, y: 577 }, { x: 600, y: 699 }, { x: 192, y: 699 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'home-balcony-floor', roomId: 'home-balcony', name: '阳台地面', kind: 'floor', polygon: [{ x: 192, y: 577 }, { x: 600, y: 577 }, { x: 600, y: 699 }, { x: 192, y: 699 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'home-living-wall', roomId: 'home-living', name: '客厅墙面', kind: 'wall', run: [{ x: 647, y: 356 }, { x: 647, y: 565 }], polygon: [{ x: 15, y: 40 }, { x: 195, y: 40 }, { x: 195, y: 190 }, { x: 15, y: 190 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'home-living-floor', roomId: 'home-living', name: '客厅地面', kind: 'floor', polygon: [{ x: 244, y: 12 }, { x: 635, y: 12 }, { x: 635, y: 553 }, { x: 244, y: 553 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'home-living-floor', roomId: 'home-living', name: '客厅地面', kind: 'floor', polygon: [{ x: 244, y: 12 }, { x: 635, y: 12 }, { x: 635, y: 553 }, { x: 244, y: 553 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'home-living-table', roomId: 'home-living', name: '客厅茶几', kind: 'tabletop', polygon: [{ x: 386, y: 398 }, { x: 426, y: 398 }, { x: 426, y: 430 }, { x: 386, y: 430 }], accepts: ['hand-warmer', 'night-light'] },
       { id: 'home-bedroom-a-wall', roomId: 'home-bedroom-a', name: '卧室 A 墙面', kind: 'wall', run: [{ x: 980, y: 263 }, { x: 980, y: 565 }], polygon: [{ x: 15, y: 30 }, { x: 290, y: 30 }, { x: 290, y: 120 }, { x: 15, y: 120 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'home-bedroom-a-floor', roomId: 'home-bedroom-a', name: '卧室 A 地面', kind: 'floor', polygon: [{ x: 659, y: 275 }, { x: 968, y: 275 }, { x: 968, y: 553 }, { x: 659, y: 553 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'home-bedroom-a-floor', roomId: 'home-bedroom-a', name: '卧室 A 地面', kind: 'floor', polygon: [{ x: 659, y: 275 }, { x: 968, y: 275 }, { x: 968, y: 553 }, { x: 659, y: 553 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'home-bedroom-a-table', roomId: 'home-bedroom-a', name: '卧室 A 床头柜', kind: 'tabletop', polygon: [{ x: 937, y: 519 }, { x: 965, y: 519 }, { x: 965, y: 549 }, { x: 937, y: 549 }], accepts: ['hand-warmer', 'night-light'] },
       { id: 'home-bedroom-b-wall', roomId: 'home-bedroom-b', name: '卧室 B 墙面', kind: 'wall', run: [{ x: 647, y: 0 }, { x: 980, y: 0 }], polygon: [{ x: 15, y: 30 }, { x: 318, y: 30 }, { x: 318, y: 120 }, { x: 15, y: 120 }], accepts: ['air-conditioner', 'television'] },
-      { id: 'home-bedroom-b-floor', roomId: 'home-bedroom-b', name: '卧室 B 地面', kind: 'floor', polygon: [{ x: 659, y: 12 }, { x: 968, y: 12 }, { x: 968, y: 251 }, { x: 659, y: 251 }], accepts: ['fan', 'robot-vacuum'] },
+      { id: 'home-bedroom-b-floor', roomId: 'home-bedroom-b', name: '卧室 B 地面', kind: 'floor', polygon: [{ x: 659, y: 12 }, { x: 968, y: 12 }, { x: 968, y: 251 }, { x: 659, y: 251 }], accepts: ['fan', 'robot-vacuum', 'christmas-tree'] },
       { id: 'home-bedroom-b-table', roomId: 'home-bedroom-b', name: '卧室 B 床头柜', kind: 'tabletop', polygon: [{ x: 773, y: 15 }, { x: 803, y: 15 }, { x: 803, y: 45 }, { x: 773, y: 45 }], accepts: ['hand-warmer', 'night-light'] },
     ],
     robotRoutes: [
@@ -159,6 +162,7 @@ export const defaultPlacements: Record<BuiltInHomeTemplateId, VirtualHomeState['
     { deviceId: 'robot-vacuum', roomId: 'utility-room', surfaceId: 'utility-floor', u: 0.76, v: 0.78, rotation: 0 },
     { deviceId: 'hand-warmer', roomId: 'living-room', surfaceId: 'living-table', u: 0.58, v: 0.45, rotation: 0 },
     { deviceId: 'night-light', roomId: 'bedroom', surfaceId: 'bedroom-table', u: 0.3, v: 0.62, rotation: 0 },
+    { deviceId: 'christmas-tree', roomId: 'living-room', surfaceId: 'living-floor', u: 0.14, v: 0.68, rotation: 0 },
   ],
   'studio': [
     { deviceId: 'television', roomId: 'studio-room', surfaceId: 'studio-wall', u: 0.37, v: 0.58, rotation: 0 },
@@ -167,6 +171,7 @@ export const defaultPlacements: Record<BuiltInHomeTemplateId, VirtualHomeState['
     { deviceId: 'robot-vacuum', roomId: 'studio-room', surfaceId: 'studio-floor', u: 0.58, v: 0.82, rotation: 0 },
     { deviceId: 'hand-warmer', roomId: 'studio-room', surfaceId: 'studio-table', u: 0.54, v: 0.45, rotation: 0 },
     { deviceId: 'night-light', roomId: 'studio-room', surfaceId: 'studio-table', u: 0.19, v: 0.5, rotation: 0 },
+    { deviceId: 'christmas-tree', roomId: 'studio-room', surfaceId: 'studio-floor', u: 0.14, v: 0.52, rotation: 0 },
   ],
   'my-home': [
     { deviceId: 'television', roomId: 'home-bedroom-a', surfaceId: 'home-bedroom-a-wall', u: 0.6, v: 0.52, rotation: 0 },
@@ -175,6 +180,7 @@ export const defaultPlacements: Record<BuiltInHomeTemplateId, VirtualHomeState['
     { deviceId: 'robot-vacuum', roomId: 'home-living', surfaceId: 'home-living-floor', u: 0.59, v: 0.62, rotation: 0 },
     { deviceId: 'hand-warmer', roomId: 'home-living', surfaceId: 'home-living-table', u: 0.5, v: 0.5, rotation: 0 },
     { deviceId: 'night-light', roomId: 'home-bedroom-a', surfaceId: 'home-bedroom-a-table', u: 0.5, v: 0.5, rotation: 0 },
+    { deviceId: 'christmas-tree', roomId: 'home-living', surfaceId: 'home-living-floor', u: 0.08, v: 0.4, rotation: 0 },
   ],
 }
 

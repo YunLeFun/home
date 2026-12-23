@@ -1,4 +1,4 @@
-export type DeviceKind = 'air-conditioner' | 'fan' | 'robot-vacuum' | 'hand-warmer' | 'television' | 'night-light'
+export type DeviceKind = 'air-conditioner' | 'fan' | 'robot-vacuum' | 'hand-warmer' | 'television' | 'night-light' | 'christmas-tree'
 
 export type DeviceStateSyncStatus = 'local' | 'syncing' | 'synced' | 'unauthorized' | 'error'
 
@@ -128,6 +128,26 @@ export type TelevisionAction =
   | { type: 'toggle-muted' }
   | { type: 'set-source'; sourceUrl: string }
 
+export type ChristmasTreeLightMode = 'warm' | 'twinkle' | 'breathe' | 'aurora'
+export type ChristmasTreePalette = 'classic' | 'frost' | 'pastel'
+
+export interface ChristmasTreeState {
+  power: boolean
+  lightMode: ChristmasTreeLightMode
+  palette: ChristmasTreePalette
+  topper: boolean
+  snowDust: boolean
+  stateChangedAt: string
+}
+
+export type ChristmasTreeAction =
+  | { type: 'toggle' }
+  | { type: 'set-power'; power: boolean }
+  | { type: 'set-light-mode'; lightMode: ChristmasTreeLightMode }
+  | { type: 'set-palette'; palette: ChristmasTreePalette }
+  | { type: 'toggle-topper' }
+  | { type: 'toggle-snow-dust' }
+
 export interface DeviceStateMap {
   'air-conditioner': AirConditionerState
   'fan': FanState
@@ -135,6 +155,7 @@ export interface DeviceStateMap {
   'hand-warmer': HandWarmerState
   'night-light': { power: boolean, stateChangedAt: string }
   'television': TelevisionState
+  'christmas-tree': ChristmasTreeState
 }
 
 export interface DeviceActionMap {
@@ -144,6 +165,7 @@ export interface DeviceActionMap {
   'hand-warmer': HandWarmerAction
   'night-light': { type: 'set-power', power: boolean }
   'television': TelevisionAction
+  'christmas-tree': ChristmasTreeAction
 }
 
 export type DeviceRuntimeState = DeviceStateMap[DeviceKind]

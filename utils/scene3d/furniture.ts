@@ -245,7 +245,7 @@ function rug(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
   return { object }
 }
 
-function bed(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
+function bed(kit: Kit, spec: FurnitureSpec, bespokeMasterBed = false): BuiltFurniture {
   const w = spec.w ?? 3
   const d = spec.d ?? 2.6
   const wood = kit.material(PALETTE.wood, { roughness: 0.65 })
@@ -259,8 +259,18 @@ function bed(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
       object.add(kit.mesh(kit.roundedBox(w - 0.22, 0.004, 0.01, 0.002), kit.material('#dcd7cd'), 0, 0.53, (d - 0.22) * (i / 12 - 0.5)))
     return { object }
   }
-  const { quilt, fold, tuck } = makeDuvet(kit, w, d)
+  const { quilt, fold, tuck, applySkin } = makeDuvet(kit, w, d, {
+    skin: spec.skin,
+    // Master bed's default draped + seatedRise mesh is sculpted in master.mjs on my-home only.
+    form: bespokeMasterBed && spec.id === 'home-bedroom-a-bed' && (!spec.form || spec.form === 'draped') ? 'neat' : spec.form,
+  })
   object.add(quilt, fold)
+  object.userData.beddingForm = spec.form ?? null
+  object.userData.bedding = {
+    defaultSkin: 'warm-cream',
+    explicitSkin: spec.skin && spec.skin !== 'default' ? spec.skin : null,
+    applySkin,
+  }
   for (const side of [-1, 1]) {
     const pillow = kit.mesh(kit.roundedBox(w * 0.36, 0.15, 0.42, 0.075), linen, side * w * pillowOffset, 0.6, -d / 2 + pillowDepth)
     pillow.rotation.z = side * 0.045
@@ -616,7 +626,7 @@ function windowFrame(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets): Buil
  * @param ceiling - Height of the ceiling, for hanging lamps
  * @returns The furniture object and its lamp or ambient motion
  */
-export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets, ceiling: number = SCENE3D.height): BuiltFurniture {
+export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets, ceiling: number = SCENE3D.height, bespokeMasterBed = false): BuiltFurniture {
   if (spec.variant === 'fitted') {
     if (spec.kind === 'wardrobe')
       return buildMasterWardrobe(kit, spec)
@@ -636,7 +646,7 @@ export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTarg
     case 'pendant': return pendant(kit, spec, ceiling)
     case 'plant': return plant(kit, spec)
     case 'rug': return rug(kit, spec)
-    case 'bed': return bed(kit, spec)
+    case 'bed': return bed(kit, spec, bespokeMasterBed)
     case 'shelf': return shelf(kit, spec)
     case 'laundry': return laundry(kit, spec)
     case 'basket': return basket(kit)

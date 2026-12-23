@@ -128,6 +128,12 @@ export type FurnitureKind =
 /** A quarter turn about the vertical, in degrees. */
 export type FurnitureRotation = 0 | 90 | 180 | 270
 
+/** Surface fabric skin for beds (defaults to following the active home theme). */
+export type BeddingSkinId = 'default' | 'olive-tartan' | 'christmas-plaid' | 'winter-frost' | 'warm-cream'
+
+/** Physical duvet drape/arrangement form for beds. */
+export type BeddingFormId = 'neat' | 'draped' | 'folded'
+
 /**
  * A change the user made to the template's furniture. Moved and turned
  * pieces keep the template's id; removed ones are marked; added ones carry
@@ -143,6 +149,10 @@ export interface FurnitureEdit {
   x?: number
   z?: number
   rotation?: FurnitureRotation
+  /** Optional bedding skin override (`default` follows the active theme). */
+  skin?: BeddingSkinId
+  /** Optional bedding arrangement form (`neat`, `draped`, `folded`). */
+  form?: BeddingFormId
   /** A template piece taken out of the home. */
   removed?: true
 }

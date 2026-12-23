@@ -1,4 +1,5 @@
 import { Reflector } from 'three/addons/objects/Reflector.js'
+import { createBeddingMaterial } from './bedding'
 
 // Master bedroom, set 05. Dimensions in metres relative to each editable item.
 // The upholstered side faces the window; bed local +Z runs toward the TV.
@@ -226,51 +227,15 @@ export function furnishMaster(T, view, kit, root) {
     bed.userData.setSmartBedFraction = applySmartBed
     box(bed, -0.585, 1.304, -0.95, 0.143, 0.049, 0.078, '#79b7bf', 0.012)
     box(bed, -0.454, 1.29, -0.931, 0.099, 0.023, 0.045, charcoal)
-    const tartan = (check) => {
-      const fabric = kit.canvasTexture(512, 512, (c) => {
-        c.fillStyle = check ? '#f7f5e9' : '#faf7ec'
-        c.fillRect(0, 0, 512, 512)
-        const bands = check
-          ? [[0, 64, '#273b52', 0.75]]
-          : [
-              [14, 13, '#314663', 0.85],
-              [37, 6, '#314663', 0.92],
-              [57, 6, '#314663', 0.92],
-              [101, 47, '#828f41', 0.66],
-              [168, 14, '#8a995d', 0.53],
-              [233, 41, '#847f75', 0.4],
-              [310, 58, '#354e68', 0.8],
-              [397, 8, '#243951', 0.87],
-              [417, 7, '#243951', 0.9],
-              [457, 19, '#828652', 0.66],
-            ]
-        for (let axis = 0; axis < 2; axis++) {
-          for (let offset = 0; offset < 512; offset += check ? 128 : 512)
-            for (const [start, width, color, alpha] of bands) {
-              c.globalAlpha = alpha
-              c.fillStyle = color
-              c.fillRect(start + offset, 0, width, 512)
-            }
-          c.translate(512, 0)
-          c.rotate(Math.PI / 2)
-        }
-        c.globalAlpha = 0.12
-        c.fillStyle = '#fff'
-        for (let i = 0; i < 512; i += 4) {
-          c.fillRect(i, 0, 1, 512)
-          c.fillRect(0, i, 512, 1)
-        }
-        // Shadow the gaps between the warp and weft.
-        c.globalAlpha = 0.055
-        c.fillStyle = '#182334'
-        for (let i = 2; i < 512; i += 4) {
-          c.fillRect(i, 0, 1, 512)
-          c.fillRect(0, i, 512, 1)
-        }
-      })
-      fabric.wrapS = fabric.wrapT = T.RepeatWrapping
-      return kit.ownMaterial('#ffffff', { map: fabric, bumpMap: fabric, bumpScale: 0.0045, roughness: 0.94 })
+    const beddingSkinCache = new Map()
+    const getBeddingMat = (skin, isFold, doubleSided = false) => {
+      const key = `${skin}:${isFold}:${doubleSided}`
+      if (!beddingSkinCache.has(key))
+        beddingSkinCache.set(key, createBeddingMaterial(kit, skin, isFold, doubleSided))
+      return beddingSkinCache.get(key)
     }
+    const beddingForm = bed.userData.beddingForm || 'draped'
+    const bespokeDrape = beddingForm === 'draped'
     // Deform both the resting and tucked-in meshes identically, preserving
     // the native breathing morph targets when Xiaoyun gets under the quilt.
     const textiles = bed.children.filter((part) => part.morphTargetInfluences)
@@ -282,33 +247,37 @@ export function furnishMaster(T, view, kit, root) {
         seated = p.clone()
       const offsetZ = part.position?.z ?? 0
       part.name = fold ? '藏蓝小格翻边' : '橄榄蓝格棉被'
-      part.material = tartan(fold)
+      part.material = getBeddingMat('olive-tartan', fold, false)
       for (let k = 0; k < p.count; k++) {
         const x = p.getX(k),
           z = p.getZ(k) + offsetZ
-        const u = (x + 0.75) / 1.5
-        const seam = 0.067 * Math.sin(x * 9 + 0.6) + 0.032 * Math.sin(17 * x + z)
-        const slip = 0.148 + 0.092 * Math.sin(z * 4.2 - 0.6)
-        const xx = x * 0.996 + slip
-        const zz = z + 0.081 + seam + 0.026 * Math.cos(14 * z + 4 * x)
-        const bunch = Math.exp(-Math.pow((z - 0.08 - 0.4 * x) * 3.4, 2))
-        const ridges = 0.5 + 0.22 * Math.sin(24 * x + 5 * z) + 0.13 * Math.sin(16 * z - 14 * x) + 0.15 * Math.sin(17 * x + 19 * z)
-        const lift = (0.021 + 0.12 * bunch) * ridges + 0.013 * Math.sin(20 * x - 13 * z) + 0.009 * Math.sin(39 * x + 25 * z)
-        const dx = Math.max(0, xx - 0.724),
-          dz = Math.max(0, zz - 0.995)
-        const drape = (dx * dx + dz * dz) ** 0.5
-        const y = lift + 0.016 + Number(fold) * 0.033 - 1.24 * drape
-        const tx = xx - dx + 0.082 * Math.tanh(dx / 0.082)
-        const tz = zz - dz + 0.084 * Math.tanh(dz / 0.084)
-        for (const pos of [p, raised]) {
-          const pull = pos.getZ(k) + offsetZ - z
-          const tucked = pos === raised ? Math.exp(-(((x + 0.318) / 0.265) ** 2 + ((z + 0.35) / 0.46) ** 2)) : 0
-          pos.setXYZ(
-            k,
-            tx - 0.047 * tucked,
-            pos.getY(k) + y - 0.107 * tucked,
-            tz - offsetZ + pull * (1 - u * 0.12) + 0.083 * tucked,
-          )
+        let tx = x
+        let tz = z
+        if (bespokeDrape) {
+          const u = (x + 0.75) / 1.5
+          const seam = 0.067 * Math.sin(x * 9 + 0.6) + 0.032 * Math.sin(17 * x + z)
+          const slip = 0.148 + 0.092 * Math.sin(z * 4.2 - 0.6)
+          const xx = x * 0.996 + slip
+          const zz = z + 0.081 + seam + 0.026 * Math.cos(14 * z + 4 * x)
+          const bunch = Math.exp(-Math.pow((z - 0.08 - 0.4 * x) * 3.4, 2))
+          const ridges = 0.5 + 0.22 * Math.sin(24 * x + 5 * z) + 0.13 * Math.sin(16 * z - 14 * x) + 0.15 * Math.sin(17 * x + 19 * z)
+          const lift = (0.021 + 0.12 * bunch) * ridges + 0.013 * Math.sin(20 * x - 13 * z) + 0.009 * Math.sin(39 * x + 25 * z)
+          const dx = Math.max(0, xx - 0.724),
+            dz = Math.max(0, zz - 0.995)
+          const drape = (dx * dx + dz * dz) ** 0.5
+          const y = lift + 0.016 + Number(fold) * 0.033 - 1.24 * drape
+          tx = xx - dx + 0.082 * Math.tanh(dx / 0.082)
+          tz = zz - dz + 0.084 * Math.tanh(dz / 0.084)
+          for (const pos of [p, raised]) {
+            const pull = pos.getZ(k) + offsetZ - z
+            const tucked = pos === raised ? Math.exp(-(((x + 0.318) / 0.265) ** 2 + ((z + 0.35) / 0.46) ** 2)) : 0
+            pos.setXYZ(
+              k,
+              tx - 0.047 * tucked,
+              pos.getY(k) + y - 0.107 * tucked,
+              tz - offsetZ + pull * (1 - u * 0.12) + 0.083 * tucked,
+            )
+          }
         }
         // Sample both layers in bed space. Absolute targets each add their
         // own displacement to the resting fabric, even at full tuck.
@@ -353,9 +322,20 @@ export function furnishMaster(T, view, kit, root) {
       attributes.uv.setXY(i, u * 2.5, v * 2.5)
     }
     lining.computeVertexNormals()
-    const reverse = tartan(true)
-    reverse.side = T.DoubleSide
-    mesh(bed, lining, reverse, 0, 0, 0).name = '垂下的格纹被里'
+    const liningMesh = mesh(bed, lining, getBeddingMat('olive-tartan', true, true), 0, 0, 0)
+    liningMesh.name = '垂下的格纹被里'
+    liningMesh.visible = bespokeDrape
+    bed.userData.bedding = {
+      defaultSkin: 'olive-tartan',
+      explicitSkin: bed.userData.bedding?.explicitSkin ?? null,
+      applySkin(skin) {
+        if (textiles[0])
+          textiles[0].material = getBeddingMat(skin, false, false)
+        if (textiles[1])
+          textiles[1].material = getBeddingMat(skin, true, false)
+        liningMesh.material = getBeddingMat(skin, true, true)
+      },
+    }
     const boom = frame(bed, '床头双臂支架', 0.385, 1.32, -0.933)
     const nodes = [
       [0, 0, 0],

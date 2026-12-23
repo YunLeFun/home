@@ -44,6 +44,10 @@ export function dressPhotos(T, view, kit, root) {
     if (!parent) return group
     if (id && !seen.has(id)) {
       for (const child of [...parent.children]) if (child.name !== 'ground-shadow') parent.remove(child)
+      if (id === 'bedroom-b-bed') {
+        delete parent.userData.bedding
+        delete parent.userData.beddingForm
+      }
       seen.add(id)
     }
     const [cx, cz, yaw] = anchors.get(id) ?? [530, 361.5, 0]

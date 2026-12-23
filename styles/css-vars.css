@@ -87,3 +87,22 @@ html.dark {
   --background-start-rgb: 11, 17, 28;
   --background-end-rgb: 16, 20, 28;
 }
+
+/* Festive winter theme (toggleable via data-home-theme="christmas").
+   Preserves @yunlefun/ui brand blue and glass surfaces; shifts only the
+   atmosphere to frosted sky and warm candlelight. */
+html[data-home-theme="christmas"] {
+  --brand-warm: #e5a93c;
+  --brand-page-background:
+    radial-gradient(circle at 16% 0%, rgba(196, 224, 255, 0.56), transparent 36%),
+    radial-gradient(circle at 86% 6%, rgba(255, 226, 158, 0.2), transparent 28%),
+    linear-gradient(180deg, #ebf3fc 0%, #f5f8fc 50%, #faf6ef 100%);
+}
+
+html.dark[data-home-theme="christmas"] {
+  --brand-warm: #ffd07a;
+  --brand-page-background:
+    radial-gradient(circle at 18% 0%, rgba(56, 108, 198, 0.24), transparent 38%),
+    radial-gradient(circle at 84% 8%, rgba(255, 208, 122, 0.11), transparent 26%),
+    linear-gradient(180deg, #0a1526 0%, #0d1728 58%, #121824 100%);
+}

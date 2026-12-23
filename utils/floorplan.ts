@@ -15,8 +15,8 @@ import type {
   HomeTemplate,
 } from '~/types'
 import { FURNITURE_KINDS, isFurnitureKind, isFurnitureVariant } from '~/constants/furniture'
-import { HOME_DEVICE_ORDER } from '~/constants/home'
-import { floorDepth, planX, planZ, SCENE3D } from '~/utils/scene3d/projection'
+import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
+import { floorDepth, PLAN3D, planX, planZ, SCENE3D } from '~/utils/scene3d/projection'
 
 export const FLOORPLAN_SCHEMA_VERSION = 1
 const RESERVED_TEMPLATE_IDS = new Set(['cloud-apartment', 'studio', 'my-home', 'comfort-suite'])
@@ -224,7 +224,7 @@ function buildFloorSurface(room: CustomFloorplanRoom): HomeSurface {
       { x: ROUND_2(room.x + room.width - insetX), y: ROUND_2(room.y + room.height - insetY) },
       { x: ROUND_2(room.x + insetX), y: ROUND_2(room.y + room.height - insetY) },
     ],
-    accepts: ['fan', 'robot-vacuum'],
+    accepts: ['fan', 'robot-vacuum', 'christmas-tree'],
   }
 }
 
@@ -249,7 +249,22 @@ function buildDefaultRobotRoute(room: CustomFloorplanRoom): HomeRobotRoute {
   }
 }
 
-function pickInitialPlacements(template: HomeTemplate, furniture: FurnitureSpec[]): DevicePlacement[] {
+function inOutline(point: HomePoint, polygon: HomePoint[]) {
+  if (polygon.length < 3)
+    return false
+  let inside = false
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[i]!
+    const b = polygon[j]!
+    const intersects = (a.y > point.y) !== (b.y > point.y)
+      && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
+    if (intersects)
+      inside = !inside
+  }
+  return inside
+}
+
+function pickInitialPlacements(template: HomeTemplate, furniture: FurnitureSpec[], outlines: Record<string, HomePoint[]> = {}): DevicePlacement[] {
   const livingRoom = template.rooms.find(room => room.id === template.defaultRoomId) ?? template.rooms[0]!
   const bedroomRoom = template.rooms.find(room => room.id !== livingRoom.id && /bed|睡|卧/i.test(`${room.id} ${room.name}`))
     ?? template.rooms.find(room => room.id !== livingRoom.id)
@@ -269,7 +284,86 @@ function pickInitialPlacements(template: HomeTemplate, furniture: FurnitureSpec[
     return matching.find(s => s.roomId === preferredRoomId) ?? matching[0]
   }
 
-  return HOME_DEVICE_ORDER.map((deviceId) => {
+  const placementPoint = (placement: DevicePlacement): HomePoint | null => {
+    if (!placement.surfaceId)
+      return null
+    const surface = template.surfaces.find(item => item.id === placement.surfaceId)
+    if (!surface)
+      return null
+    const [topLeft, topRight, bottomRight, bottomLeft] = surface.polygon
+    const u = clamp(placement.u, 0, 1)
+    const v = clamp(placement.v, 0, 1)
+    const lx = topLeft.x + (bottomLeft.x - topLeft.x) * v
+    const ly = topLeft.y + (bottomLeft.y - topLeft.y) * v
+    const rx = topRight.x + (bottomRight.x - topRight.x) * v
+    const ry = topRight.y + (bottomRight.y - topRight.y) * v
+    return { x: lx + (rx - lx) * u, y: ly + (ry - ly) * u }
+  }
+
+  const treeObstacles = furniture
+    .filter((item) => {
+      const info = FURNITURE_KINDS[item.kind]
+      return info.mount === 'floor' && info.blocks
+    })
+    .map((item) => {
+      const info = FURNITURE_KINDS[item.kind]
+      const w = (item.w ?? info.size.w) / PLAN3D.scale
+      const d = (item.d ?? info.size.d) / PLAN3D.scale
+      const across = quarterTurn(item.rotation) % 180 === 0
+      const hx = (across ? w : d) / 2
+      const hy = (across ? d : w) / 2
+      const cx = item.x / PLAN3D.scale + template.width / 2
+      const cy = (item.z ?? 0) / PLAN3D.scale + template.height / 2
+      return { roomId: item.roomId, x0: cx - hx, x1: cx + hx, y0: cy - hy, y1: cy + hy }
+    })
+
+  const treeCandidates: Array<{ u: number, v: number }> = [
+    { u: 0.22, v: 0.72 },
+    { u: 0.16, v: 0.68 },
+    { u: 0.82, v: 0.72 },
+    { u: 0.18, v: 0.22 },
+    { u: 0.82, v: 0.22 },
+    { u: 0.5, v: 0.5 },
+  ]
+  for (const v of [0.14, 0.32, 0.5, 0.68, 0.86]) {
+    for (const u of [0.14, 0.32, 0.5, 0.68, 0.86])
+      treeCandidates.push({ u, v })
+  }
+
+  const isTreeFree = (candidate: DevicePlacement, placed: DevicePlacement[]) => {
+    const point = placementPoint(candidate)
+    if (!point)
+      return false
+    const surface = template.surfaces.find(item => item.id === candidate.surfaceId)
+    if (!surface || surface.kind !== 'floor')
+      return false
+    const outline = outlines[surface.roomId]
+    if (outline && !inOutline(point, outline))
+      return false
+    const treeSize = HOME_DEVICES['christmas-tree']
+    const treeRadius = Math.min(treeSize.width, treeSize.height) * 0.34
+    if (treeObstacles.some(obs => obs.roomId === surface.roomId
+      && point.x > obs.x0 - treeRadius && point.x < obs.x1 + treeRadius
+      && point.y > obs.y0 - treeRadius && point.y < obs.y1 + treeRadius)) {
+      return false
+    }
+    return !placed.some((other) => {
+      if (!other.surfaceId || other.roomId !== candidate.roomId)
+        return false
+      const otherSurface = template.surfaces.find(item => item.id === other.surfaceId)
+      if (!otherSurface || otherSurface.kind !== 'floor')
+        return false
+      const otherPoint = placementPoint(other)
+      if (!otherPoint)
+        return false
+      const otherSize = HOME_DEVICES[other.deviceId]
+      const otherRadius = Math.min(otherSize.width, otherSize.height) * 0.34
+      return Math.hypot(otherPoint.x - point.x, otherPoint.y - point.y) < treeRadius + otherRadius
+    })
+  }
+
+  const result: DevicePlacement[] = []
+  for (const deviceId of HOME_DEVICE_ORDER) {
     if (deviceId === 'television') {
       const s = pickSurface(deviceId, livingRoom.id)
       // On reimport, centre the television on its north-wall console,
@@ -284,34 +378,60 @@ function pickInitialPlacements(template: HomeTemplate, furniture: FurnitureSpec[
         if (width > 0)
           u = clamp((centre - left) / width, 0.12, 0.88)
       }
-      return s
+      result.push(s
         ? { deviceId, roomId: s.roomId, surfaceId: s.id, u, v: 0.64, rotation: 0 }
-        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }
+        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 })
+      continue
     }
     if (deviceId === 'air-conditioner') {
       const s = pickSurface(deviceId, livingRoom.id)
-      return s
+      result.push(s
         ? { deviceId, roomId: s.roomId, surfaceId: s.id, u: 0.72, v: 0.08, rotation: 0 }
-        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }
+        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 })
+      continue
     }
     if (deviceId === 'fan') {
       const s = pickSurface(deviceId, bedroomRoom.id)
-      return s
+      result.push(s
         ? { deviceId, roomId: s.roomId, surfaceId: s.id, u: 0.22, v: 0.78, rotation: 0 }
-        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }
+        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 })
+      continue
     }
     if (deviceId === 'robot-vacuum') {
       const s = pickSurface(deviceId, livingRoom.id)
-      return s
+      result.push(s
         ? { deviceId, roomId: s.roomId, surfaceId: s.id, u: 0.68, v: 0.78, rotation: 0 }
-        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }
+        : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 })
+      continue
+    }
+    if (deviceId === 'christmas-tree') {
+      const matching = template.surfaces.filter(surface => surface.kind === 'floor' && surface.accepts.includes(deviceId))
+      const ordered = [
+        ...matching.filter(surface => surface.roomId === livingRoom.id),
+        ...matching.filter(surface => surface.roomId !== livingRoom.id),
+      ]
+      let placed: DevicePlacement | null = null
+      for (const surface of ordered) {
+        for (const candidate of treeCandidates) {
+          const attempt: DevicePlacement = { deviceId, roomId: surface.roomId, surfaceId: surface.id, u: candidate.u, v: candidate.v, rotation: 0 }
+          if (isTreeFree(attempt, result)) {
+            placed = attempt
+            break
+          }
+        }
+        if (placed)
+          break
+      }
+      result.push(placed ?? { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 })
+      continue
     }
     const targetRoom = deviceId === 'night-light' ? bedroomRoom.id : livingRoom.id
     const s = pickSurface(deviceId, targetRoom)
-    return s
+    result.push(s
       ? { deviceId, roomId: s.roomId, surfaceId: s.id, u: 0.5, v: 0.5, rotation: 0 }
-      : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }
-  })
+      : { deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 })
+  }
+  return result
 }
 
 /**
@@ -612,7 +732,26 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
       const kind = s.kind === 'wall' || s.kind === 'floor' || s.kind === 'tabletop' ? s.kind : 'floor'
       const accepts = Array.isArray(s.accepts)
         ? s.accepts.filter((a): a is DeviceKind => typeof a === 'string')
-        : kind === 'wall' ? ['air-conditioner', 'television'] as DeviceKind[] : kind === 'tabletop' ? ['hand-warmer', 'night-light'] as DeviceKind[] : ['fan', 'robot-vacuum'] as DeviceKind[]
+        : kind === 'wall' ? ['air-conditioner', 'television'] as DeviceKind[] : kind === 'tabletop' ? ['hand-warmer', 'night-light'] as DeviceKind[] : ['fan', 'robot-vacuum', 'christmas-tree'] as DeviceKind[]
+      // Migrate legacy generated floor surfaces in saved sketches and compiled plans
+      // only when their geometry still matches the generated floor rectangle.
+      const room = rooms.find(item => item.id === s.roomId)
+      const expected = room ? buildFloorSurface(room).polygon : null
+      const matchesGeneratedPolygon = Boolean(
+        expected && poly.every((pt, idx) => Math.abs(pt.x - expected[idx]!.x) < 0.01 && Math.abs(pt.y - expected[idx]!.y) < 0.01),
+      )
+      if (
+        kind === 'floor'
+        && s.id === `${s.roomId}-floor`
+        && room
+        && s.name === `${room.name}地面`
+        && matchesGeneratedPolygon
+        && accepts.length === 2
+        && accepts.includes('fan')
+        && accepts.includes('robot-vacuum')
+      ) {
+        accepts.push('christmas-tree')
+      }
       surfaces.push({
         id: s.id,
         roomId: s.roomId,
@@ -726,7 +865,7 @@ export function compileCustomFloorplan(input: unknown): FloorplanCompileResult {
     scene3d,
     defaultPlacements: plan.sketch
       ? HOME_DEVICE_ORDER.map(deviceId => ({ deviceId, roomId: null, surfaceId: null, u: 0.5, v: 0.5, rotation: 0 }))
-      : pickInitialPlacements(template, sceneFurniture),
+      : pickInitialPlacements(template, sceneFurniture, outlines),
   }
   return { ok: true, ...compiled }
 }

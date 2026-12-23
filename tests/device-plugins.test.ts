@@ -102,7 +102,7 @@ describe('device plugin registry', () => {
     }
   })
 
-  it.each(['fan', 'robot-vacuum', 'hand-warmer', 'television', 'night-light'] as const)('fails loudly when the %s plugin is not installed', (kind) => {
+  it.each(['fan', 'robot-vacuum', 'hand-warmer', 'television', 'night-light', 'christmas-tree'] as const)('fails loudly when the %s plugin is not installed', (kind) => {
     unregisterDevicePlugin(kind)
     expect(() => createDefaultDeviceState(kind)).toThrow(/not installed/)
   })
@@ -124,6 +124,35 @@ describe('device running state and tone', () => {
     expect(reduceDeviceState(kind, on, { type: 'set-power', power: true }).power).toBe(true)
     expect(isDeviceAction(kind, { type: 'set-power', power: 'on' })).toBe(false)
     expect(normalizeDeviceState(kind, { power: 'on' }).power).toBe(false)
+  })
+
+  it('manages christmas-tree power, light modes, palettes, topper and snow dust', () => {
+    const kind = 'christmas-tree'
+    const initial = createDefaultDeviceState(kind)
+    expect(initial).toMatchObject({ power: true, lightMode: 'twinkle', palette: 'classic', topper: true, snowDust: true })
+    expect(isDeviceRunning(kind, initial)).toBe(true)
+    expect(getDeviceTone(kind, initial)).toBe('warm')
+
+    const frost = reduceDeviceState(kind, initial, { type: 'set-palette', palette: 'frost' })
+    expect(getDeviceTone(kind, frost)).toBe('cool')
+
+    const off = reduceDeviceState(kind, frost, { type: 'toggle' })
+    expect(isDeviceRunning(kind, off)).toBe(false)
+    expect(getDeviceTone(kind, off)).toBe('idle')
+
+    const aurora = reduceDeviceState(kind, off, { type: 'set-light-mode', lightMode: 'aurora' })
+    expect(aurora).toMatchObject({ power: true, lightMode: 'aurora' })
+
+    const topperOff = reduceDeviceState(kind, aurora, { type: 'toggle-topper' })
+    expect(topperOff.topper).toBe(false)
+    const snowOff = reduceDeviceState(kind, topperOff, { type: 'toggle-snow-dust' })
+    expect(snowOff.snowDust).toBe(false)
+
+    expect(isDeviceAction(kind, { type: 'set-light-mode', lightMode: 'strobe' })).toBe(false)
+    expect(isDeviceAction(kind, { type: 'set-palette', palette: 'neon' })).toBe(false)
+    expect(isDeviceAction(kind, { type: 'toggle-topper' })).toBe(true)
+    expect(normalizeDeviceState(kind, { power: 'yes', lightMode: 'bad', palette: 'bad', topper: false, snowDust: false }))
+      .toMatchObject({ power: false, lightMode: 'twinkle', palette: 'classic', topper: false, snowDust: false })
   })
 
   it('derives running state and tone from each plugin', () => {

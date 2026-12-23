@@ -18,6 +18,7 @@ const devices = {
   'hand-warmer': useDeviceState('hand-warmer'),
   'night-light': useDeviceState('night-light'),
   'television': useDeviceState('television'),
+  'christmas-tree': useDeviceState('christmas-tree'),
 }
 const current = computed(() => devices[props.deviceId])
 const definition = computed(() => HOME_DEVICES[props.deviceId])
