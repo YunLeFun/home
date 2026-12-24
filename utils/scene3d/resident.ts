@@ -9,8 +9,33 @@ import { roomBounds } from './projection'
 
 export type Activity = 'awake' | 'warm' | 'sleep' | 'ride'
 
+export interface ResidentWalkState {
+  x: number
+  z: number
+  yaw: number
+  /** 0 = standing idle in walk mode, ~0.62 = walking, 1 = jogging */
+  blend: number
+  /** Gait phase in radians, accumulated from distance moved. */
+  phase: number
+}
+
+interface BoneSnapshot {
+  bone: THREE.Bone
+  restPos: THREE.Vector3
+  restQuat: THREE.Quaternion
+}
+
+interface RigBone {
+  bone: THREE.Bone
+  restPos: THREE.Vector3
+  restQuat: THREE.Quaternion
+  axisX: THREE.Vector3
+  axisY: THREE.Vector3
+  axisZ: THREE.Vector3
+}
+
 // Prefer a clear spot near the front. Compute only when the layout or room changes.
-function standingSpot(home: ResolvedHome, roomId: string) {
+export function standingSpot(home: ResolvedHome, roomId: string) {
   const { x0, x1, z0, z1 } = roomBounds(home.template, roomId)
   const obstacles = home.furniture.filter(f => f.roomId === roomId && f.kind !== 'rug').map(f => furnitureFootprint(f))
   const cx = (x0 + x1) / 2
@@ -19,7 +44,7 @@ function standingSpot(home: ResolvedHome, roomId: string) {
   let score = Infinity
   for (let z = z1 - 0.46; z > z0 + 0.38; z -= 0.15) {
     for (let x = x0 + 0.4; x < x1 - 0.36; x += 0.15) {
-      const cost = Math.abs(x - cx) + Math.abs(z - z1 + (roomId==='home-living'?2.86:0.78)) * 1.3
+      const cost = Math.abs(x - cx) + Math.abs(z - z1 + (roomId === 'home-living' ? 2.86 : 0.78)) * 1.3
       if (cost >= score || obstacles.some(o => o && x > o.x0 - 0.35 && x < o.x1 + 0.35 && z > o.z0 - 0.35 && z < o.z1 + 0.35))
         continue
       result.set(x, 0.025, z)
@@ -34,7 +59,86 @@ export async function loadResident() {
     .setMeshoptDecoder(MeshoptDecoder)
     .loadAsync(`/scene/xiaoyun-${asset.version}.glb?v=${asset.sha256.slice(0, 12)}`)
   const root = new THREE.Group()
+  model.updateMatrixWorld(true)
+
+  const boneSnapshots: BoneSnapshot[] = []
+  model.traverse((node) => {
+    if (node instanceof THREE.Bone) {
+      boneSnapshots.push({
+        bone: node,
+        restPos: node.position.clone(),
+        restQuat: node.quaternion.clone(),
+      })
+    }
+  })
+
+  const tmpQuat = new THREE.Quaternion()
+  function rigBone(name: string): RigBone | null {
+    const node = model.getObjectByName(name)
+    if (!(node instanceof THREE.Bone))
+      return null
+    const invWorld = node.getWorldQuaternion(new THREE.Quaternion()).invert()
+    return {
+      bone: node,
+      restPos: node.position.clone(),
+      restQuat: node.quaternion.clone(),
+      axisX: new THREE.Vector3(1, 0, 0).applyQuaternion(invWorld).normalize(),
+      axisY: new THREE.Vector3(0, 1, 0).applyQuaternion(invWorld).normalize(),
+      axisZ: new THREE.Vector3(0, 0, 1).applyQuaternion(invWorld).normalize(),
+    }
+  }
+
+  function resetSkeleton() {
+    for (const snap of boneSnapshots) {
+      snap.bone.position.copy(snap.restPos)
+      snap.bone.quaternion.copy(snap.restQuat)
+    }
+  }
+
+  function applyCharacterRot(rig: RigBone | null, rx = 0, ry = 0, rz = 0) {
+    if (!rig)
+      return
+    rig.bone.quaternion.copy(rig.restQuat)
+    if (rx) {
+      tmpQuat.setFromAxisAngle(rig.axisX, rx)
+      rig.bone.quaternion.multiply(tmpQuat)
+    }
+    if (ry) {
+      tmpQuat.setFromAxisAngle(rig.axisY, ry)
+      rig.bone.quaternion.multiply(tmpQuat)
+    }
+    if (rz) {
+      tmpQuat.setFromAxisAngle(rig.axisZ, rz)
+      rig.bone.quaternion.multiply(tmpQuat)
+    }
+  }
+
+  const rig = {
+    hips: rigBone('hips'),
+    spine: rigBone('spine'),
+    chest: rigBone('chest'),
+    head: rigBone('head'),
+    leftUpperLeg: rigBone('leftUpperLeg'),
+    rightUpperLeg: rigBone('rightUpperLeg'),
+    leftLowerLeg: rigBone('leftLowerLeg'),
+    rightLowerLeg: rigBone('rightLowerLeg'),
+    leftFoot: rigBone('leftFoot'),
+    rightFoot: rigBone('rightFoot'),
+    leftUpperArm: rigBone('leftUpperArm'),
+    rightUpperArm: rigBone('rightUpperArm'),
+    leftLowerArm: rigBone('leftLowerArm'),
+    rightLowerArm: rigBone('rightLowerArm'),
+    leftHem: rigBone('leftHem'),
+    rightHem: rigBone('rightHem'),
+    hairBack: rigBone('hairBack'),
+    hairBackEnd: rigBone('hairBackEnd'),
+    leftFan: rigBone('leftFan'),
+    rightFan: rigBone('rightFan'),
+    ahoge: rigBone('ahoge'),
+  }
+
   const head = model.getObjectByName('head')!
+  const restHead = head.quaternion.clone()
   const sampledHead = head.quaternion.clone()
   const face = model.getObjectByName('Expression') as THREE.Mesh
   const mixer = new THREE.AnimationMixer(model)
@@ -84,12 +188,93 @@ export async function loadResident() {
   let lastHome: ResolvedHome | undefined
   let lastRoom: string | undefined
   let spot: THREE.Vector3 | null = null
-  function update(home: ResolvedHome, room: string, state: Activity, robot: THREE.Object3D | undefined, t: number, pitch: number, duvets: ReadonlyMap<string, (amount: number) => void>) {
+  let wasWalking = false
+  function update(
+    home: ResolvedHome,
+    room: string,
+    state: Activity,
+    robot: THREE.Object3D | undefined,
+    t: number,
+    pitch: number,
+    duvets: ReadonlyMap<string, (amount: number) => void>,
+    walk?: ResidentWalkState,
+  ) {
     if (lastHome !== home || room !== lastRoom) {
       lastHome = home
       lastRoom = room
       spot = standingSpot(home, room)
     }
+
+    if (walk) {
+      wasWalking = true
+      wave?.stop()
+      resetSkeleton()
+      root.visible = true
+      model.rotation.set(0, 0, 0)
+      model.position.set(0, 0, 0)
+      model.scale.setScalar(0.65)
+      root.position.set(walk.x, 0.025, walk.z)
+      root.rotation.y = walk.yaw
+
+      const b = THREE.MathUtils.clamp(walk.blend, 0, 1)
+      const s = Math.sin(walk.phase)
+      const c = Math.cos(walk.phase)
+
+      if (rig.hips) {
+        rig.hips.bone.position.y = rig.hips.restPos.y + b * (Math.abs(c) * 0.024 - 0.015)
+        applyCharacterRot(rig.hips, 0, -s * 0.12 * b, c * 0.04 * b)
+      }
+
+      const leftKnee = Math.max(0, Math.cos(walk.phase + 0.25)) * 0.72 * b + 0.04 * b
+      const rightKnee = Math.max(0, -Math.cos(walk.phase + 0.25)) * 0.72 * b + 0.04 * b
+      applyCharacterRot(rig.leftUpperLeg, -s * 0.48 * b)
+      applyCharacterRot(rig.rightUpperLeg, s * 0.48 * b)
+      applyCharacterRot(rig.leftLowerLeg, leftKnee)
+      applyCharacterRot(rig.rightLowerLeg, rightKnee)
+      applyCharacterRot(rig.leftFoot, (-s * 0.14 - leftKnee * 0.35) * b)
+      applyCharacterRot(rig.rightFoot, (s * 0.14 - rightKnee * 0.35) * b)
+
+      applyCharacterRot(rig.spine, 0.05 * b + 0.04 * b * b)
+      applyCharacterRot(rig.chest, 0.03 * b, s * 0.09 * b)
+      if (rig.chest)
+        rig.chest.bone.position.z = rig.chest.restPos.z + (1 - b) * 0.004 * Math.sin(t * 2.1)
+
+      applyCharacterRot(rig.leftUpperArm, s * 0.44 * b, 0, -0.26)
+      applyCharacterRot(rig.rightUpperArm, -s * 0.44 * b, 0, 0.26)
+      applyCharacterRot(rig.leftLowerArm, -0.18 - Math.max(0, -s) * 0.24 * b)
+      applyCharacterRot(rig.rightLowerArm, -0.18 - Math.max(0, s) * 0.24 * b)
+
+      applyCharacterRot(rig.leftHem, -Math.max(0, s) * 0.24 * b - 0.03 * b)
+      applyCharacterRot(rig.rightHem, -Math.max(0, -s) * 0.24 * b - 0.03 * b)
+      const hairPitch = 0.08 * b + Math.abs(c) * 0.06 * b
+      const hairRoll = s * 0.04 * b
+      applyCharacterRot(rig.hairBack, hairPitch, 0, hairRoll)
+      applyCharacterRot(rig.hairBackEnd, hairPitch * 0.7, 0, hairRoll * 0.6)
+      applyCharacterRot(rig.leftFan, 0.07 * b + Math.abs(c) * 0.05 * b, 0, s * 0.04 * b)
+      applyCharacterRot(rig.rightFan, 0.07 * b + Math.abs(c) * 0.05 * b, 0, s * 0.04 * b)
+      applyCharacterRot(rig.ahoge, 0.12 * b * Math.sin(walk.phase * 2))
+
+      applyCharacterRot(
+        rig.head,
+        -0.06 * b - Math.min(0.28, pitch * 0.3) * (1 - b * 0.5),
+        0,
+        0.035 * Math.sin(t * 1.7) * (1 - b * 0.4),
+      )
+
+      const blink = Math.exp(-(((t % 3.4 - 1.25) / 0.085) ** 2))
+      expression('blinkLeft', blink)
+      expression('blinkRight', blink)
+      expression('close', 0.55)
+      expression('lookUp', Math.min(0.7, pitch) * (1 - b * 0.5))
+      return
+    }
+
+    if (wasWalking) {
+      resetSkeleton()
+      sampledHead.copy(restHead)
+      wasWalking = false
+    }
+
     const bed = home.furniture.find(f => f.kind === 'bed')
     const tucked = !!bed && (state === 'warm' || state === 'sleep')
     const sleep = state === 'sleep'

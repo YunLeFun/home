@@ -10,7 +10,8 @@ import type { ScenePhase } from '~/composables/scene-time'
 import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/constants/scene3d'
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
-import type { Activity, loadResident } from './resident'
+import type { Activity, loadResident, standingSpot } from './resident'
+import { buildWalkSpace, findWalkPath, JOG_SPEED, nearestWalkable, resolveWalkMove, STRIDE_LENGTH, WALK_SPEED, type WalkPoint, type WalkSpace } from './resident-walk'
 import type { DeviceModel, DeviceVisual } from './devices'
 import type { BuiltFurniture, PhaseTargets, SceneLamp } from './furniture'
 import type { FurniturePose, FurnitureProblem, ResolvedHome } from './layout'
@@ -297,7 +298,21 @@ export class HomeScene3D {
   private hovered: DeviceKind | null = null
   private insetRight = 0
   private resident?: Awaited<ReturnType<typeof loadResident>>
+  private standingSpotFn?: typeof standingSpot
   private showResident = false
+  private walkMode = false
+  private walkActive = false
+  private walkPos: WalkPoint = { x: 0, z: 0 }
+  private walkYaw = 0
+  private walkSpeed = 0
+  private walkBlend = 0
+  private walkPhase = 0
+  private walkInput = { x: 0, y: 0, sprint: false }
+  private walkPath: WalkPoint[] = []
+  private walkSpace: WalkSpace | null = null
+  private walkMarker: THREE.Group
+  private walkMarkerMaterials: THREE.MeshBasicMaterial[]
+  private walkCamDir = new THREE.Vector3()
   private cooling = false
   private lightOff = false
   private lampOn = false
@@ -378,6 +393,23 @@ export class HomeScene3D {
     this.footprint.visible = false
     this.footprint.renderOrder = 9
     this.editRoot.add(this.footprint)
+    this.walkMarkerMaterials = [0.85, 0.22].map(opacity => this.deviceKit.track(new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })))
+    this.walkMarker = new THREE.Group()
+    this.walkMarker.add(
+      new THREE.Mesh(this.deviceKit.custom('walk-marker-ring', () => new THREE.RingGeometry(0.14, 0.19, 36)), this.walkMarkerMaterials[0]!),
+      new THREE.Mesh(this.deviceKit.custom('walk-marker-disc', () => new THREE.CircleGeometry(0.14, 36)), this.walkMarkerMaterials[1]!),
+    )
+    this.walkMarker.rotation.x = -Math.PI / 2
+    this.walkMarker.position.y = 0.025
+    this.walkMarker.visible = false
+    this.walkMarker.renderOrder = 6
+    this.scene.add(this.walkMarker)
     this.applyLighting(this.phaseTo)
   }
 
@@ -627,8 +659,23 @@ export class HomeScene3D {
       this.updateWallSightlines()
       this.sun.target.position.set(0, 0, isPlan(template) ? 0 : 1.6)
     }
-    if (previous?.furniture !== home.furniture || templateChanged)
+    if (previous?.furniture !== home.furniture || templateChanged) {
+      this.walkSpace = null
       this.buildFurniture(template, home.furniture)
+      if (templateChanged) {
+        this.walkActive = false
+        this.walkPath = []
+        this.walkSpeed = 0
+        this.walkBlend = 0
+        this.walkMarker.visible = false
+      }
+      else if (this.walkActive) {
+        const space = this.ensureWalkSpace()
+        const snapped = space && nearestWalkable(space, this.walkPos, 0.85)
+        if (snapped)
+          this.walkPos = snapped
+      }
+    }
     this.updateWallVisibility(true)
     this.furnitureDrag = null
     if (this.selectedFurniture && !home.furniture.some(item => item.id === this.selectedFurniture))
@@ -1335,7 +1382,14 @@ export class HomeScene3D {
       return
     this.editing = editing
     this.editRoot.visible = editing
-    if (!editing) {
+    if (editing) {
+      this.walkInput = { x: 0, y: 0, sprint: false }
+      this.walkPath = []
+      this.walkSpeed = 0
+      this.walkBlend = 0
+      this.walkMarker.visible = false
+    }
+    else {
       this.endDrag()
       this.endFurnitureDrag()
     }
@@ -1524,20 +1578,235 @@ export class HomeScene3D {
     this.lightOff = false
   }
 
+  private ensureWalkSpace(): WalkSpace | null {
+    if (!this.home)
+      return null
+    const restrictRoomId = this.roomView ? this.focusRoomId : null
+    if (!this.walkSpace || this.walkSpace.home !== this.home || this.walkSpace.restrictRoomId !== restrictRoomId)
+      this.walkSpace = buildWalkSpace(this.home, restrictRoomId)
+    return this.walkSpace
+  }
+
+  private currentResidentRoom(): string {
+    const template = this.home!.template
+    return (!this.overview && this.focusRoomId) || template.defaultRoomId || template.rooms[0]!.id
+  }
+
+  private initWalkOrigin() {
+    const space = this.ensureWalkSpace()
+    if (!space || !this.home)
+      return
+    if (this.walkActive) {
+      const snapped = nearestWalkable(space, this.walkPos, 0.85)
+      if (snapped)
+        this.walkPos = snapped
+      return
+    }
+    const rootPos = this.resident?.root.position
+    const candidate = rootPos ? nearestWalkable(space, { x: rootPos.x, z: rootPos.z }, 0.35) : null
+    if (candidate) {
+      this.walkPos = candidate
+      this.walkYaw = this.resident?.root.rotation.y ?? 0
+      return
+    }
+    const room = this.currentResidentRoom()
+    const spot = this.standingSpotFn?.(this.home, room)
+    const fallback = (spot && nearestWalkable(space, { x: spot.x, z: spot.z }, 0.85))
+      ?? nearestWalkable(space, { x: (space.bounds.x0 + space.bounds.x1) / 2, z: (space.bounds.z0 + space.bounds.z1) / 2 }, 3)
+    if (fallback)
+      this.walkPos = fallback
+    this.walkYaw = 0
+  }
+
+  setWalkMode(enabled: boolean) {
+    this.walkMode = enabled
+    if (enabled) {
+      if (this.showResident && this.resident && !this.editing && this.home) {
+        this.lightOff = false
+        this.initWalkOrigin()
+        this.walkActive = true
+      }
+    }
+    else {
+      this.walkActive = false
+      this.walkInput = { x: 0, y: 0, sprint: false }
+      this.walkPath = []
+      this.walkSpeed = 0
+      this.walkBlend = 0
+      this.walkMarker.visible = false
+    }
+    this.invalidate()
+  }
+
+  setWalkInput(x: number, y: number, sprint = false) {
+    const mag = Math.hypot(x, y)
+    if (mag > 1) {
+      x /= mag
+      y /= mag
+    }
+    this.walkInput = { x, y, sprint }
+    if (x !== 0 || y !== 0) {
+      this.walkPath = []
+      this.walkMarker.visible = false
+      if (this.showResident && this.resident && !this.editing && this.home) {
+        this.lightOff = false
+        if (!this.walkActive)
+          this.initWalkOrigin()
+        this.walkActive = true
+      }
+    }
+    this.invalidate()
+  }
+
+  walkToCanvasPoint(canvasX: number, canvasY: number): boolean {
+    if (!this.showResident || !this.resident || this.editing || !this.home)
+      return false
+    const ray = this.rayAt(canvasX, canvasY)
+    if (Math.abs(ray.direction.y) < 1e-6)
+      return false
+    const t = -ray.origin.y / ray.direction.y
+    if (t <= 0)
+      return false
+    const hitPoint = { x: ray.origin.x + ray.direction.x * t, z: ray.origin.z + ray.direction.z * t }
+    const space = this.ensureWalkSpace()
+    if (!space)
+      return false
+    this.lightOff = false
+    if (!this.walkActive)
+      this.initWalkOrigin()
+    const path = findWalkPath(space, this.walkPos, hitPoint)
+    if (!path || path.length === 0)
+      return false
+    this.walkActive = true
+    this.walkPath = path
+    const goal = path[path.length - 1]!
+    this.walkMarker.position.set(goal.x, 0.028, goal.z)
+    this.walkMarker.visible = true
+    this.invalidate()
+    return true
+  }
+
   async setResident(show: boolean) {
     this.showResident = show
+    if (!show) {
+      this.walkActive = false
+      this.walkMode = false
+      this.walkInput = { x: 0, y: 0, sprint: false }
+      this.walkPath = []
+      this.walkSpeed = 0
+      this.walkBlend = 0
+      this.walkMarker.visible = false
+    }
     if (show && !this.resident) {
-      const { loadResident } = await import('./resident')
+      const { loadResident, standingSpot } = await import('./resident')
       const guest = await loadResident()
       if (this.disposed || this.resident) {
         guest.dispose()
         return
       }
       this.resident = guest
+      this.standingSpotFn = standingSpot
       guest.setFestive(this.theme === 'christmas')
       this.scene.add(guest.root)
+      if (this.walkMode && !this.editing && this.home) {
+        this.initWalkOrigin()
+        this.walkActive = true
+      }
     }
     this.invalidate()
+  }
+
+  private stepWalk(dt: number, time: number): boolean {
+    if (!this.walkActive || !this.showResident || !this.resident || this.editing || !this.home) {
+      this.walkMarker.visible = false
+      return false
+    }
+    const space = this.ensureWalkSpace()
+    if (!space)
+      return false
+
+    let dirX = 0
+    let dirZ = 0
+    let targetSpeed = 0
+    const inputMag = Math.hypot(this.walkInput.x, this.walkInput.y)
+    if (inputMag > 0.01) {
+      const camDir = this.walkCamDir
+      this.camera.getWorldDirection(camDir)
+      camDir.y = 0
+      if (camDir.lengthSq() < 1e-6)
+        camDir.set(0, 0, -1)
+      else
+        camDir.normalize()
+      const rightX = -camDir.z
+      const rightZ = camDir.x
+      dirX = rightX * this.walkInput.x + camDir.x * this.walkInput.y
+      dirZ = rightZ * this.walkInput.x + camDir.z * this.walkInput.y
+      const len = Math.hypot(dirX, dirZ)
+      if (len > 1e-6) {
+        dirX /= len
+        dirZ /= len
+      }
+      targetSpeed = (this.walkInput.sprint ? JOG_SPEED : WALK_SPEED) * Math.min(1, inputMag)
+    }
+    else if (this.walkPath.length > 0) {
+      while (this.walkPath.length > 0) {
+        const wp = this.walkPath[0]!
+        const dx = wp.x - this.walkPos.x
+        const dz = wp.z - this.walkPos.z
+        const dist = Math.hypot(dx, dz)
+        if (dist < 0.08) {
+          this.walkPath.shift()
+          continue
+        }
+        dirX = dx / dist
+        dirZ = dz / dist
+        const isLast = this.walkPath.length === 1
+        targetSpeed = isLast && dist < 0.25 ? WALK_SPEED * Math.max(0.35, dist / 0.25) : WALK_SPEED
+        break
+      }
+      if (this.walkPath.length === 0)
+        this.walkMarker.visible = false
+    }
+
+    if (this.options.reducedMotion) {
+      this.walkSpeed = targetSpeed
+    }
+    else {
+      this.walkSpeed = approach(this.walkSpeed, targetSpeed, dt, targetSpeed > this.walkSpeed ? 11 : 14)
+    }
+
+    let moved = 0
+    if (this.walkSpeed > 0.01 && (dirX !== 0 || dirZ !== 0)) {
+      const prev = this.walkPos
+      const next = resolveWalkMove(space, prev, dirX * this.walkSpeed * dt, dirZ * this.walkSpeed * dt)
+      moved = Math.hypot(next.x - prev.x, next.z - prev.z)
+      this.walkPos = next
+      if (moved > 1e-5) {
+        this.walkPhase += (moved / STRIDE_LENGTH) * Math.PI * 2
+        const targetYaw = Math.atan2(dirX, dirZ)
+        let delta = targetYaw - this.walkYaw
+        delta = Math.atan2(Math.sin(delta), Math.cos(delta))
+        this.walkYaw += this.options.reducedMotion ? delta : delta * (1 - Math.exp(-dt * 12))
+      }
+      else if (this.walkPath.length > 0 && inputMag <= 0.01) {
+        // Blocked while following a waypoint — stop cleanly so we don't spin in place.
+        this.walkPath = []
+        this.walkMarker.visible = false
+      }
+    }
+
+    const actualSpeed = dt > 0 ? moved / dt : 0
+    const targetBlend = Math.min(1, actualSpeed / JOG_SPEED)
+    this.walkBlend = this.options.reducedMotion ? targetBlend : approach(this.walkBlend, targetBlend, dt, 10)
+    if (this.walkBlend < 0.005 && targetBlend === 0)
+      this.walkBlend = 0
+
+    if (this.walkMarker.visible) {
+      const pulse = this.options.reducedMotion ? 1 : 1 + 0.08 * Math.sin(time * 5)
+      this.walkMarker.scale.setScalar(pulse)
+    }
+
+    return moved > 1e-4 || inputMag > 0.01 || this.walkPath.length > 0 || this.walkBlend > 0.01
   }
 
   private stepResident(time: number) {
@@ -1551,11 +1820,42 @@ export class HomeScene3D {
       return
     }
     const vacuum = this.devices.get('robot-vacuum')?.holder
+    const template = this.home.template
+    const room = this.currentResidentRoom()
+    if (this.walkActive) {
+      guest.update(
+        this.home,
+        room,
+        'awake',
+        vacuum,
+        this.options.reducedMotion ? 0 : time,
+        this.basePitch,
+        this.duvets,
+        {
+          x: this.walkPos.x,
+          z: this.walkPos.z,
+          yaw: this.walkYaw,
+          blend: this.walkBlend,
+          phase: this.walkPhase,
+        },
+      )
+      const lamp = this.devices.get('night-light')
+      let tint = this.current.residentTint
+      if (template.id === 'my-home') {
+        const here = roomAt(template, { x: this.walkPos.x, y: 0, z: this.walkPos.z }) ?? room
+        const zone = here === 'home-bedroom-a' ? 'main' : here === 'home-bedroom-b' ? 'second' : here === 'home-living' ? 'lounge' : undefined
+        const source = zone && this.lamps.find(l => l.zone === zone)
+        if (source?.light.intensity && source.intensity > 0) {
+          const strength = source.light.intensity / source.intensity
+          tint = tint.clone().lerp(source.light.color, 0.79 * strength * (1 - tint.r))
+        }
+      }
+      guest.setLighting(tint, lamp?.holder.visible ? lamp.model.light : undefined)
+      return
+    }
     const ride = this.robot.cleaning && vacuum?.visible && this.robot.progress < 0.32
     const sleep = this.lightOff || (this.phase === 'night')
     const state: Activity = sleep ? 'sleep' : ride ? 'ride' : this.cooling ? 'warm' : 'awake'
-    const template = this.home.template
-    const room = (!this.overview && this.focusRoomId) || template.defaultRoomId || template.rooms[0]!.id
     guest.update(this.home, room, state, vacuum, this.options.reducedMotion ? 0 : time, this.basePitch, this.duvets)
     const lamp = this.devices.get('night-light')
     let tint = this.current.residentTint
@@ -1706,6 +2006,19 @@ export class HomeScene3D {
     const pitch = this.basePitch
     this.focusRoomId = roomId
     this.overview = overview
+    this.walkSpace = null
+    this.walkPath = []
+    this.walkMarker.visible = false
+    if (this.walkActive && this.roomView && this.home && roomId) {
+      const space = this.ensureWalkSpace()
+      const spot = this.standingSpotFn?.(this.home, roomId)
+      const next = space && (
+        (spot && nearestWalkable(space, { x: spot.x, z: spot.z }, 0.85))
+        ?? nearestWalkable(space, { x: (space.bounds.x0 + space.bounds.x1) / 2, z: (space.bounds.z0 + space.bounds.z1) / 2 }, 3)
+      )
+      if (next)
+        this.walkPos = next
+    }
     // Start the transition at the previous bearing even if the new room faces another way.
     this.orbit.yaw += yaw - this.baseYaw
     this.orbit.pitch += pitch - this.basePitch
@@ -1996,6 +2309,7 @@ export class HomeScene3D {
     const wallsChanged = this.updateWallVisibility()
     busy = this.stepPhase(now) || busy
     busy = this.stepDevices(dt, time) || busy
+    busy = this.stepWalk(dt, time) || busy
     for (const door of this.doors.values())
       busy = door.step(dt, this.options.reducedMotion) || busy
     if (Math.abs(this.smartBedFraction - this.smartBedTarget) > 0.002) {
@@ -2073,14 +2387,26 @@ export class HomeScene3D {
    * @param y - Canvas y in CSS pixels
    * @returns The device, door or movable piece of furniture under the point, and the room it falls in
    */
-  pick(x: number, y: number): { doorId?: string, deviceId: DeviceKind | null, furnitureId: string | null, roomId: string | null } {
+  pick(x: number, y: number): { doorId?: string, deviceId: DeviceKind | null, furnitureId: string | null, roomId: string | null, resident?: boolean } {
     const pointer = new THREE.Vector2(x / this.width * 2 - 1, -(y / this.height) * 2 + 1)
     this.raycaster.setFromCamera(pointer, this.camera)
+    const residentRoot = !this.editing && this.showResident && this.resident?.root.visible ? this.resident.root : null
+    const targets: THREE.Object3D[] = residentRoot
+      ? [residentRoot, this.deviceRoot, this.furnitureRoot, this.templateRoot]
+      : [this.deviceRoot, this.furnitureRoot, this.templateRoot]
     // Raycasting ignores visibility; skip devices hidden because they are not placed.
-    const first = this.raycaster.intersectObjects([this.deviceRoot, this.furnitureRoot, this.templateRoot], true).find(item => isShown(item.object)
+    const first = this.raycaster.intersectObjects(targets, true).find(item => isShown(item.object)
       && this.renderer.clippingPlanes.every(plane => plane.distanceToPoint(item.point) >= 0))
     if (!first || !this.template)
       return { deviceId: null, furnitureId: null, roomId: null }
+    if (residentRoot) {
+      let node: THREE.Object3D | null = first.object
+      while (node) {
+        if (node === residentRoot)
+          return { deviceId: null, furnitureId: null, roomId: roomAt(this.template, first.point), resident: true }
+        node = node.parent
+      }
+    }
     const owner = (object: THREE.Object3D) => {
       let node: THREE.Object3D | null = object
       while (node && !node.userData.deviceId && !node.userData.furnitureId && !node.userData.doorId)

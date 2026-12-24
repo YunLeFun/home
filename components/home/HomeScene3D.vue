@@ -507,13 +507,138 @@ function cycleCurtain() {
 }
 const loadingGuest = shallowRef(false)
 const failedGuest = shallowRef(false)
+const walkMode = shallowRef(false)
+const joyPad = shallowRef<HTMLElement | null>(null)
+const joyKnob = shallowRef({ x: 0, y: 0 })
+let joyPointerId: number | null = null
+const pressedKeys = new Set<string>()
+const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'])
+
+function clearWalkInput() {
+  pressedKeys.clear()
+  joyPointerId = null
+  joyKnob.value = { x: 0, y: 0 }
+  scene?.setWalkInput(0, 0, false)
+}
+
+function exitWalkMode() {
+  if (!walkMode.value)
+    return
+  walkMode.value = false
+  clearWalkInput()
+  scene?.setWalkMode(false)
+}
+
+function toggleWalkMode() {
+  if (!scene || !resident.value || props.editMode)
+    return
+  haptic('light')
+  walkMode.value = !walkMode.value
+  if (!walkMode.value)
+    clearWalkInput()
+  scene.setWalkMode(walkMode.value)
+}
+
+function syncWalkKeys() {
+  let x = 0
+  let y = 0
+  if (pressedKeys.has('KeyA') || (walkMode.value && pressedKeys.has('ArrowLeft'))) x -= 1
+  if (pressedKeys.has('KeyD') || (walkMode.value && pressedKeys.has('ArrowRight'))) x += 1
+  if (pressedKeys.has('KeyS') || (walkMode.value && pressedKeys.has('ArrowDown'))) y -= 1
+  if (pressedKeys.has('KeyW') || (walkMode.value && pressedKeys.has('ArrowUp'))) y += 1
+  const sprint = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight')
+  if ((x !== 0 || y !== 0) && !walkMode.value) {
+    walkMode.value = true
+    scene?.setWalkMode(true)
+  }
+  scene?.setWalkInput(x, y, sprint)
+}
+
+function isEditableTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement))
+    return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
+
+function handleWalkKeydown(event: KeyboardEvent) {
+  if (!ready.value || !resident.value || props.editMode || event.metaKey || event.ctrlKey || event.altKey)
+    return
+  if (isEditableTarget(event.target) || document.querySelector('dialog[open]'))
+    return
+  if (event.code === 'Escape' && walkMode.value) {
+    exitWalkMode()
+    return
+  }
+  if (!WALK_KEYS.has(event.code))
+    return
+  const isArrow = event.code.startsWith('Arrow')
+  if (isArrow && !walkMode.value)
+    return
+  if (event.code.startsWith('Shift') && !walkMode.value && pressedKeys.size === 0)
+    return
+  pressedKeys.add(event.code)
+  event.preventDefault()
+  syncWalkKeys()
+}
+
+function handleWalkKeyup(event: KeyboardEvent) {
+  if (!pressedKeys.delete(event.code))
+    return
+  syncWalkKeys()
+}
+
+function updateJoystick(event: PointerEvent) {
+  const pad = joyPad.value
+  if (!pad)
+    return
+  const rect = pad.getBoundingClientRect()
+  const maxTravel = Math.max(20, (rect.width - 40) / 2)
+  const dx = event.clientX - (rect.left + rect.width / 2)
+  const dy = event.clientY - (rect.top + rect.height / 2)
+  const dist = Math.hypot(dx, dy)
+  const clamped = Math.min(dist, maxTravel)
+  const nx = dist > 0 ? (dx / dist) * (clamped / maxTravel) : 0
+  const ny = dist > 0 ? (dy / dist) * (clamped / maxTravel) : 0
+  joyKnob.value = { x: nx * maxTravel, y: ny * maxTravel }
+  scene?.setWalkInput(nx, -ny, Math.hypot(nx, ny) > 0.85)
+}
+
+function handleJoyDown(event: PointerEvent) {
+  event.stopPropagation()
+  if (joyPointerId !== null)
+    return
+  joyPointerId = event.pointerId
+  joyPad.value?.setPointerCapture(event.pointerId)
+  updateJoystick(event)
+}
+
+function handleJoyMove(event: PointerEvent) {
+  if (joyPointerId !== event.pointerId)
+    return
+  event.stopPropagation()
+  updateJoystick(event)
+}
+
+function handleJoyUp(event: PointerEvent) {
+  if (joyPointerId !== event.pointerId)
+    return
+  event.stopPropagation()
+  joyPointerId = null
+  joyKnob.value = { x: 0, y: 0 }
+  scene?.setWalkInput(0, 0, false)
+}
+
 async function toggleGuest() {
   if (!scene || loadingGuest.value) return
   failedGuest.value = false
   loadingGuest.value = true
   try {
-    await scene.setResident(!resident.value)
-    resident.value = !resident.value
+    const next = !resident.value
+    await scene.setResident(next)
+    resident.value = next
+    if (!next)
+      exitWalkMode()
     try {
       localStorage.setItem('home:resident', String(resident.value))
     } catch {
@@ -793,6 +918,20 @@ function handlePointerUp(event: PointerEvent) {
     return
   }
   const hit = scene.pick(point.x, point.y)
+  if (!props.editMode && hit.doorId) {
+    scene.toggleDoor(hit.doorId)
+    return
+  }
+  if (!props.editMode && resident.value && walkMode.value && !hit.deviceId) {
+    if (scene.walkToCanvasPoint(point.x, point.y)) {
+      haptic('light')
+      return
+    }
+  }
+  if (!props.editMode && resident.value && !walkMode.value && hit.resident && !hit.deviceId) {
+    toggleWalkMode()
+    return
+  }
   if (!props.editMode && !hit.deviceId && hit.furnitureId === 'home-glass-cabinet' && scene?.setOfficeDoors) {
     scene.officeDoorsOpen = !scene.officeDoorsOpen
     scene.setOfficeDoors(scene.officeDoorsOpen ? 1 : 0)
@@ -809,10 +948,6 @@ function handlePointerUp(event: PointerEvent) {
     return
   }
   if (props.editMode && props.selectedFurnitureId) emit('selectFurniture', null)
-  if (!props.editMode && hit.doorId) {
-    scene.toggleDoor(hit.doorId)
-    return
-  }
   if (live.value && hit.deviceId && names[hit.deviceId]) {
     chooseRemote(hit.deviceId)
     return
@@ -983,6 +1118,9 @@ useEventListener(canvas, 'webglcontextlost', (event) => {
 })
 
 onMounted(async () => {
+  window.addEventListener('keydown', handleWalkKeydown)
+  window.addEventListener('keyup', handleWalkKeyup)
+  window.addEventListener('blur', clearWalkInput)
   const element = canvas.value
   if (!element) return
   try {
@@ -1054,6 +1192,9 @@ function syncMotion() {
 }
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleWalkKeydown)
+  window.removeEventListener('keyup', handleWalkKeyup)
+  window.removeEventListener('blur', clearWalkInput)
   motionQuery?.removeEventListener('change', syncMotion)
   resizeObserver?.disconnect()
   visibilityObserver?.disconnect()
@@ -1063,14 +1204,20 @@ onUnmounted(() => {
 
 watch(
   () => props.home,
-  (home) => {
+  (home, previous) => {
+    if (previous && home.template.id !== previous.template.id)
+      exitWalkMode()
     scene?.setHome(home)
     applyHA()
   },
 )
 watch([wallMode, manualWalls], ([mode, visibility]) => scene?.setWallVisibility(mode, visibility))
 watch(frameSource, (video) => scene?.setTelevisionVideo(video))
-watch([onScreen, documentVisibility], syncPaused)
+watch([onScreen, documentVisibility], () => {
+  if (documentVisibility.value === 'hidden')
+    clearWalkInput()
+  syncPaused()
+})
 watch(
   () => props.selectedFurnitureId,
   (id) => scene?.setFurnitureSelection(id ?? null),
@@ -1110,6 +1257,7 @@ watch(
 watch(
   () => props.editMode,
   (editing) => {
+    if (editing) exitWalkMode()
     if (!editing && (press?.deviceId || press?.furnitureId)) handlePointerCancel()
     if (!editing) barMenu.value = null
     scene?.setEditing(Boolean(editing))
@@ -1145,6 +1293,7 @@ watch(
       'is-dragging': draggingId || draggingFurniture,
       'is-over-furniture': hoveredFurniture,
       'is-over-door': overDoor && !editMode,
+      'is-walking': walkMode && resident && !editMode,
     }"
     :data-phase="phase"
     :data-weather="weather ?? 'clear'"
@@ -1290,6 +1439,16 @@ watch(
         @click="toggleGuest"
       >
         <i class="i-carbon-cloud" aria-hidden="true" /><span class="scene-life__label">{{ loadingGuest ? '搬家中' : failedGuest ? '重试' : resident ? '小云' : '小云入住' }}</span>
+      </button>
+      <button
+        v-if="!editMode && resident"
+        type="button"
+        :aria-pressed="walkMode"
+        :aria-label="walkMode ? '退出散步模式' : '带小云散步'"
+        title="WASD / 摇杆 / 点击地面操作小云走路（Shift 小跑）"
+        @click="toggleWalkMode"
+      >
+        <i class="i-carbon-pedestrian" aria-hidden="true" /><span class="scene-life__label">{{ walkMode ? '散步中' : '散步' }}</span>
       </button>
       <button
         v-if="!editMode"
@@ -1443,11 +1602,38 @@ watch(
       拖动设备或家具 · 空白处拖动平移 · 右键旋转
     </p>
     <Transition name="gesture-hint">
-      <p v-if="!editMode && !gestureLearned" class="home-scene3d__hint">
+      <p v-if="!editMode && !gestureLearned && !walkMode" class="home-scene3d__hint">
         <span class="i-carbon-touch-interaction" aria-hidden="true" />
         <span class="is-desktop">拖动平移 · 右键旋转 · 滚轮缩放 · 点击设备操控</span>
         <span class="is-phone">拖动旋转 · 双指缩放 · 轻点设备操控</span>
       </p>
+    </Transition>
+    <Transition name="toolbar">
+      <div v-if="ready && walkMode && resident && !editMode" class="walk-hud">
+        <div
+          ref="joyPad"
+          class="walk-joy"
+          role="application"
+          aria-label="拖动摇杆控制小云方向"
+          @pointerdown="handleJoyDown"
+          @pointermove="handleJoyMove"
+          @pointerup="handleJoyUp"
+          @pointercancel="handleJoyUp"
+        >
+          <span class="walk-joy__arrow is-up" aria-hidden="true" />
+          <span class="walk-joy__arrow is-down" aria-hidden="true" />
+          <span class="walk-joy__arrow is-left" aria-hidden="true" />
+          <span class="walk-joy__arrow is-right" aria-hidden="true" />
+          <span
+            class="walk-joy__knob"
+            :style="{ transform: `translate3d(${joyKnob.x.toFixed(1)}px, ${joyKnob.y.toFixed(1)}px, 0)` }"
+          />
+        </div>
+        <p class="walk-hud__hint">
+          <span class="is-desktop">WASD / 点地面 · Shift 跑 · Esc 退</span>
+          <span class="is-phone">拖摇杆或点地面走</span>
+        </p>
+      </div>
     </Transition>
   </section>
 </template>
@@ -2087,6 +2273,140 @@ watch(
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+.is-walking .home-scene3d__canvas {
+  cursor: pointer;
+}
+.walk-hud {
+  position: absolute;
+  z-index: 5;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.walk-joy {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  border: 1px solid var(--brand-line);
+  background: color-mix(in srgb, var(--brand-glass-strong) 84%, transparent);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.walk-joy:active {
+  cursor: grabbing;
+}
+.walk-joy__knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--brand-primary) 55%, #fff);
+  background: color-mix(in srgb, var(--brand-primary) 82%, #fff);
+  box-shadow: 0 4px 14px rgba(var(--brand-focus-rgb), 0.35);
+  pointer-events: none;
+  will-change: transform;
+}
+.walk-joy__arrow {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid var(--brand-muted);
+  border-left: 1.5px solid var(--brand-muted);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.walk-joy__arrow.is-up {
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%) rotate(45deg);
+}
+.walk-joy__arrow.is-down {
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-135deg);
+}
+.walk-joy__arrow.is-left {
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%) rotate(-45deg);
+}
+.walk-joy__arrow.is-right {
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%) rotate(135deg);
+}
+.walk-hud__hint {
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--brand-line);
+  border-radius: 999px;
+  background: var(--brand-glass-strong);
+  box-shadow: var(--shadow-sm);
+  color: var(--brand-muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  backdrop-filter: blur(12px);
+}
+.walk-hud__hint .is-phone {
+  display: none;
+}
+@media (min-width: 961px) {
+  .home-scene3d.is-walking:has(.bedroom-angles) .walk-hud {
+    bottom: 72px;
+  }
+}
+@media (min-width: 961px) and (max-width: 1260px) {
+  .home-scene3d.is-walking:has(.bedroom-angles) .walk-hud {
+    bottom: 122px;
+  }
+}
+@media (max-width: 720px) {
+  .walk-hud {
+    left: 10px;
+    bottom: 10px;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .walk-joy {
+    width: 92px;
+    height: 92px;
+  }
+  .walk-joy__knob {
+    width: 36px;
+    height: 36px;
+    margin: -18px 0 0 -18px;
+  }
+  .walk-hud__hint {
+    margin: 0;
+    padding: 5px 9px;
+    font-size: 10px;
+  }
+  .walk-hud__hint .is-desktop {
+    display: none;
+  }
+  .walk-hud__hint .is-phone {
+    display: inline;
+  }
+  .is-walking .bedroom-angles {
+    bottom: auto;
+    top: 52px;
   }
 }
 </style>

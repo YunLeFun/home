@@ -96,3 +96,73 @@ it('rests on the rotated bed, breathes under the fold and wakes without retainin
     kit.dispose()
   }
 })
+
+it('animates procedural walk gait on the GLB rig and restores awake/sleep poses cleanly', async () => {
+  const loader = mockResidentModel()
+  const guest = await loadResident()
+  try {
+    const home = resolveHomeLayout('my-home')
+    const duvets = new Map<string, (amount: number) => void>()
+    const boneLocalToRoot = (name: string) => {
+      guest.root.updateMatrixWorld(true)
+      const wp = guest.root.getObjectByName(name)!.getWorldPosition(new Vector3())
+      return guest.root.worldToLocal(wp)
+    }
+
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets)
+    const awakeHead = boneLocalToRoot('head')
+
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 1.2,
+      z: -0.5,
+      yaw: 0.75,
+      blend: 0.7,
+      phase: Math.PI / 2,
+    })
+    expect(guest.root.position.x).toBeCloseTo(1.2, 5)
+    expect(guest.root.position.z).toBeCloseTo(-0.5, 5)
+    expect(guest.root.rotation.y).toBeCloseTo(0.75, 5)
+
+    const leftFootA = boneLocalToRoot('leftFoot')
+    const rightFootA = boneLocalToRoot('rightFoot')
+    const leftHandA = boneLocalToRoot('leftHand')
+    const rightHandA = boneLocalToRoot('rightHand')
+    // At phase = pi/2, sin = 1 so left leg swings forward (+Z) and right leg swings back (-Z).
+    expect(leftFootA.z).toBeGreaterThan(rightFootA.z)
+    // Arms swing opposite to legs.
+    expect(leftHandA.z).toBeLessThan(rightHandA.z)
+
+    // At phase = 3*pi/2, legs and arms invert.
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 1.2,
+      z: -0.5,
+      yaw: 0.75,
+      blend: 0.7,
+      phase: (Math.PI * 3) / 2,
+    })
+    const leftFootB = boneLocalToRoot('leftFoot')
+    const rightFootB = boneLocalToRoot('rightFoot')
+    expect(rightFootB.z).toBeGreaterThan(leftFootB.z)
+
+    // At phase = 0, cos > 0 so left knee bends backward (foot Z behind knee Z).
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 1.2,
+      z: -0.5,
+      yaw: 0,
+      blend: 0.7,
+      phase: 0,
+    })
+    const leftKneePos = boneLocalToRoot('leftLowerLeg')
+    const leftFootBend = boneLocalToRoot('leftFoot')
+    expect(leftFootBend.z).toBeLessThan(leftKneePos.z)
+
+    // Exiting walk mode cleanly restores exact awake pose with zero residual tilt.
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets)
+    expect(boneLocalToRoot('head').distanceTo(awakeHead)).toBeLessThan(1e-6)
+  }
+  finally {
+    loader.mockRestore()
+    guest.dispose()
+  }
+})
+
