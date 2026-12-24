@@ -258,20 +258,24 @@ export function useYunleHost() {
     window.addEventListener('orientationchange', onViewportChange, { passive: true })
   })
 
-  async function toggleImmersive() {
+  async function setTitleBarVisible(visible: boolean) {
     const bridge = getBridge()
-    if (!bridge || host.value.displayMode !== 'titlebar')
+    if (!bridge || host.value.displayMode !== 'titlebar' || host.value.titleBarVisible === visible)
       return
     try {
-      if (host.value.titleBarVisible)
-        await bridge.hideTitleBar?.()
-      else
+      if (visible)
         await bridge.showTitleBar?.()
+      else
+        await bridge.hideTitleBar?.()
       await refreshEnv()
     }
     catch {
       // Ignore on legacy containers without titlebar toggle support.
     }
+  }
+
+  async function toggleImmersive() {
+    await setTitleBarVisible(!host.value.titleBarVisible)
   }
 
   return {
@@ -282,6 +286,7 @@ export function useYunleHost() {
     isImmersiveApp: computed(() => host.value.inApp && !host.value.titleBarVisible),
     canToggleTitleBar: computed(() => host.value.inApp && host.value.displayMode === 'titlebar'),
     refreshEnv,
+    setTitleBarVisible,
     toggleImmersive,
     haptic: triggerHaptic,
     copyText,

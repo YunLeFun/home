@@ -31,9 +31,26 @@ const editor = useHomeEditor()
 const homeTheme = useHomeTheme()
 const sceneWeather = useSceneWeather()
 const localModels = useLocalModels()
-const { haptic, copyText } = useYunleHost()
+const { haptic, copyText, titleBarVisible, setTitleBarVisible } = useYunleHost()
 type MobileSheetMode = 'closed' | 'devices' | 'lights' | 'footprints'
 const mobileSheet = shallowRef<MobileSheetMode>('closed')
+const walkMode = shallowRef(false)
+let hidTitleBarForWalk = false
+
+function handleWalkModeChange(active: boolean) {
+  walkMode.value = active
+  if (active) {
+    mobileSheet.value = 'closed'
+    if (titleBarVisible.value) {
+      hidTitleBarForWalk = true
+      void setTitleBarVisible(false)
+    }
+  }
+  else if (hidTitleBarForWalk) {
+    hidTitleBarForWalk = false
+    void setTitleBarVisible(true)
+  }
+}
 
 function toggleMobileSheet(target: Exclude<MobileSheetMode, 'closed'>) {
   haptic('light')
@@ -475,9 +492,11 @@ function handle3dFailed() {
   scene3dReady.value = false
 }
 
-watch([mount3d, activeLocalModel], ([mounted, local]) => {
+watch([mount3d, activeLocalModel, () => editor.editMode.value], ([mounted, local, editing]) => {
   if (!mounted || local)
     scene3dReady.value = false
+  if ((!mounted || local || editing) && walkMode.value)
+    handleWalkModeChange(false)
 })
 
 function handleViewportResize() {
@@ -500,6 +519,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleViewportResize)
+  if (hidTitleBarForWalk) {
+    hidTitleBarForWalk = false
+    void setTitleBarVisible(true)
+  }
 })
 </script>
 
@@ -509,6 +532,7 @@ onUnmounted(() => {
     :class="{
       'with-hub': !activeLocalModel && currentHome && !editor.editMode.value && scene3dReady,
       'has-mobile-sheet': mobileSheet !== 'closed',
+      'is-walk-active': walkMode && !editor.editMode.value && !activeLocalModel,
     }"
     :data-mobile-sheet="mobileSheet"
   >
@@ -599,6 +623,7 @@ onUnmounted(() => {
               :inset-right="editor.selectedDeviceId.value && !editor.editMode.value ? 380 : 0"
               @select="selectDevice"
               @interact-device="interactDeviceByResident"
+              @walk-mode-change="handleWalkModeChange"
               @room-select="selectRoom"
               @place="placeDevice"
               @nudge="editor.moveDeviceByKeyboard"
@@ -1200,4 +1225,110 @@ html[data-home-theme="christmas"] .atlas:has(.home-scene3d[data-phase=night]) .s
   color:#ffd07a;
 }
 
+/* Fullscreen immersive walk mode (mobile web <= 720px and YunLeFun native App containers) */
+@media (max-width: 720px) {
+  .home-experience.atlas.is-walk-active {
+    overflow: hidden;
+  }
+  .home-experience.atlas.is-walk-active .home-topbar,
+  .home-experience.atlas.is-walk-active .room-tabs,
+  .home-experience.atlas.is-walk-active .drawing-strip,
+  .home-experience.atlas.is-walk-active .mobile-dock,
+  .home-experience.atlas.is-walk-active #house-hub,
+  .home-experience.atlas.is-walk-active .scene-life .hub-jump,
+  .home-experience.atlas.is-walk-active .home-scene3d__hint {
+    display: none;
+  }
+  .home-experience.atlas.is-walk-active .home-scene3d,
+  .home-experience.atlas.with-hub.is-walk-active .home-scene-stack .home-scene3d {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    width: 100dvw;
+    height: 100dvh;
+    max-height: none;
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .home-experience.atlas.is-walk-active .scene-life,
+  .home-experience.atlas.with-hub.is-walk-active .scene-life {
+    top: calc(10px + var(--safe-top, env(safe-area-inset-top, 0px)));
+    right: max(12px, var(--safe-right, env(safe-area-inset-right, 0px)), var(--app-capsule-right, 0px));
+    bottom: auto;
+    left: auto;
+    max-width: calc(100dvw - max(12px, var(--safe-left, env(safe-area-inset-left, 0px))) - max(12px, var(--safe-right, env(safe-area-inset-right, 0px)), var(--app-capsule-right, 0px)) - 96px);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .home-experience.atlas.is-walk-active .home-notice {
+    position: fixed;
+    top: calc(58px + var(--safe-top, env(safe-area-inset-top, 0px)));
+    bottom: auto;
+    left: 50%;
+    z-index: 35;
+    transform: translateX(-50%);
+  }
+  .home-experience.atlas.is-walk-active:has(.bedroom-angles) .home-notice {
+    top: calc(104px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  }
+}
+
+html[data-yunle-app] .home-experience.atlas.is-walk-active {
+  overflow: hidden;
+}
+html[data-yunle-app] .home-experience.atlas.is-walk-active .home-topbar,
+html[data-yunle-app] .home-experience.atlas.is-walk-active .room-tabs,
+html[data-yunle-app] .home-experience.atlas.is-walk-active .drawing-strip,
+html[data-yunle-app] .home-experience.atlas.is-walk-active .mobile-dock,
+html[data-yunle-app] .home-experience.atlas.is-walk-active #house-hub,
+html[data-yunle-app] .home-experience.atlas.is-walk-active .scene-life .hub-jump,
+html[data-yunle-app] .home-experience.atlas.is-walk-active .home-scene3d__hint {
+  display: none;
+}
+html[data-yunle-app] .home-experience.atlas.is-walk-active .home-scene3d,
+html[data-yunle-app] .home-experience.atlas.with-hub.is-walk-active .home-scene-stack .home-scene3d {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  width: 100dvw;
+  height: 100dvh;
+  max-height: none;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-yunle-app] .home-experience.atlas.is-walk-active .scene-life,
+html[data-yunle-app] .home-experience.atlas.with-hub.is-walk-active .scene-life {
+  top: calc(10px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  right: max(12px, var(--safe-right, env(safe-area-inset-right, 0px)), var(--app-capsule-right, 0px));
+  bottom: auto;
+  left: auto;
+  max-width: calc(100dvw - max(12px, var(--safe-left, env(safe-area-inset-left, 0px))) - max(12px, var(--safe-right, env(safe-area-inset-right, 0px)), var(--app-capsule-right, 0px)) - 96px);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html[data-yunle-app] .home-experience.atlas.is-walk-active .bedroom-angles {
+  top: calc(58px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+html[data-yunle-app] .home-experience.atlas.is-walk-active .home-notice {
+  position: fixed;
+  top: calc(58px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  bottom: auto;
+  left: 50%;
+  z-index: 35;
+  transform: translateX(-50%);
+}
+html[data-yunle-app] .home-experience.atlas.is-walk-active:has(.bedroom-angles) .home-notice {
+  top: calc(104px + var(--safe-top, env(safe-area-inset-top, 0px)));
+}
 </style>
+

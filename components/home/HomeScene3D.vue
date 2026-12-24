@@ -47,6 +47,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [deviceId: DeviceKind]
   interactDevice: [deviceId: DeviceKind]
+  walkModeChange: [active: boolean]
   roomSelect: [roomId: string]
   place: [deviceId: DeviceKind, target: SurfaceTarget]
   nudge: [deviceId: DeviceKind, deltaU: number, deltaV: number]
@@ -510,6 +511,7 @@ function cycleCurtain() {
 const loadingGuest = shallowRef(false)
 const failedGuest = shallowRef(false)
 const walkMode = shallowRef(false)
+watch(walkMode, active => emit('walkModeChange', active))
 const nearbyInteractable = shallowRef<ResidentInteractable | null>(null)
 const joyPad = shallowRef<HTMLElement | null>(null)
 const joyKnob = shallowRef({ x: 0, y: 0 })
@@ -1670,6 +1672,19 @@ watch(
       </p>
     </Transition>
     <Transition name="toolbar">
+      <button
+        v-if="ready && walkMode && resident && !editMode"
+        type="button"
+        class="walk-exit-btn"
+        aria-label="退出散步模式"
+        @pointerdown.stop
+        @click="exitWalkMode"
+      >
+        <i class="i-carbon-close" aria-hidden="true" />
+        <span>退出</span>
+      </button>
+    </Transition>
+    <Transition name="toolbar">
       <div v-if="ready && walkMode && resident && !editMode" class="walk-hud">
         <div class="walk-controls">
           <div
@@ -2506,6 +2521,43 @@ watch(
 .walk-hud__hint .is-phone {
   display: none;
 }
+.walk-exit-btn {
+  display: none;
+  position: absolute;
+  z-index: 6;
+  top: calc(10px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  left: max(12px, var(--safe-left, env(safe-area-inset-left, 0px)));
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--brand-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand-glass-strong) 92%, transparent);
+  box-shadow: var(--shadow-sm);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.walk-exit-btn i {
+  font-size: 16px;
+}
+.walk-action-btn {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.walk-joy {
+  -webkit-touch-callout: none;
+}
 @media (min-width: 961px) {
   .home-scene3d.is-walking:has(.bedroom-angles) .walk-hud {
     bottom: 72px;
@@ -2517,12 +2569,24 @@ watch(
   }
 }
 @media (max-width: 720px) {
+  .walk-exit-btn {
+    display: inline-flex;
+  }
   .walk-hud {
-    left: 10px;
-    bottom: 10px;
-    gap: 6px;
+    inset: 0;
+    display: block;
+    pointer-events: none;
+  }
+  .walk-controls {
+    position: absolute;
+    inset: 0;
+    display: block;
+    pointer-events: none;
   }
   .walk-joy {
+    position: absolute;
+    left: max(14px, var(--safe-left, env(safe-area-inset-left, 0px)));
+    bottom: calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
     width: 92px;
     height: 92px;
   }
@@ -2531,27 +2595,85 @@ watch(
     height: 36px;
     margin: -18px 0 0 -18px;
   }
+  .walk-actions {
+    position: absolute;
+    right: max(14px, var(--safe-right, env(safe-area-inset-right, 0px)));
+    bottom: calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+    align-items: flex-end;
+    gap: 8px;
+  }
   .walk-action-btn {
-    height: 34px;
-    padding: 0 11px;
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 15px;
+    font-size: 13px;
   }
   .walk-action-btn .is-desktop {
     display: none;
   }
   .walk-hud__hint {
-    margin: 0;
-    padding: 5px 9px;
-    font-size: 10px;
-  }
-  .walk-hud__hint .is-desktop {
     display: none;
   }
-  .walk-hud__hint .is-phone {
-    display: inline;
-  }
   .is-walking .bedroom-angles {
+    top: calc(58px + var(--safe-top, env(safe-area-inset-top, 0px)));
     bottom: auto;
-    top: 52px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
   }
 }
 </style>
+
+<style>
+/* Unscoped to prevent Vite/Vue scoped CSS from stripping descendants after :global(...) */
+html[data-yunle-app] .home-scene3d .walk-exit-btn {
+  display: inline-flex;
+}
+html[data-yunle-app] .home-scene3d .walk-hud,
+html[data-yunle-app] .home-scene3d.is-walking:has(.bedroom-angles) .walk-hud {
+  inset: 0;
+  bottom: 0;
+  display: block;
+  pointer-events: none;
+}
+html[data-yunle-app] .home-scene3d .walk-controls {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+html[data-yunle-app] .home-scene3d .walk-joy {
+  position: absolute;
+  left: max(14px, var(--safe-left, env(safe-area-inset-left, 0px)));
+  bottom: calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+html[data-yunle-app] .home-scene3d .walk-actions {
+  position: absolute;
+  right: max(14px, var(--safe-right, env(safe-area-inset-right, 0px)));
+  bottom: calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  align-items: flex-end;
+  gap: 8px;
+}
+html[data-yunle-app] .home-scene3d .walk-action-btn {
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 15px;
+  font-size: 13px;
+}
+html[data-yunle-app] .home-scene3d .walk-action-btn .is-desktop {
+  display: none;
+}
+html[data-yunle-app] .home-scene3d .walk-hud__hint {
+  display: none;
+}
+html[data-yunle-app] .home-scene3d.is-walking .bedroom-angles {
+  top: calc(58px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+</style>
+
