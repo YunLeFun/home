@@ -78,6 +78,8 @@ const bedroomViews = [
   ['window', '看向飘窗'],
 ] as const
 const bedroomView = shallowRef<'plan' | 'door' | 'window'>('plan')
+const quiltState = shallowRef({ available: false, folded: false, occupied: false })
+const canToggleQuilt = computed(() => quiltState.value.available && !(quiltState.value.occupied && !quiltState.value.folded))
 const showBedroomViews = computed(
   () => !props.editMode && !props.overviewMode && props.home.template.id === 'my-home' && props.activeRoomId === 'home-bedroom-a',
 )
@@ -587,6 +589,20 @@ function triggerInteract() {
   }
 }
 
+function triggerTidyBed() {
+  if (!canToggleQuilt.value)
+    return
+  if (scene?.tidyMasterBed())
+    haptic('light')
+}
+
+function toggleQuiltFold() {
+  if (!canToggleQuilt.value)
+    return
+  haptic('light')
+  scene?.toggleQuiltFold()
+}
+
 function syncWalkKeys() {
   let x = 0
   let y = 0
@@ -628,6 +644,12 @@ function handleWalkKeydown(event: KeyboardEvent) {
     event.preventDefault()
     if (!event.repeat)
       triggerInteract()
+    return
+  }
+  if (walkMode.value && event.code === 'KeyF' && nearbyInteractable.value?.id === 'home-bedroom-a-bed' && canToggleQuilt.value) {
+    event.preventDefault()
+    if (!event.repeat)
+      triggerTidyBed()
     return
   }
   if (!WALK_KEYS.has(event.code))
@@ -1200,6 +1222,9 @@ onMounted(async () => {
       onInteractableChange: (target) => {
         nearbyInteractable.value = target
       },
+      onQuiltStateChange: (state) => {
+        quiltState.value = state
+      },
     })
     const rect = shell.value!.getBoundingClientRect()
     scene.resize(rect.width, rect.height)
@@ -1451,6 +1476,18 @@ watch(
     <div v-if="ready && showBedroomViews" class="bedroom-angles" role="group" aria-label="主卧视角">
       <button v-for="[id, name] in bedroomViews" :key="id" type="button" :aria-pressed="bedroomView === id" @click="lookFrom(id)">
         {{ name }}
+      </button>
+      <span v-if="quiltState.available" class="bedroom-angles__sep" aria-hidden="true" />
+      <button
+        v-if="quiltState.available"
+        type="button"
+        :disabled="!canToggleQuilt"
+        :aria-pressed="quiltState.folded"
+        :aria-label="quiltState.folded ? '铺开被子' : '自动叠被子'"
+        :title="quiltState.occupied && !quiltState.folded ? '小云正在被窝里休息' : quiltState.folded ? '铺开被子' : '自动叠被子'"
+        @click="toggleQuiltFold"
+      >
+        {{ quiltState.folded ? '铺被子' : '叠被子' }}
       </button>
     </div>
 
@@ -1718,6 +1755,18 @@ watch(
               <i class="i-carbon-touch-1" aria-hidden="true" />
               <span>{{ nearbyInteractable.actionLabel }}</span>
               <kbd class="is-desktop">E</kbd>
+            </button>
+            <button
+              v-if="nearbyInteractable?.id === 'home-bedroom-a-bed' && canToggleQuilt"
+              type="button"
+              class="walk-action-btn"
+              :aria-label="quiltState.folded ? '铺开被子' : '自动叠被子'"
+              @pointerdown.stop
+              @click="triggerTidyBed"
+            >
+              <i class="i-carbon-layers" aria-hidden="true" />
+              <span>{{ quiltState.folded ? '铺被子' : '叠被子' }}</span>
+              <kbd class="is-desktop">F</kbd>
             </button>
             <button
               type="button"
@@ -2323,6 +2372,17 @@ watch(
 .bedroom-angles button[aria-pressed='true'] {
   color: var(--ylf-c-text-on-accent);
   background: var(--brand-primary);
+}
+.bedroom-angles button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.bedroom-angles__sep {
+  width: 1px;
+  height: 16px;
+  align-self: center;
+  margin: 0 2px;
+  background: var(--brand-line);
 }
 .bedroom-angles ~ .home-scene3d__hint {
   display: none;

@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { makeDuvet } from '~/utils/scene3d/bedding'
 import { Kit } from '~/utils/scene3d/kit'
 import { furnishMaster } from '~/utils/scene3d/master.mjs'
+import {
+  clampSmartBedFraction,
+  sampleSmartBedCollider,
+  solveSmartBedResidentPose,
+} from '~/utils/scene3d/smart-bed'
 
 describe('master bedroom motorized smart bed', () => {
   it('builds articulated backrest, actuators, LED strip, and clamps tilt while preserving duvet morph targets', () => {
@@ -103,5 +108,69 @@ describe('master bedroom motorized smart bed', () => {
     expect(ledMat.emissiveIntensity).toBeGreaterThan(1)
 
     kit.dispose()
+  })
+
+  it('solves collision-free resident poses and clamps smart bed fractions', () => {
+    const base = { baseY: 0.59, baseZ: 0.0186, baseSlope: 0.31, scale: 0.58 }
+    expect(clampSmartBedFraction(Number.NaN)).toBe(0)
+    expect(clampSmartBedFraction(-0.5)).toBe(0)
+    expect(clampSmartBedFraction(1.4)).toBe(1)
+
+    const flat = solveSmartBedResidentPose({ ...base, fraction: 0 })
+    expect(flat.fraction).toBe(0)
+    expect(flat.angle).toBe(0)
+    expect(flat.posY).toBe(base.baseY)
+    expect(flat.posZ).toBe(base.baseZ)
+    expect(flat.slope).toBe(base.baseSlope)
+    expect(flat.hipFlex).toBe(0)
+    expect(flat.kneeFlex).toBe(0)
+    expect(flat.hairPush).toBe(0)
+
+    expect(solveSmartBedResidentPose({ ...base, fraction: -0.5 })).toEqual(flat)
+
+    const mid = solveSmartBedResidentPose({ ...base, fraction: 0.5 })
+    const full = solveSmartBedResidentPose({ ...base, fraction: 1 })
+    expect(solveSmartBedResidentPose({ ...base, fraction: 1.4 })).toEqual(full)
+
+    const headWorld = (pose: ReturnType<typeof solveSmartBedResidentPose>) => {
+      const sinS = Math.sin(pose.slope)
+      const cosS = Math.cos(pose.slope)
+      const my = 1.13
+      const mz = -0.13
+      return {
+        y: pose.posY + base.scale * (my * sinS + mz * cosS),
+        z: pose.posZ + base.scale * (-my * cosS + mz * sinS),
+      }
+    }
+
+    const headFlat = headWorld(flat)
+    const headMid = headWorld(mid)
+    const headFull = headWorld(full)
+    expect(mid.slope).toBeGreaterThan(flat.slope)
+    expect(full.slope).toBeGreaterThan(mid.slope)
+    expect(headMid.y).toBeGreaterThan(headFlat.y)
+    expect(headFull.y).toBeGreaterThan(headMid.y)
+    expect(mid.hairPush).toBeGreaterThan(0)
+    expect(full.hairPush).toBeGreaterThan(mid.hairPush)
+
+    const spheres = [
+      { my: 0.488, mz: -0.10, r: 0.10 * base.scale, cushion: 0 },
+      { my: 0.72, mz: -0.14, r: 0.11 * base.scale, cushion: 0 },
+      { my: 1.128, mz: -0.13, r: 0.24 * base.scale, cushion: 0.01 },
+      { my: 1.318, mz: -0.10, r: 0.20 * base.scale, cushion: 0.01 },
+    ]
+    for (const pose of [mid, full]) {
+      const sinS = Math.sin(pose.slope)
+      const cosS = Math.cos(pose.slope)
+      for (const sp of spheres) {
+        const wy = pose.posY + base.scale * (sp.my * sinS + sp.mz * cosS)
+        const wz = pose.posZ + base.scale * (-sp.my * cosS + sp.mz * sinS)
+        const sample = sampleSmartBedCollider(wy, wz, pose.fraction)
+        expect(sample.sdDeck).toBeGreaterThanOrEqual(sp.r - 0.002)
+        expect(sample.sdPillow).toBeGreaterThanOrEqual(sp.r - sp.cushion - 0.002)
+        expect(sample.sdLower).toBeGreaterThanOrEqual(sp.r - 0.002)
+        expect(sample.sdHeadboard).toBeGreaterThanOrEqual(sp.r - 0.002)
+      }
+    }
   })
 })

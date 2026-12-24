@@ -7,6 +7,7 @@ import type { ResolvedHome } from './layout'
 import { furnitureFootprint } from './layout'
 import { pillowDepth, pillowOffset } from './bedding'
 import { roomBounds } from './projection'
+import { SMART_BED_SPEC, solveSmartBedResidentPose } from './smart-bed'
 
 export type Activity = 'awake' | 'warm' | 'sleep' | 'ride'
 
@@ -200,7 +201,84 @@ export async function loadResident() {
   let lastHome: ResolvedHome | undefined
   let lastRoom: string | undefined
   let spot: THREE.Vector3 | null = null
-  let wasWalking = false
+  let skeletonDirty = false
+
+  function poseOnBed(
+    bed: FurnitureSpec,
+    t: number,
+    options: {
+      sleep: boolean
+      blink: number
+      walkLie: boolean
+      duvets: ReadonlyMap<string, (amount: number) => void>
+      smartBedFraction: number
+    },
+  ) {
+    resetSkeleton()
+    skeletonDirty = true
+    const period = options.walkLie ? 4.2 : options.sleep ? 4.6 : 3.6
+    const breath = 0.5 - 0.5 * Math.cos(t * Math.PI * 2 / period)
+    const w = bed.w ?? 3
+    const d = bed.d ?? 2.6
+    const bare = bed.variant === 'bare'
+    const scale = Math.min(0.58, w * 0.44, d * 0.37)
+    const baseSlope = bare ? 0.13 : 0.31
+    const basePosX = bare ? 0 : -w * pillowOffset
+    const basePosY = bare ? 0.57 : 0.59
+    const basePosZ = -d / 2 + pillowDepth + 0.07 + 1.12 * scale * Math.cos(baseSlope)
+    const effectiveFraction = !bare && bed.id === SMART_BED_SPEC.bedId ? options.smartBedFraction : 0
+    const pose = solveSmartBedResidentPose({
+      baseY: basePosY,
+      baseZ: basePosZ,
+      baseSlope,
+      scale,
+      fraction: effectiveFraction,
+    })
+
+    root.position.set(bed.x, bed.y ?? 0, bed.z ?? 0)
+    root.rotation.y = THREE.MathUtils.degToRad(bed.rotation ?? 0)
+    model.rotation.set(pose.slope - Math.PI / 2, 0, 0)
+    model.scale.setScalar(scale)
+    model.position.set(basePosX, pose.posY, pose.posZ)
+
+    if (pose.fraction > 0) {
+      applyCharacterRot(rig.leftUpperLeg, pose.hipFlex)
+      applyCharacterRot(rig.rightUpperLeg, pose.hipFlex)
+      applyCharacterRot(rig.leftLowerLeg, pose.kneeFlex)
+      applyCharacterRot(rig.rightLowerLeg, pose.kneeFlex)
+      applyCharacterRot(rig.leftFoot, pose.footFlex)
+      applyCharacterRot(rig.rightFoot, pose.footFlex)
+      applyCharacterRot(rig.leftHem, pose.hemFlex)
+      applyCharacterRot(rig.rightHem, pose.hemFlex)
+      applyCharacterRot(rig.leftUpperArm, pose.armForward, 0, -pose.armSpread)
+      applyCharacterRot(rig.rightUpperArm, pose.armForward, 0, pose.armSpread)
+      applyCharacterRot(rig.leftLowerArm, pose.forearmFlex)
+      applyCharacterRot(rig.rightLowerArm, pose.forearmFlex)
+      applyCharacterRot(rig.hairBack, -pose.hairPush)
+      applyCharacterRot(rig.hairBackEnd, -pose.hairPush * 0.45)
+      applyCharacterRot(rig.leftFan, -pose.hairPush * 0.6)
+      applyCharacterRot(rig.rightFan, -pose.hairPush * 0.6)
+    }
+
+    if (rig.chest)
+      rig.chest.bone.position.z = rig.chest.restPos.z + breath * 0.012
+
+    const headPitch = options.sleep
+      ? -0.15 * (1 - pose.fraction) ** 2
+      : 0.24 * (1 - pose.fraction * 0.65)
+    const headYaw = options.sleep
+      ? (0.19 + 0.025 * Math.sin(t * 0.65)) * (1 - pose.fraction * 0.35)
+      : 0.05 + (options.walkLie ? 0.025 * Math.sin(t * 0.65) : 0)
+    applyCharacterRot(rig.head, headPitch, headYaw, 0)
+
+    expression('blinkLeft', options.sleep ? 1 : options.blink)
+    expression('blinkRight', options.sleep ? 1 : options.blink)
+    expression('close', 1)
+    expression('lookUp', 0)
+    expression('browUp', 0)
+    options.duvets.get(bed.id)?.(0.95 + 0.05 * breath)
+  }
+
   function update(
     home: ResolvedHome,
     room: string,
@@ -210,6 +288,7 @@ export async function loadResident() {
     pitch: number,
     duvets: ReadonlyMap<string, (amount: number) => void>,
     walk?: ResidentWalkState,
+    smartBedFraction = 0,
   ) {
     if (lastHome !== home || room !== lastRoom) {
       lastHome = home
@@ -218,36 +297,24 @@ export async function loadResident() {
     }
 
     if (walk) {
-      wasWalking = true
+      skeletonDirty = true
       wave?.stop()
-      resetSkeleton()
       root.visible = true
       const blink = Math.exp(-(((t % 3.4 - 1.25) / 0.085) ** 2))
-      expression('browUp', 0)
 
       if (walk.posture === 'lie' && walk.bed) {
-        const bed = walk.bed
-        const breath = 0.5 - 0.5 * Math.cos(t * Math.PI * 2 / 4.2)
-        const w = bed.w ?? 3
-        const d = bed.d ?? 2.6
-        const bare = bed.variant === 'bare'
-        const scale = Math.min(0.58, w * 0.44, d * 0.37)
-        root.position.set(bed.x, bed.y ?? 0, bed.z ?? 0)
-        root.rotation.y = THREE.MathUtils.degToRad(bed.rotation ?? 0)
-        const slope = bare ? 0.13 : 0.31
-        model.rotation.set(slope - Math.PI / 2, 0, 0)
-        model.scale.setScalar(scale)
-        model.position.set(bare ? 0 : -w * pillowOffset, bare ? 0.57 : 0.59, -d / 2 + pillowDepth + 0.07 + 1.12 * scale * Math.cos(slope))
-        if (rig.chest)
-          rig.chest.bone.position.z = rig.chest.restPos.z + breath * 0.012
-        applyCharacterRot(rig.head, 0.24, 0.05 + 0.025 * Math.sin(t * 0.65), 0)
-        expression('blinkLeft', blink)
-        expression('blinkRight', blink)
-        expression('close', 1)
-        expression('lookUp', 0)
-        duvets.get(bed.id)?.(0.95 + 0.05 * breath)
+        poseOnBed(walk.bed, t, {
+          sleep: false,
+          blink,
+          walkLie: true,
+          duvets,
+          smartBedFraction,
+        })
         return
       }
+
+      resetSkeleton()
+      expression('browUp', 0)
 
       model.rotation.set(0, 0, 0)
       model.position.set(0, 0, 0)
@@ -355,58 +422,45 @@ export async function loadResident() {
       return
     }
 
-    if (wasWalking) {
-      resetSkeleton()
-      sampledHead.copy(restHead)
-      expression('browUp', 0)
-      wasWalking = false
-    }
-
     const bed = home.furniture.find(f => f.kind === 'bed')
     const tucked = !!bed && (state === 'warm' || state === 'sleep')
     const sleep = state === 'sleep'
     const ride = state === 'ride' && robot?.visible
+    const blink = Math.exp(-(((t % 3.4 - 1.25) / 0.085) ** 2))
     root.visible = Boolean(tucked || ride || spot)
+    if (tucked && bed) {
+      wave?.stop()
+      poseOnBed(bed, t, {
+        sleep,
+        blink,
+        walkLie: false,
+        duvets,
+        smartBedFraction,
+      })
+      return
+    }
+
+    if (skeletonDirty) {
+      resetSkeleton()
+      sampledHead.copy(restHead)
+      expression('browUp', 0)
+      skeletonDirty = false
+    }
+
     head.quaternion.copy(sampledHead)
     chest.position.copy(restChest)
-    if (tucked) {
-      wave?.stop()
-    }
-    else {
-      wave?.play()
-      mixer.setTime(t)
-    }
+    wave?.play()
+    mixer.setTime(t)
     sampledHead.copy(head.quaternion)
     // Pose relative to the current animation sample so repeated draws never accumulate tilt.
-    const blink = Math.exp(-(((t % 3.4 - 1.25) / 0.085) ** 2))
-    expression('blinkLeft', sleep ? 1 : blink)
-    expression('blinkRight', sleep ? 1 : blink)
-    expression('close', tucked ? 1 : 0.55)
-    expression('lookUp', tucked ? 0 : Math.min(0.9, pitch))
+    expression('blinkLeft', blink)
+    expression('blinkRight', blink)
+    expression('close', 0.55)
+    expression('lookUp', Math.min(0.9, pitch))
     root.rotation.y = 0
     model.rotation.x = 0
     model.position.set(0, 0, 0)
     model.scale.setScalar(ride ? 0.43 : 0.65)
-    if (tucked && bed) {
-      const breath = 0.5 - 0.5 * Math.cos(t * Math.PI * 2 / (sleep ? 4.6 : 3.6))
-      const w = bed.w ?? 3
-      const d = bed.d ?? 2.6
-      const bare = bed.variant === 'bare'
-      const scale = Math.min(0.58, w * 0.44, d * 0.37)
-      root.position.set(bed.x, bed.y ?? 0, bed.z ?? 0)
-      root.rotation.y = THREE.MathUtils.degToRad(bed.rotation ?? 0)
-      // Rotate around the pillow contact point. The slope lowers the feet
-      // onto the mattress while the back of the head rests on the pillow.
-      const slope = bare ? 0.13 : 0.31
-      model.rotation.x = slope - Math.PI / 2
-      model.scale.setScalar(scale)
-      model.position.set(bare ? 0 : -w * pillowOffset, bare ? 0.57 : 0.59, -d / 2 + pillowDepth + 0.07 + 1.12 * scale * Math.cos(slope))
-      chest.position.z += breath * 0.012
-      head.rotateY(sleep ? 0.19 + 0.025 * Math.sin(t * 0.65) : 0.05)
-      head.rotateX(sleep ? -0.15 : 0.24)
-      duvets.get(bed.id)?.(0.95 + 0.05 * breath)
-      return
-    }
     head.rotateX(-Math.min(0.42, pitch * 0.52))
     head.rotateZ(0.045 * Math.sin(t * 1.7))
     if (ride && robot) {

@@ -971,10 +971,10 @@ onUnmounted(() => {
   .atlas.with-hub .home-stage__control {right:calc(var(--rail) + 54px)}
   .atlas.with-hub .home-notice { left:calc((100% - var(--rail) - 16px)/2);bottom:86px }
   .atlas:not(.with-hub) .room-tabs {max-width:calc(100% - 86px)}
-  .atlas.with-hub .home-scene3d:has(.bedroom-angles) .scene-life {left:16px;right:auto;max-width:calc(100% - 260px)}
+  .atlas.with-hub .home-scene3d:has(.bedroom-angles) .scene-life {left:16px;right:auto;max-width:calc(100% - 340px)}
   .atlas.with-hub .bedroom-angles {left:auto;right:16px;transform:none}
 }
-@media(min-width:961px) and (max-width:1260px) {
+@media(min-width:961px) and (max-width:1360px) {
   .atlas.with-hub .home-scene3d:has(.bedroom-angles) .scene-life {bottom:66px;left:16px;right:auto;max-width:calc(100% - 32px)}
 }
 @media(min-width:961px) and (max-width:1170px) {

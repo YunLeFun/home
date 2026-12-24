@@ -1,5 +1,7 @@
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { createBeddingMaterial } from './bedding'
+import { createMasterDuvetSim } from './duvet-sim'
+import { clampSmartBedFraction, SMART_BED_SPEC } from './smart-bed'
 
 // Master bedroom, set 05. Dimensions in metres relative to each editable item.
 // The upholstered side faces the window; bed local +Z runs toward the TV.
@@ -107,7 +109,8 @@ export function furnishMaster(T, view, kit, root) {
     const subframe = box(bed, 0, 0.31, 0, 1.34, 0.04, 1.82, charcoal, 0.008)
     subframe.name = 'SmartBedSubframe'
     // Stationary lower mattress (foot section facing the TV cart along +Z).
-    box(bed, 0, 0.418, 0.375, 1.51, 0.235, 1.31, '#f8f8f3', 0.06)
+    const { lowerMattress, backrestDeck, mintPillow } = SMART_BED_SPEC
+    box(bed, 0, lowerMattress.cy, lowerMattress.cz, lowerMattress.w, lowerMattress.h, lowerMattress.d, '#f8f8f3', lowerMattress.radius)
     // Rounded hinge seam bolster hiding the flex joint across tilt angles.
     box(bed, 0, 0.41, -0.28, 1.49, 0.21, 0.14, '#f8f8f3', 0.06)
     box(bed, 0, 0.64, -0.964, 1.52, 1.28, 0.115, '#e1d4bf', 0.047)
@@ -164,13 +167,11 @@ export function furnishMaster(T, view, kit, root) {
     pad.name = '米色绗缝与向日葵刺绣'
     // Motorized hinged backrest pivoting upward (+rotation.x lifts -Z head end).
     // Hinge sits at z = -0.28 so the backrest rises cleanly behind the folded duvet cuff.
-    const pivotY = 0.345
-    const pivotZ = -0.28
-    const maxAngle = 0.78
+    const { pivotY, pivotZ, maxAngle } = SMART_BED_SPEC
     const backrest = frame(bed, 'SmartBedBackrest', 0, pivotY, pivotZ)
     box(backrest, 0, -0.005, -0.32, 1.38, 0.035, 0.62, charcoal, 0.006)
-    box(backrest, 0, 0.082, -0.33, 1.51, 0.222, 0.66, '#f8f8f3', 0.06)
-    box(backrest, -0.32, 0.59 - pivotY, -0.67 - pivotZ, 0.643, 0.119, 0.395, mint, 0.057).rotation.y = -0.06
+    box(backrest, 0, backrestDeck.cy, backrestDeck.cz, backrestDeck.w, backrestDeck.h, backrestDeck.d, '#f8f8f3', backrestDeck.radius)
+    box(backrest, mintPillow.x, mintPillow.cy, mintPillow.cz, mintPillow.w, mintPillow.h, mintPillow.d, mint, mintPillow.radius).rotation.y = mintPillow.rotY
     box(backrest, 0.34, 0.58 - pivotY, -0.65 - pivotZ, 0.578, 0.1, 0.367, '#fbfaf5', 0.049).rotation.y = 0.085
     // Twin linear actuators beneath the rising backrest deck.
     const pistonMat = kit.material('#cfd6dc', { metalness: 0.72, roughness: 0.26 })
@@ -195,11 +196,15 @@ export function furnishMaster(T, view, kit, root) {
     const upAxis = new T.Vector3(0, 1, 0)
     const targetPt = new T.Vector3()
     const dirVec = new T.Vector3()
+    let duvetSim = null
     const applySmartBed = (fraction) => {
-      const clamped = Math.max(0, Math.min(1, Number(fraction) || 0))
+      const clamped = clampSmartBedFraction(fraction)
       const angle = clamped * maxAngle
       backrest.rotation.x = angle
-      for (const part of textiles) part.morphTargetInfluences[1] = clamped
+      if (!duvetSim?.ownsMesh) {
+        for (const part of textiles)
+          part.morphTargetInfluences[1] = clamped
+      }
       const sinA = Math.sin(angle)
       const cosA = Math.cos(angle)
       const attachLocalY = -0.015
@@ -239,6 +244,7 @@ export function furnishMaster(T, view, kit, root) {
     // Deform both the resting and tucked-in meshes identically, preserving
     // the native breathing morph targets when Xiaoyun gets under the quilt.
     const textiles = bed.children.filter((part) => part.morphTargetInfluences)
+    const neatSnapshots = textiles.map(part => new Float32Array(part.geometry.attributes.position.array))
     for (const [i, part] of textiles.entries()) {
       const fold = i === 1
       const g = part.geometry,
@@ -335,6 +341,19 @@ export function furnishMaster(T, view, kit, root) {
           textiles[1].material = getBeddingMat(skin, true, false)
         liningMesh.material = getBeddingMat(skin, true, true)
       },
+    }
+    if (textiles[0] && textiles[1]) {
+      duvetSim = createMasterDuvetSim({
+        quilt: textiles[0],
+        fold: textiles[1],
+        lining: liningMesh,
+        quiltNeat: neatSnapshots[0],
+        foldNeat: neatSnapshots[1],
+        bespokeDrape,
+        initiallyFolded: beddingForm === 'folded',
+      })
+      bed.userData.duvetSim = duvetSim
+      view.masterDuvetSim = duvetSim
     }
     const boom = frame(bed, '床头双臂支架', 0.385, 1.32, -0.933)
     const nodes = [

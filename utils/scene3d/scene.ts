@@ -37,6 +37,9 @@ import { getScene3DTemplate } from '~/utils/floorplan-registry'
 import { createPlacementAtPoint, getPointAlongRoute, getRobotRoute, pointInPolygon } from '~/utils/home'
 import { apartmentWallKeys, followsWall, insideSide, nearFacade, panelDistance, placedDeviceIsVisible, planPanel, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
 import type { BeddingController } from './bedding'
+import { pillowDepth, pillowOffset } from './bedding'
+import { buildResidentDuvetColliders, type DuvetResidentBodyCollider, type MasterDuvetSim } from './duvet-sim'
+import { SMART_BED_SPEC, solveSmartBedResidentPose } from './smart-bed'
 import { buildChristmasDecor, type ChristmasDecor } from './christmas-decor'
 import { buildDevice, buildRobotDock } from './devices'
 import { buildFurniture } from './furniture'
@@ -52,6 +55,12 @@ export interface ScreenAnchor {
   visible: boolean
 }
 
+export interface QuiltControlState {
+  available: boolean
+  folded: boolean
+  occupied: boolean
+}
+
 export interface HomeScene3DOptions {
   canvas: HTMLCanvasElement
   reducedMotion: boolean
@@ -59,6 +68,7 @@ export interface HomeScene3DOptions {
   onProject?: (anchors: ScreenAnchor[]) => void
   onWallVisibilityChange?: (visibility: WallVisibility) => void
   onInteractableChange?: (target: ResidentInteractable | null) => void
+  onQuiltStateChange?: (state: QuiltControlState) => void
 }
 
 interface PhaseLighting {
@@ -231,9 +241,46 @@ export class HomeScene3D {
   setSmartBedFraction?: (fraction: number) => void
   smartBedFraction = 0
   smartBedTarget = 0
+  masterDuvetSim?: MasterDuvetSim
+  quiltFolded = false
+  private masterDuvetTuck = 0
+  private masterResidentOnBed = false
+  private masterResidentBody: DuvetResidentBodyCollider | null = null
+  private wasResidentOnMasterBed = false
+  private lastQuiltStateKey = ''
+  private masterBedFormKey: string | null = null
+  private wasMasterBedVisible = true
+
+  private notifyQuiltState() {
+    const state: QuiltControlState = {
+      available: Boolean(this.masterDuvetSim?.canFold),
+      folded: this.quiltFolded,
+      occupied: this.masterResidentOnBed,
+    }
+    const key = `${state.available}:${state.folded}:${state.occupied}`
+    if (key !== this.lastQuiltStateKey) {
+      this.lastQuiltStateKey = key
+      this.options.onQuiltStateChange?.(state)
+    }
+  }
+
+  private applyQuiltFoldTarget(folded: boolean, schedule: boolean) {
+    if (!this.masterDuvetSim?.canFold)
+      return
+    if (folded && this.masterResidentOnBed)
+      return
+    this.quiltFolded = folded
+    this.masterDuvetSim.setFoldTarget(folded ? 1 : 0, this.options.reducedMotion)
+    this.notifyQuiltState()
+    if (schedule)
+      this.invalidate()
+  }
 
   setSmartBedTarget(target: number) {
-    this.smartBedTarget = Math.max(0, Math.min(1, target))
+    const next = Math.max(0, Math.min(1, target))
+    if (Math.abs(next - this.smartBedTarget) > 1e-4)
+      this.masterDuvetSim?.impulse(0, -0.25, 0.12)
+    this.smartBedTarget = next
     if (this.options.reducedMotion) {
       this.smartBedFraction = this.smartBedTarget
       this.setSmartBedFraction?.(this.smartBedFraction)
@@ -243,6 +290,31 @@ export class HomeScene3D {
 
   toggleSmartBed() {
     this.setSmartBedTarget(this.smartBedTarget > 0.5 ? 0 : 1)
+  }
+
+  setQuiltFoldTarget(folded: boolean) {
+    this.applyQuiltFoldTarget(folded, true)
+  }
+
+  toggleQuiltFold() {
+    this.setQuiltFoldTarget(!this.quiltFolded)
+  }
+
+  tidyMasterBed(): boolean {
+    if (!this.masterDuvetSim?.canFold || (!this.quiltFolded && this.masterResidentOnBed))
+      return false
+    if (this.walkActive && this.walkPosture === 'stand' && this.home) {
+      const bed = this.home.furniture.find(item => item.id === SMART_BED_SPEC.bedId)
+      if (bed) {
+        const dx = bed.x - this.walkPos.x
+        const dz = (bed.z ?? 0) - this.walkPos.z
+        if (Math.hypot(dx, dz) > 0.05)
+          this.walkYaw = Math.atan2(dx, dz)
+      }
+      this.walkInteract = 1
+    }
+    this.toggleQuiltFold()
+    return true
   }
   get robotCleaning() {return this.robot.cleaning}
   readonly renderer: THREE.WebGLRenderer
@@ -693,6 +765,11 @@ export class HomeScene3D {
       this.walkSpace = null
       this.buildFurniture(template, home.furniture)
       if (templateChanged) {
+        this.smartBedFraction = 0
+        this.smartBedTarget = 0
+        this.quiltFolded = false
+        this.masterBedFormKey = null
+        this.wasMasterBedVisible = true
         this.walkActive = false
         this.walkPath = []
         this.walkSpeed = 0
@@ -794,7 +871,30 @@ export class HomeScene3D {
       if (built.tick)
         this.ticks.push(built.tick)
     }
+    const masterBedSpec = furniture.find(item => item.id === SMART_BED_SPEC.bedId)
+    const nextBedFormKey = masterBedSpec ? `${template.id}:${masterBedSpec.form ?? 'default'}` : null
+    const preserveFold = Boolean(this.quiltFolded && nextBedFormKey !== null && nextBedFormKey === this.masterBedFormKey)
+    this.masterBedFormKey = nextBedFormKey
+    this.setSmartBedFraction = undefined
+    this.masterDuvetSim = undefined
+    this.masterDuvetTuck = 0
+    this.masterResidentOnBed = false
+    this.masterResidentBody = null
+    this.wasResidentOnMasterBed = false
     dressSet(this,template)
+    const sim = this.masterDuvetSim as MasterDuvetSim | undefined
+    if (sim) {
+      if (preserveFold && sim.canFold)
+        sim.setFoldTarget(1, true)
+      const originalTuck = this.duvets.get(SMART_BED_SPEC.bedId)
+      this.duvets.set(SMART_BED_SPEC.bedId, (amount: number) => {
+        this.masterDuvetTuck = amount
+        if (!sim.ownsMesh)
+          originalTuck?.(amount)
+      })
+    }
+    this.quiltFolded = Boolean(sim?.isFolded)
+    this.notifyQuiltState()
     this.applyThemeBedding()
     for (const tick of this.ticks)
       tick(0)
@@ -2080,26 +2180,69 @@ export class HomeScene3D {
       || this.walkInteract > 0.01
   }
 
+  private computeMasterResidentBody(bed: FurnitureSpec, t: number, period: number, bedTilt: number): DuvetResidentBodyCollider | null {
+    if (bed.variant === 'bare' || bed.id !== SMART_BED_SPEC.bedId)
+      return null
+    const w = bed.w ?? 3
+    const d = bed.d ?? 2.6
+    const scale = Math.min(0.58, w * 0.44, d * 0.37)
+    const baseSlope = 0.31
+    const basePosX = -w * pillowOffset
+    const basePosY = 0.59
+    const basePosZ = -d / 2 + pillowDepth + 0.07 + 1.12 * scale * Math.cos(baseSlope)
+    const breath = 0.5 - 0.5 * Math.cos((t * Math.PI * 2) / period)
+    const pose = solveSmartBedResidentPose({
+      baseY: basePosY,
+      baseZ: basePosZ,
+      baseSlope,
+      scale,
+      fraction: bedTilt,
+    })
+    return buildResidentDuvetColliders(pose, basePosX, scale, breath)
+  }
+
   private stepResident(time: number) {
     const guest = this.resident
-    if (!guest)
+    this.masterDuvetTuck = 0
+    this.masterResidentOnBed = false
+    this.masterResidentBody = null
+    if (!guest) {
+      if (this.wasResidentOnMasterBed) {
+        this.wasResidentOnMasterBed = false
+        this.masterDuvetSim?.impulse(-0.33, -0.1, 0.25)
+      }
+      this.notifyQuiltState()
       return
+    }
     for (const tuck of this.duvets.values())
       tuck(0)
     if (!this.showResident || this.editing || !this.home) {
       guest.root.visible = false
+      if (this.wasResidentOnMasterBed) {
+        this.wasResidentOnMasterBed = false
+        this.masterDuvetSim?.impulse(-0.33, -0.1, 0.25)
+      }
+      this.notifyQuiltState()
       return
     }
     const vacuum = this.devices.get('robot-vacuum')?.holder
     const template = this.home.template
     const room = this.currentResidentRoom()
+    const bedTilt = this.setSmartBedFraction ? this.smartBedFraction : 0
+    const animTime = this.options.reducedMotion ? 0 : time
     if (this.walkActive) {
+      if (this.walkPosture === 'lie' && this.walkAnchor?.id === SMART_BED_SPEC.bedId) {
+        this.masterResidentOnBed = true
+        if (this.quiltFolded)
+          this.applyQuiltFoldTarget(false, false)
+        this.masterResidentBody = this.computeMasterResidentBody(this.walkAnchor, animTime, 4.2, bedTilt)
+      }
       guest.update(
         this.home,
         room,
         'awake',
         vacuum,
-        this.options.reducedMotion ? 0 : time,
+        animTime,
         this.basePitch,
         this.duvets,
         {
@@ -2116,7 +2259,12 @@ export class HomeScene3D {
           bed: this.walkPosture === 'lie' ? this.walkAnchor : null,
           interact: this.walkInteract,
         },
+        bedTilt,
       )
+      if (this.wasResidentOnMasterBed && !this.masterResidentOnBed)
+        this.masterDuvetSim?.impulse(-0.33, -0.1, 0.25)
+      this.wasResidentOnMasterBed = this.masterResidentOnBed
+      this.notifyQuiltState()
       const lamp = this.devices.get('night-light')
       let tint = this.current.residentTint
       if (template.id === 'my-home') {
@@ -2136,7 +2284,18 @@ export class HomeScene3D {
     const ride = this.robot.cleaning && vacuum?.visible && this.robot.progress < 0.32
     const sleep = this.lightOff || (this.phase === 'night')
     const state: Activity = sleep ? 'sleep' : ride ? 'ride' : this.cooling ? 'warm' : 'awake'
-    guest.update(this.home, room, state, vacuum, this.options.reducedMotion ? 0 : time, this.basePitch, this.duvets)
+    const primaryBed = this.home.furniture.find(item => item.kind === 'bed')
+    if (primaryBed && primaryBed.id === SMART_BED_SPEC.bedId && (state === 'sleep' || state === 'warm')) {
+      this.masterResidentOnBed = true
+      if (this.quiltFolded)
+        this.applyQuiltFoldTarget(false, false)
+      this.masterResidentBody = this.computeMasterResidentBody(primaryBed, animTime, sleep ? 4.6 : 3.6, bedTilt)
+    }
+    guest.update(this.home, room, state, vacuum, animTime, this.basePitch, this.duvets, undefined, bedTilt)
+    if (this.wasResidentOnMasterBed && !this.masterResidentOnBed)
+      this.masterDuvetSim?.impulse(-0.33, -0.1, 0.25)
+    this.wasResidentOnMasterBed = this.masterResidentOnBed
+    this.notifyQuiltState()
     const lamp = this.devices.get('night-light')
     let tint = this.current.residentTint
     if (template.id === 'my-home') {
@@ -2605,6 +2764,9 @@ export class HomeScene3D {
       this.setSmartBedFraction?.(this.smartBedFraction)
       busy = busy || this.smartBedFraction !== this.smartBedTarget
     }
+    const masterBedObj = this.furnitureObjects.get(SMART_BED_SPEC.bedId)
+    const masterBedVisible = !masterBedObj || isShown(masterBedObj)
+    busy = busy || Boolean(masterBedVisible && this.masterDuvetSim && !this.masterDuvetSim.asleep)
     const video = this.televisionTexture?.image as HTMLVideoElement | undefined
     busy = busy || Boolean(video && !video.requestVideoFrameCallback && !video.paused)
     const pulsing = this.editing && Boolean(this.drag ?? this.selected)
@@ -2625,13 +2787,28 @@ export class HomeScene3D {
       if (this.editing)
         this.styleSurfaceOverlays(time)
       this.stepResident(time)
+      if (this.masterDuvetSim) {
+        if (masterBedVisible) {
+          if (!this.wasMasterBedVisible)
+            this.masterDuvetSim.refresh()
+          const duvetBusy = this.masterDuvetSim.step({
+            dt,
+            smartBedFraction: this.smartBedFraction,
+            tuckAmount: this.masterDuvetTuck,
+            residentBody: this.masterResidentOnBed ? this.masterResidentBody : null,
+            reducedMotion: this.options.reducedMotion,
+          })
+          busy = busy || duvetBusy
+        }
+        this.wasMasterBedVisible = masterBedVisible
+      }
       this.renderer.render(this.scene, this.camera)
       this.lastRender = now
       this.project()
     }
-    if (busy || ambient)
+    if ((busy || ambient) && !this.frame)
       this.frame = requestAnimationFrame(this.loop)
-    else
+    else if (!busy && !ambient)
       this.last = 0
   }
 
