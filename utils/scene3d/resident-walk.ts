@@ -1,6 +1,6 @@
-import { FURNITURE_KINDS } from '~/constants/furniture'
-import type { PlanWall } from '~/constants/scene3d'
-import type { HomePoint } from '~/types'
+import { FURNITURE_KINDS, PHOTO_LABELS } from '~/constants/furniture'
+import type { FurnitureSpec, PlanWall } from '~/constants/scene3d'
+import type { DeviceKind, HomePoint } from '~/types'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
 import { pointInPolygon } from '~/utils/home'
 import type { ResolvedHome } from './layout'
@@ -13,6 +13,9 @@ export const WALL_HALF_THICKNESS = 0.06
 export const WALK_SPEED = 1.45
 export const JOG_SPEED = 2.35
 export const STRIDE_LENGTH = 0.72
+export const JUMP_VELOCITY = 3.35
+export const JUMP_GRAVITY = 11.5
+export const INTERACT_RANGE = 1.25
 
 export interface WalkPoint {
   x: number
@@ -603,3 +606,169 @@ export function findWalkPath(space: WalkSpace, from: WalkPoint, to: WalkPoint): 
   }
   return smoothed
 }
+
+export type InteractableKind = 'seat' | 'bed' | 'door' | 'cabinet' | 'curtain' | 'washer' | 'device'
+
+export interface ResidentInteractable {
+  id: string
+  kind: InteractableKind
+  label: string
+  actionLabel: string
+  x: number
+  z: number
+  deviceId?: DeviceKind
+}
+
+export interface SeatPose {
+  x: number
+  y: number
+  z: number
+  yaw: number
+}
+
+export interface InteractableDeviceCandidate {
+  deviceId: DeviceKind
+  name: string
+  x: number
+  z: number
+  active: boolean
+}
+
+export interface FindInteractableOptions {
+  home: ResolvedHome
+  pos: WalkPoint
+  yaw: number
+  restrictRoomId?: string | null
+  doors?: ReadonlySet<string>
+  hasOfficeDoors?: boolean
+  officeDoorsOpen?: boolean
+  hasCurtain?: boolean
+  curtainPos?: WalkPoint | null
+  devices?: ReadonlyArray<InteractableDeviceCandidate>
+  range?: number
+}
+
+export function computeSeatPose(spec: FurnitureSpec): SeatPose {
+  const rad = ((spec.rotation ?? 0) * Math.PI) / 180
+  const isBay = spec.kind === 'bay-seat'
+  const seatHeight = isBay ? (spec.h ?? 0.45) + 0.08 : 0.5
+  const localZ = (spec.d ?? (isBay ? 0.5 : 0.95)) * (isBay ? 0.1 : 0.14)
+  return {
+    x: spec.x + Math.sin(rad) * localZ,
+    y: Math.max(0.05, seatHeight - 0.31),
+    z: (spec.z ?? 0) + Math.cos(rad) * localZ,
+    yaw: rad,
+  }
+}
+
+function distanceToFootprint(px: number, pz: number, fp: FloorBounds | null, cx: number, cz: number): number {
+  if (!fp)
+    return Math.hypot(px - cx, pz - cz)
+  const qx = Math.max(fp.x0, Math.min(fp.x1, px))
+  const qz = Math.max(fp.z0, Math.min(fp.z1, pz))
+  return Math.hypot(px - qx, pz - qz)
+}
+
+export function findNearestInteractable(options: FindInteractableOptions): ResidentInteractable | null {
+  const {
+    home,
+    pos,
+    yaw,
+    restrictRoomId = null,
+    doors,
+    hasOfficeDoors = false,
+    officeDoorsOpen = false,
+    hasCurtain = false,
+    curtainPos = null,
+    devices = [],
+    range = INTERACT_RANGE,
+  } = options
+
+  const fwdX = Math.sin(yaw)
+  const fwdZ = Math.cos(yaw)
+  let best: ResidentInteractable | null = null
+  let bestScore = Infinity
+
+  function consider(candidate: ResidentInteractable, dist: number) {
+    if (dist > range)
+      return
+    const dx = candidate.x - pos.x
+    const dz = candidate.z - pos.z
+    const len = Math.hypot(dx, dz)
+    const dot = len > 1e-4 ? (dx * fwdX + dz * fwdZ) / len : 0
+    const facingBonus = dot > 0.35 ? -0.2 : 0
+    const score = dist + facingBonus
+    if (score < bestScore) {
+      bestScore = score
+      best = candidate
+    }
+  }
+
+  for (const spec of home.furniture) {
+    if (restrictRoomId && spec.roomId !== restrictRoomId)
+      continue
+    const fz = spec.z ?? 0
+    const fp = furnitureFootprint(spec)
+    const dist = distanceToFootprint(pos.x, pos.z, fp, spec.x, fz)
+    if (dist > range)
+      continue
+    const label = PHOTO_LABELS[spec.id] ?? FURNITURE_KINDS[spec.kind].name
+    if (doors?.has(spec.id)) {
+      consider({ id: spec.id, kind: 'door', label, actionLabel: '开关门', x: spec.x, z: fz }, dist)
+    }
+    else if (spec.id === 'home-glass-cabinet' && hasOfficeDoors) {
+      consider({
+        id: spec.id,
+        kind: 'cabinet',
+        label,
+        actionLabel: officeDoorsOpen ? '关柜门' : '开柜门',
+        x: spec.x,
+        z: fz,
+      }, dist)
+    }
+    else if (spec.kind === 'sofa' || spec.kind === 'bay-seat') {
+      consider({
+        id: spec.id,
+        kind: 'seat',
+        label,
+        actionLabel: spec.kind === 'bay-seat' ? '坐飘窗' : '坐沙发',
+        x: spec.x,
+        z: fz,
+      }, dist)
+    }
+    else if (spec.kind === 'bed') {
+      consider({ id: spec.id, kind: 'bed', label, actionLabel: '躺下休息', x: spec.x, z: fz }, dist)
+    }
+    else if (spec.id === 'home-balcony-laundry' || spec.kind === 'washer') {
+      consider({ id: spec.id, kind: 'washer', label, actionLabel: '看洗衣机', x: spec.x, z: fz }, dist)
+    }
+  }
+
+  if (hasCurtain && curtainPos && (!restrictRoomId || restrictRoomId === 'home-living')) {
+    const dist = Math.hypot(pos.x - curtainPos.x, pos.z - curtainPos.z)
+    consider({
+      id: 'motorized-curtains',
+      kind: 'curtain',
+      label: '电动窗帘',
+      actionLabel: '拉窗帘',
+      x: curtainPos.x,
+      z: curtainPos.z,
+    }, dist)
+  }
+
+  for (const d of devices) {
+    const dist = Math.hypot(pos.x - d.x, pos.z - d.z)
+    consider({
+      id: `device:${d.deviceId}`,
+      kind: 'device',
+      label: d.name,
+      actionLabel: `${d.active ? '关' : '开'}${d.name}`,
+      x: d.x,
+      z: d.z,
+      deviceId: d.deviceId,
+    }, dist)
+  }
+
+  return best
+}
+

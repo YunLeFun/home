@@ -12,6 +12,7 @@ import type { DeviceVisual } from '~/utils/scene3d/devices'
 import type { HomeResetScope } from '~/composables/home-editor'
 import type { FurniturePose, ResolvedHome } from '~/utils/scene3d/layout'
 import type { HomeScene3D, ScreenAnchor } from '~/utils/scene3d/scene'
+import type { ResidentInteractable } from '~/utils/scene3d/resident-walk'
 import { FURNITURE_CATALOGUE, FURNITURE_KINDS, PHOTO_LABELS } from '~/constants/furniture'
 import { HOME_DEVICES } from '~/constants/home'
 import { apartmentWallKeys, placedDeviceIsVisible, wallIsVisible } from '~/utils/scene3d/apartment-walls'
@@ -45,6 +46,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [deviceId: DeviceKind]
+  interactDevice: [deviceId: DeviceKind]
   roomSelect: [roomId: string]
   place: [deviceId: DeviceKind, target: SurfaceTarget]
   nudge: [deviceId: DeviceKind, deltaU: number, deltaV: number]
@@ -508,6 +510,7 @@ function cycleCurtain() {
 const loadingGuest = shallowRef(false)
 const failedGuest = shallowRef(false)
 const walkMode = shallowRef(false)
+const nearbyInteractable = shallowRef<ResidentInteractable | null>(null)
 const joyPad = shallowRef<HTMLElement | null>(null)
 const joyKnob = shallowRef({ x: 0, y: 0 })
 let joyPointerId: number | null = null
@@ -525,6 +528,7 @@ function exitWalkMode() {
   if (!walkMode.value)
     return
   walkMode.value = false
+  nearbyInteractable.value = null
   clearWalkInput()
   scene?.setWalkMode(false)
 }
@@ -534,9 +538,51 @@ function toggleWalkMode() {
     return
   haptic('light')
   walkMode.value = !walkMode.value
-  if (!walkMode.value)
+  if (!walkMode.value) {
+    nearbyInteractable.value = null
     clearWalkInput()
+  }
+  else if (document.activeElement instanceof HTMLElement) {
+    // Prevent Space from re-activating the focused toggle button instead of jumping.
+    document.activeElement.blur()
+  }
   scene.setWalkMode(walkMode.value)
+}
+
+function triggerJump() {
+  if (!scene || !resident.value || props.editMode)
+    return
+  haptic('light')
+  if (!walkMode.value) {
+    walkMode.value = true
+    scene.setWalkMode(true)
+  }
+  scene.jumpResident()
+}
+
+function triggerInteract() {
+  if (!scene || !resident.value || props.editMode)
+    return
+  const result = scene.interactResident()
+  if (!result)
+    return
+  haptic('light')
+  if (result.kind === 'curtain') {
+    if (!live.value)
+      cycleCurtain()
+  }
+  else if (result.kind === 'washer') {
+    if (live.value)
+      chooseRemote('washer')
+    else
+      washerInfo.value?.showModal()
+  }
+  else if (result.kind === 'device' && result.deviceId) {
+    if (live.value && names[result.deviceId])
+      chooseRemote(result.deviceId)
+    else
+      emit('interactDevice', result.deviceId)
+  }
 }
 
 function syncWalkKeys() {
@@ -568,6 +614,18 @@ function handleWalkKeydown(event: KeyboardEvent) {
     return
   if (event.code === 'Escape' && walkMode.value) {
     exitWalkMode()
+    return
+  }
+  if (walkMode.value && event.code === 'Space') {
+    event.preventDefault()
+    if (!event.repeat)
+      triggerJump()
+    return
+  }
+  if (walkMode.value && event.code === 'KeyE') {
+    event.preventDefault()
+    if (!event.repeat)
+      triggerInteract()
     return
   }
   if (!WALK_KEYS.has(event.code))
@@ -1137,6 +1195,9 @@ onMounted(async () => {
       onWallVisibilityChange: (visibility) => {
         wallVisibility.value = visibility
       },
+      onInteractableChange: (target) => {
+        nearbyInteractable.value = target
+      },
     })
     const rect = shell.value!.getBoundingClientRect()
     scene.resize(rect.width, rect.height)
@@ -1610,28 +1671,55 @@ watch(
     </Transition>
     <Transition name="toolbar">
       <div v-if="ready && walkMode && resident && !editMode" class="walk-hud">
-        <div
-          ref="joyPad"
-          class="walk-joy"
-          role="application"
-          aria-label="拖动摇杆控制小云方向"
-          @pointerdown="handleJoyDown"
-          @pointermove="handleJoyMove"
-          @pointerup="handleJoyUp"
-          @pointercancel="handleJoyUp"
-        >
-          <span class="walk-joy__arrow is-up" aria-hidden="true" />
-          <span class="walk-joy__arrow is-down" aria-hidden="true" />
-          <span class="walk-joy__arrow is-left" aria-hidden="true" />
-          <span class="walk-joy__arrow is-right" aria-hidden="true" />
-          <span
-            class="walk-joy__knob"
-            :style="{ transform: `translate3d(${joyKnob.x.toFixed(1)}px, ${joyKnob.y.toFixed(1)}px, 0)` }"
-          />
+        <div class="walk-controls">
+          <div
+            ref="joyPad"
+            class="walk-joy"
+            role="application"
+            aria-label="拖动摇杆控制小云方向"
+            @pointerdown="handleJoyDown"
+            @pointermove="handleJoyMove"
+            @pointerup="handleJoyUp"
+            @pointercancel="handleJoyUp"
+          >
+            <span class="walk-joy__arrow is-up" aria-hidden="true" />
+            <span class="walk-joy__arrow is-down" aria-hidden="true" />
+            <span class="walk-joy__arrow is-left" aria-hidden="true" />
+            <span class="walk-joy__arrow is-right" aria-hidden="true" />
+            <span
+              class="walk-joy__knob"
+              :style="{ transform: `translate3d(${joyKnob.x.toFixed(1)}px, ${joyKnob.y.toFixed(1)}px, 0)` }"
+            />
+          </div>
+          <div class="walk-actions">
+            <button
+              v-if="nearbyInteractable"
+              type="button"
+              class="walk-action-btn is-interact"
+              :aria-label="nearbyInteractable.actionLabel"
+              @pointerdown.stop
+              @click="triggerInteract"
+            >
+              <i class="i-carbon-touch-1" aria-hidden="true" />
+              <span>{{ nearbyInteractable.actionLabel }}</span>
+              <kbd class="is-desktop">E</kbd>
+            </button>
+            <button
+              type="button"
+              class="walk-action-btn"
+              aria-label="让小云跳跃"
+              @pointerdown.stop
+              @click="triggerJump"
+            >
+              <i class="i-carbon-arrow-up" aria-hidden="true" />
+              <span>跳</span>
+              <kbd class="is-desktop">Space</kbd>
+            </button>
+          </div>
         </div>
         <p class="walk-hud__hint">
-          <span class="is-desktop">WASD / 点地面 · Shift 跑 · Esc 退</span>
-          <span class="is-phone">拖摇杆或点地面走</span>
+          <span class="is-desktop">WASD 走 · Space 跳 · E 互动 · Esc 退</span>
+          <span class="is-phone">拖摇杆或点地面 · 点按钮跳/互动</span>
         </p>
       </div>
     </Transition>
@@ -2289,6 +2377,58 @@ watch(
   gap: 6px;
   pointer-events: none;
 }
+.walk-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.walk-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: auto;
+}
+.walk-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--brand-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand-glass-strong) 92%, transparent);
+  box-shadow: var(--shadow-sm);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  transition: transform 120ms ease, background 120ms ease;
+}
+.walk-action-btn:hover {
+  background: var(--brand-glass-sunken);
+}
+.walk-action-btn:active {
+  transform: scale(0.95);
+}
+.walk-action-btn.is-interact {
+  border-color: color-mix(in srgb, var(--brand-primary) 55%, var(--brand-line));
+  background: color-mix(in srgb, var(--brand-primary) 16%, var(--brand-glass-strong));
+  color: var(--brand-primary);
+}
+.walk-action-btn kbd {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--brand-ink) 10%, transparent);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  opacity: 0.78;
+}
 .walk-joy {
   position: relative;
   width: 104px;
@@ -2380,9 +2520,7 @@ watch(
   .walk-hud {
     left: 10px;
     bottom: 10px;
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
+    gap: 6px;
   }
   .walk-joy {
     width: 92px;
@@ -2392,6 +2530,13 @@ watch(
     width: 36px;
     height: 36px;
     margin: -18px 0 0 -18px;
+  }
+  .walk-action-btn {
+    height: 34px;
+    padding: 0 11px;
+  }
+  .walk-action-btn .is-desktop {
+    display: none;
   }
   .walk-hud__hint {
     margin: 0;

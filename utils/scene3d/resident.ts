@@ -2,6 +2,7 @@ import asset from '../../scripts/xiaoyun/asset.json'
 import * as THREE from 'three'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import type { FurnitureSpec } from '~/constants/scene3d'
 import type { ResolvedHome } from './layout'
 import { furnitureFootprint } from './layout'
 import { pillowDepth, pillowOffset } from './bedding'
@@ -12,11 +13,22 @@ export type Activity = 'awake' | 'warm' | 'sleep' | 'ride'
 export interface ResidentWalkState {
   x: number
   z: number
+  y?: number
   yaw: number
   /** 0 = standing idle in walk mode, ~0.62 = walking, 1 = jogging */
   blend: number
   /** Gait phase in radians, accumulated from distance moved. */
   phase: number
+  /** 0..1 airborne factor for jump pose. */
+  air?: number
+  /** m/s vertical velocity while airborne. */
+  airVy?: number
+  /** 0..1 soft landing cushion impulse. */
+  land?: number
+  posture?: 'stand' | 'sit' | 'lie'
+  bed?: FurnitureSpec | null
+  /** 0..1 brief right-arm reach/tap gesture. */
+  interact?: number
 }
 
 interface BoneSnapshot {
@@ -210,61 +222,135 @@ export async function loadResident() {
       wave?.stop()
       resetSkeleton()
       root.visible = true
+      const blink = Math.exp(-(((t % 3.4 - 1.25) / 0.085) ** 2))
+      expression('browUp', 0)
+
+      if (walk.posture === 'lie' && walk.bed) {
+        const bed = walk.bed
+        const breath = 0.5 - 0.5 * Math.cos(t * Math.PI * 2 / 4.2)
+        const w = bed.w ?? 3
+        const d = bed.d ?? 2.6
+        const bare = bed.variant === 'bare'
+        const scale = Math.min(0.58, w * 0.44, d * 0.37)
+        root.position.set(bed.x, bed.y ?? 0, bed.z ?? 0)
+        root.rotation.y = THREE.MathUtils.degToRad(bed.rotation ?? 0)
+        const slope = bare ? 0.13 : 0.31
+        model.rotation.set(slope - Math.PI / 2, 0, 0)
+        model.scale.setScalar(scale)
+        model.position.set(bare ? 0 : -w * pillowOffset, bare ? 0.57 : 0.59, -d / 2 + pillowDepth + 0.07 + 1.12 * scale * Math.cos(slope))
+        if (rig.chest)
+          rig.chest.bone.position.z = rig.chest.restPos.z + breath * 0.012
+        applyCharacterRot(rig.head, 0.24, 0.05 + 0.025 * Math.sin(t * 0.65), 0)
+        expression('blinkLeft', blink)
+        expression('blinkRight', blink)
+        expression('close', 1)
+        expression('lookUp', 0)
+        duvets.get(bed.id)?.(0.95 + 0.05 * breath)
+        return
+      }
+
       model.rotation.set(0, 0, 0)
       model.position.set(0, 0, 0)
       model.scale.setScalar(0.65)
-      root.position.set(walk.x, 0.025, walk.z)
       root.rotation.y = walk.yaw
 
-      const b = THREE.MathUtils.clamp(walk.blend, 0, 1)
-      const s = Math.sin(walk.phase)
-      const c = Math.cos(walk.phase)
-
-      if (rig.hips) {
-        rig.hips.bone.position.y = rig.hips.restPos.y + b * (Math.abs(c) * 0.024 - 0.015)
-        applyCharacterRot(rig.hips, 0, -s * 0.12 * b, c * 0.04 * b)
+      if (walk.posture === 'sit') {
+        root.position.set(walk.x, walk.y ?? 0.18, walk.z)
+        const sway = Math.sin(t * 2.2)
+        applyCharacterRot(rig.leftUpperLeg, -1.42, 0.06, 0)
+        applyCharacterRot(rig.rightUpperLeg, -1.42, -0.06, 0)
+        applyCharacterRot(rig.leftLowerLeg, 1.36 + 0.06 * Math.sin(t * 2.2 + 0.5))
+        applyCharacterRot(rig.rightLowerLeg, 1.36 + 0.06 * Math.sin(t * 2.2 - 0.5))
+        applyCharacterRot(rig.leftFoot, 0.12)
+        applyCharacterRot(rig.rightFoot, 0.12)
+        applyCharacterRot(rig.spine, 0.03)
+        if (rig.chest)
+          rig.chest.bone.position.z = rig.chest.restPos.z + 0.004 * Math.sin(t * 2.1)
+        applyCharacterRot(rig.leftUpperArm, -0.26, 0, -0.24)
+        applyCharacterRot(rig.rightUpperArm, -0.26, 0, 0.24)
+        applyCharacterRot(rig.leftLowerArm, -0.52)
+        applyCharacterRot(rig.rightLowerArm, -0.52)
+        applyCharacterRot(rig.leftHem, -0.75)
+        applyCharacterRot(rig.rightHem, -0.75)
+        applyCharacterRot(rig.head, -Math.min(0.24, pitch * 0.25), 0.05 * Math.sin(t * 0.9), 0.03 * sway)
+        expression('blinkLeft', blink)
+        expression('blinkRight', blink)
+        expression('close', 0.45)
+        expression('lookUp', Math.min(0.6, pitch * 0.6))
+        return
       }
 
-      const leftKnee = Math.max(0, Math.cos(walk.phase + 0.25)) * 0.72 * b + 0.04 * b
-      const rightKnee = Math.max(0, -Math.cos(walk.phase + 0.25)) * 0.72 * b + 0.04 * b
-      applyCharacterRot(rig.leftUpperLeg, -s * 0.48 * b)
-      applyCharacterRot(rig.rightUpperLeg, s * 0.48 * b)
+      root.position.set(walk.x, 0.025 + (walk.y ?? 0), walk.z)
+
+      const b = THREE.MathUtils.clamp(walk.blend, 0, 1)
+      const air = THREE.MathUtils.clamp(walk.air ?? 0, 0, 1)
+      const land = THREE.MathUtils.clamp(walk.land ?? 0, 0, 1)
+      const vy = THREE.MathUtils.clamp((walk.airVy ?? 0) / 3.5, -1, 1)
+      const interact = THREE.MathUtils.clamp(walk.interact ?? 0, 0, 1)
+      const reach = Math.sin(interact * Math.PI)
+      const gw = 1 - air
+      const s = Math.sin(walk.phase)
+      const c = Math.cos(walk.phase)
+      const mix = (a: number, target: number, k: number) => a + (target - a) * k
+
+      if (rig.hips) {
+        const walkBob = b * gw * (Math.abs(c) * 0.024 - 0.015)
+        const landDip = -0.045 * land * gw
+        rig.hips.bone.position.y = rig.hips.restPos.y + walkBob + landDip
+        applyCharacterRot(rig.hips, 0, -s * 0.12 * b * gw, c * 0.04 * b * gw)
+      }
+
+      const walkLeftKnee = Math.max(0, Math.cos(walk.phase + 0.25)) * 0.72 * b + 0.04 * b
+      const walkRightKnee = Math.max(0, -Math.cos(walk.phase + 0.25)) * 0.72 * b + 0.04 * b
+      const leftUpperLegX = mix(-s * 0.48 * b - 0.22 * land, -0.38, air)
+      const rightUpperLegX = mix(s * 0.48 * b - 0.22 * land, -0.18, air)
+      const leftKnee = mix(walkLeftKnee + 0.34 * land, 0.62, air)
+      const rightKnee = mix(walkRightKnee + 0.34 * land, 0.44, air)
+      const leftFootX = mix((-s * 0.14 - walkLeftKnee * 0.35) * b, 0.22, air)
+      const rightFootX = mix((s * 0.14 - walkRightKnee * 0.35) * b, 0.22, air)
+      applyCharacterRot(rig.leftUpperLeg, leftUpperLegX)
+      applyCharacterRot(rig.rightUpperLeg, rightUpperLegX)
       applyCharacterRot(rig.leftLowerLeg, leftKnee)
       applyCharacterRot(rig.rightLowerLeg, rightKnee)
-      applyCharacterRot(rig.leftFoot, (-s * 0.14 - leftKnee * 0.35) * b)
-      applyCharacterRot(rig.rightFoot, (s * 0.14 - rightKnee * 0.35) * b)
+      applyCharacterRot(rig.leftFoot, leftFootX)
+      applyCharacterRot(rig.rightFoot, rightFootX)
 
-      applyCharacterRot(rig.spine, 0.05 * b + 0.04 * b * b)
-      applyCharacterRot(rig.chest, 0.03 * b, s * 0.09 * b)
+      applyCharacterRot(rig.spine, (0.05 * b + 0.04 * b * b + 0.08 * land) * gw - 0.04 * vy * air)
+      applyCharacterRot(rig.chest, 0.03 * b * gw, s * 0.09 * b * gw)
       if (rig.chest)
-        rig.chest.bone.position.z = rig.chest.restPos.z + (1 - b) * 0.004 * Math.sin(t * 2.1)
+        rig.chest.bone.position.z = rig.chest.restPos.z + (1 - b) * gw * 0.004 * Math.sin(t * 2.1)
 
-      applyCharacterRot(rig.leftUpperArm, s * 0.44 * b, 0, -0.26)
-      applyCharacterRot(rig.rightUpperArm, -s * 0.44 * b, 0, 0.26)
-      applyCharacterRot(rig.leftLowerArm, -0.18 - Math.max(0, -s) * 0.24 * b)
-      applyCharacterRot(rig.rightLowerArm, -0.18 - Math.max(0, s) * 0.24 * b)
+      const leftArmX = mix(s * 0.44 * b, -0.35, air)
+      const leftArmZ = mix(-0.26, 0.52, air)
+      const rightArmX = mix(-s * 0.44 * b, -0.35, air) - 0.95 * reach
+      const rightArmZ = mix(0.26, -0.52, air)
+      applyCharacterRot(rig.leftUpperArm, leftArmX, 0, leftArmZ)
+      applyCharacterRot(rig.rightUpperArm, rightArmX, 0, rightArmZ)
+      applyCharacterRot(rig.leftLowerArm, mix(-0.18 - Math.max(0, -s) * 0.24 * b, -0.32, air))
+      applyCharacterRot(rig.rightLowerArm, mix(-0.18 - Math.max(0, s) * 0.24 * b, -0.32, air) - 0.35 * reach)
 
-      applyCharacterRot(rig.leftHem, -Math.max(0, s) * 0.24 * b - 0.03 * b)
-      applyCharacterRot(rig.rightHem, -Math.max(0, -s) * 0.24 * b - 0.03 * b)
-      const hairPitch = 0.08 * b + Math.abs(c) * 0.06 * b
-      const hairRoll = s * 0.04 * b
+      const skirtFloat = -0.22 * Math.max(0, -vy) * air + 0.1 * Math.max(0, vy) * air
+      applyCharacterRot(rig.leftHem, -Math.max(0, s) * 0.24 * b * gw - 0.03 * b * gw + skirtFloat)
+      applyCharacterRot(rig.rightHem, -Math.max(0, -s) * 0.24 * b * gw - 0.03 * b * gw + skirtFloat)
+      const hairPitch = (0.08 * b + Math.abs(c) * 0.06 * b) * gw + (0.14 - 0.12 * vy) * air
+      const hairRoll = s * 0.04 * b * gw
       applyCharacterRot(rig.hairBack, hairPitch, 0, hairRoll)
       applyCharacterRot(rig.hairBackEnd, hairPitch * 0.7, 0, hairRoll * 0.6)
-      applyCharacterRot(rig.leftFan, 0.07 * b + Math.abs(c) * 0.05 * b, 0, s * 0.04 * b)
-      applyCharacterRot(rig.rightFan, 0.07 * b + Math.abs(c) * 0.05 * b, 0, s * 0.04 * b)
-      applyCharacterRot(rig.ahoge, 0.12 * b * Math.sin(walk.phase * 2))
+      applyCharacterRot(rig.leftFan, (0.07 * b + Math.abs(c) * 0.05 * b) * gw + 0.1 * air, 0, hairRoll)
+      applyCharacterRot(rig.rightFan, (0.07 * b + Math.abs(c) * 0.05 * b) * gw + 0.1 * air, 0, hairRoll)
+      applyCharacterRot(rig.ahoge, 0.12 * b * gw * Math.sin(walk.phase * 2) - 0.22 * vy * air)
 
       applyCharacterRot(
         rig.head,
-        -0.06 * b - Math.min(0.28, pitch * 0.3) * (1 - b * 0.5),
+        -0.06 * b * gw - Math.min(0.28, pitch * 0.3) * (1 - b * 0.5) - 0.08 * air,
         0,
         0.035 * Math.sin(t * 1.7) * (1 - b * 0.4),
       )
 
-      const blink = Math.exp(-(((t % 3.4 - 1.25) / 0.085) ** 2))
       expression('blinkLeft', blink)
       expression('blinkRight', blink)
-      expression('close', 0.55)
+      expression('close', 0.55 - 0.3 * air)
+      expression('browUp', 0.35 * air)
       expression('lookUp', Math.min(0.7, pitch) * (1 - b * 0.5))
       return
     }
@@ -272,6 +358,7 @@ export async function loadResident() {
     if (wasWalking) {
       resetSkeleton()
       sampledHead.copy(restHead)
+      expression('browUp', 0)
       wasWalking = false
     }
 

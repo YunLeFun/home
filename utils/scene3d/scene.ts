@@ -11,11 +11,28 @@ import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/cons
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
 import type { Activity, loadResident, standingSpot } from './resident'
-import { buildWalkSpace, findWalkPath, JOG_SPEED, nearestWalkable, resolveWalkMove, STRIDE_LENGTH, WALK_SPEED, type WalkPoint, type WalkSpace } from './resident-walk'
+import {
+  buildWalkSpace,
+  computeSeatPose,
+  findNearestInteractable,
+  findWalkPath,
+  JOG_SPEED,
+  JUMP_GRAVITY,
+  JUMP_VELOCITY,
+  nearestWalkable,
+  resolveWalkMove,
+  STRIDE_LENGTH,
+  WALK_SPEED,
+  type InteractableDeviceCandidate,
+  type ResidentInteractable,
+  type WalkPoint,
+  type WalkSpace,
+} from './resident-walk'
 import type { DeviceModel, DeviceVisual } from './devices'
 import type { BuiltFurniture, PhaseTargets, SceneLamp } from './furniture'
 import type { FurniturePose, FurnitureProblem, ResolvedHome } from './layout'
 import type { FloorBounds, Ray3, TabletopSpec, Vec3 } from './projection'
+import { HOME_DEVICES } from '~/constants/home'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
 import { createPlacementAtPoint, getPointAlongRoute, getRobotRoute, pointInPolygon } from '~/utils/home'
 import { apartmentWallKeys, followsWall, insideSide, nearFacade, panelDistance, placedDeviceIsVisible, planPanel, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
@@ -41,6 +58,7 @@ export interface HomeScene3DOptions {
   mobile: boolean
   onProject?: (anchors: ScreenAnchor[]) => void
   onWallVisibilityChange?: (visibility: WallVisibility) => void
+  onInteractableChange?: (target: ResidentInteractable | null) => void
 }
 
 interface PhaseLighting {
@@ -313,6 +331,18 @@ export class HomeScene3D {
   private walkMarker: THREE.Group
   private walkMarkerMaterials: THREE.MeshBasicMaterial[]
   private walkCamDir = new THREE.Vector3()
+  private walkY = 0
+  private walkVy = 0
+  private walkAir = 0
+  private walkLand = 0
+  private walkInteract = 0
+  private walkPosture: 'stand' | 'sit' | 'lie' = 'stand'
+  private walkSeatY = 0
+  private walkAnchor: FurnitureSpec | null = null
+  private walkReturnPos: WalkPoint | null = null
+  private nearbyInteractable: ResidentInteractable | null = null
+  private lastInteractableKey = ''
+  private deviceActive = new Map<DeviceKind, boolean>()
   private cooling = false
   private lightOff = false
   private lampOn = false
@@ -668,12 +698,30 @@ export class HomeScene3D {
         this.walkSpeed = 0
         this.walkBlend = 0
         this.walkMarker.visible = false
+        this.resetWalkExtras()
       }
       else if (this.walkActive) {
-        const space = this.ensureWalkSpace()
-        const snapped = space && nearestWalkable(space, this.walkPos, 0.85)
-        if (snapped)
-          this.walkPos = snapped
+        if (this.walkPosture !== 'stand' && this.walkAnchor) {
+          const updated = home.furniture.find(item => item.id === this.walkAnchor!.id)
+          if (!updated)
+            this.standUpResident()
+          else if (this.walkPosture === 'sit') {
+            const pose = computeSeatPose(updated)
+            this.walkAnchor = updated
+            this.walkPos = { x: pose.x, z: pose.z }
+            this.walkSeatY = pose.y
+            this.walkYaw = pose.yaw
+          }
+          else {
+            this.walkAnchor = updated
+          }
+        }
+        else {
+          const space = this.ensureWalkSpace()
+          const snapped = space && nearestWalkable(space, this.walkPos, 0.85)
+          if (snapped)
+            this.walkPos = snapped
+        }
       }
     }
     this.updateWallVisibility(true)
@@ -1388,6 +1436,7 @@ export class HomeScene3D {
       this.walkSpeed = 0
       this.walkBlend = 0
       this.walkMarker.visible = false
+      this.resetWalkExtras()
     }
     else {
       this.endDrag()
@@ -1618,6 +1667,183 @@ export class HomeScene3D {
     this.walkYaw = 0
   }
 
+  private resetWalkExtras() {
+    this.walkY = 0
+    this.walkVy = 0
+    this.walkAir = 0
+    this.walkLand = 0
+    this.walkInteract = 0
+    this.walkPosture = 'stand'
+    this.walkSeatY = 0
+    this.walkAnchor = null
+    this.walkReturnPos = null
+    this.notifyInteractable(null)
+  }
+
+  private notifyInteractable(target: ResidentInteractable | null) {
+    this.nearbyInteractable = target
+    const key = target ? `${target.id}:${target.actionLabel}` : ''
+    if (key !== this.lastInteractableKey) {
+      this.lastInteractableKey = key
+      this.options.onInteractableChange?.(target)
+    }
+  }
+
+  private refreshNearbyInteractable() {
+    if (!this.walkActive || !this.showResident || !this.resident || this.editing || !this.home) {
+      this.notifyInteractable(null)
+      return
+    }
+    if (this.walkPosture !== 'stand') {
+      const isLie = this.walkPosture === 'lie'
+      this.notifyInteractable({
+        id: 'stand-up',
+        kind: isLie ? 'bed' : 'seat',
+        label: '小云',
+        actionLabel: isLie ? '起床' : '起身',
+        x: this.walkPos.x,
+        z: this.walkPos.z,
+      })
+      return
+    }
+    const deviceCandidates: InteractableDeviceCandidate[] = []
+    for (const [deviceId, entry] of this.devices) {
+      if (!entry.holder.visible)
+        continue
+      const pos = entry.holder.position
+      deviceCandidates.push({
+        deviceId,
+        name: HOME_DEVICES[deviceId].name,
+        x: pos.x,
+        z: pos.z,
+        active: this.deviceActive.get(deviceId) ?? false,
+      })
+    }
+    const curtainObj = this.furnitureObjects.get('motorized-curtains')
+    const curtainPos = curtainObj ? { x: curtainObj.position.x, z: curtainObj.position.z } : null
+    const target = findNearestInteractable({
+      home: this.home,
+      pos: this.walkPos,
+      yaw: this.walkYaw,
+      restrictRoomId: this.roomView ? this.focusRoomId : null,
+      doors: new Set(this.doors.keys()),
+      hasOfficeDoors: Boolean(this.setOfficeDoors),
+      officeDoorsOpen: this.officeDoorsOpen,
+      hasCurtain: Boolean(this.setCurtainFraction),
+      curtainPos,
+      devices: deviceCandidates,
+    })
+    this.notifyInteractable(target)
+  }
+
+  standUpResident() {
+    if (this.walkPosture === 'stand')
+      return
+    const space = this.ensureWalkSpace()
+    const desired = this.walkReturnPos ?? this.walkPos
+    if (space) {
+      const snapped = nearestWalkable(space, desired, 1.2)
+      if (snapped)
+        this.walkPos = snapped
+    }
+    else {
+      this.walkPos = { ...desired }
+    }
+    this.walkPosture = 'stand'
+    this.walkSeatY = 0
+    this.walkAnchor = null
+    this.walkReturnPos = null
+    this.refreshNearbyInteractable()
+    this.invalidate()
+  }
+
+  jumpResident() {
+    if (!this.showResident || !this.resident || this.editing || !this.home)
+      return
+    this.lightOff = false
+    if (!this.walkActive) {
+      this.initWalkOrigin()
+      this.walkActive = true
+    }
+    if (this.walkPosture !== 'stand')
+      this.standUpResident()
+    if (this.walkY <= 0.01 && this.walkVy <= 0) {
+      this.walkVy = JUMP_VELOCITY
+      this.walkLand = 0
+      this.invalidate()
+    }
+  }
+
+  interactResident(): ResidentInteractable | null {
+    if (!this.walkActive || !this.showResident || !this.resident || this.editing || !this.home)
+      return null
+    if (this.walkPosture !== 'stand') {
+      const kind = this.walkPosture === 'lie' ? 'bed' : 'seat'
+      const actionLabel = this.walkPosture === 'lie' ? '起床' : '起身'
+      this.standUpResident()
+      return { id: 'stand-up', kind, label: '小云', actionLabel, x: this.walkPos.x, z: this.walkPos.z }
+    }
+    this.refreshNearbyInteractable()
+    const target = this.nearbyInteractable
+    if (!target)
+      return null
+    if (target.kind !== 'seat' && target.kind !== 'bed') {
+      const dx = target.x - this.walkPos.x
+      const dz = target.z - this.walkPos.z
+      if (Math.hypot(dx, dz) > 0.05)
+        this.walkYaw = Math.atan2(dx, dz)
+    }
+    if (target.kind === 'seat') {
+      const spec = this.home.furniture.find(item => item.id === target.id)
+      if (!spec)
+        return null
+      const pose = computeSeatPose(spec)
+      this.walkReturnPos = { ...this.walkPos }
+      this.walkPos = { x: pose.x, z: pose.z }
+      this.walkSeatY = pose.y
+      this.walkYaw = pose.yaw
+      this.walkPosture = 'sit'
+      this.walkAnchor = spec
+      this.walkPath = []
+      this.walkSpeed = 0
+      this.walkBlend = 0
+      this.walkY = 0
+      this.walkVy = 0
+      this.walkAir = 0
+      this.walkMarker.visible = false
+    }
+    else if (target.kind === 'bed') {
+      const spec = this.home.furniture.find(item => item.id === target.id)
+      if (!spec)
+        return null
+      this.walkReturnPos = { ...this.walkPos }
+      this.walkPosture = 'lie'
+      this.walkAnchor = spec
+      this.walkPath = []
+      this.walkSpeed = 0
+      this.walkBlend = 0
+      this.walkY = 0
+      this.walkVy = 0
+      this.walkAir = 0
+      this.walkMarker.visible = false
+    }
+    else if (target.kind === 'door') {
+      this.walkInteract = 1
+      this.toggleDoor(target.id)
+    }
+    else if (target.kind === 'cabinet') {
+      this.walkInteract = 1
+      this.officeDoorsOpen = !this.officeDoorsOpen
+      this.setOfficeDoors?.(this.officeDoorsOpen ? 1 : 0)
+    }
+    else {
+      this.walkInteract = 1
+    }
+    this.refreshNearbyInteractable()
+    this.invalidate()
+    return target
+  }
+
   setWalkMode(enabled: boolean) {
     this.walkMode = enabled
     if (enabled) {
@@ -1625,6 +1851,7 @@ export class HomeScene3D {
         this.lightOff = false
         this.initWalkOrigin()
         this.walkActive = true
+        this.refreshNearbyInteractable()
       }
     }
     else {
@@ -1634,6 +1861,7 @@ export class HomeScene3D {
       this.walkSpeed = 0
       this.walkBlend = 0
       this.walkMarker.visible = false
+      this.resetWalkExtras()
     }
     this.invalidate()
   }
@@ -1652,6 +1880,8 @@ export class HomeScene3D {
         this.lightOff = false
         if (!this.walkActive)
           this.initWalkOrigin()
+        if (this.walkPosture !== 'stand')
+          this.standUpResident()
         this.walkActive = true
       }
     }
@@ -1674,6 +1904,8 @@ export class HomeScene3D {
     this.lightOff = false
     if (!this.walkActive)
       this.initWalkOrigin()
+    if (this.walkPosture !== 'stand')
+      this.standUpResident()
     const path = findWalkPath(space, this.walkPos, hitPoint)
     if (!path || path.length === 0)
       return false
@@ -1696,6 +1928,7 @@ export class HomeScene3D {
       this.walkSpeed = 0
       this.walkBlend = 0
       this.walkMarker.visible = false
+      this.resetWalkExtras()
     }
     if (show && !this.resident) {
       const { loadResident, standingSpot } = await import('./resident')
@@ -1711,6 +1944,7 @@ export class HomeScene3D {
       if (this.walkMode && !this.editing && this.home) {
         this.initWalkOrigin()
         this.walkActive = true
+        this.refreshNearbyInteractable()
       }
     }
     this.invalidate()
@@ -1719,16 +1953,26 @@ export class HomeScene3D {
   private stepWalk(dt: number, time: number): boolean {
     if (!this.walkActive || !this.showResident || !this.resident || this.editing || !this.home) {
       this.walkMarker.visible = false
+      this.notifyInteractable(null)
       return false
     }
     const space = this.ensureWalkSpace()
     if (!space)
       return false
 
+    const inputMag = Math.hypot(this.walkInput.x, this.walkInput.y)
+    if (this.walkPosture !== 'stand') {
+      if (inputMag > 0.01 || this.walkPath.length > 0)
+        this.standUpResident()
+      else {
+        this.refreshNearbyInteractable()
+        return false
+      }
+    }
+
     let dirX = 0
     let dirZ = 0
     let targetSpeed = 0
-    const inputMag = Math.hypot(this.walkInput.x, this.walkInput.y)
     if (inputMag > 0.01) {
       const camDir = this.walkCamDir
       this.camera.getWorldDirection(camDir)
@@ -1795,6 +2039,23 @@ export class HomeScene3D {
       }
     }
 
+    if (this.walkY > 0 || this.walkVy !== 0) {
+      this.walkY += this.walkVy * dt
+      this.walkVy -= JUMP_GRAVITY * dt
+      if (this.walkY <= 0) {
+        this.walkY = 0
+        this.walkVy = 0
+        this.walkLand = 1
+      }
+    }
+
+    const targetAir = this.walkY > 0.01 ? 1 : 0
+    this.walkAir = this.options.reducedMotion ? targetAir : approach(this.walkAir, targetAir, dt, 18)
+    if (this.walkAir < 0.005 && targetAir === 0)
+      this.walkAir = 0
+    this.walkLand = this.options.reducedMotion ? 0 : Math.max(0, this.walkLand - dt * 5.5)
+    this.walkInteract = this.options.reducedMotion ? 0 : Math.max(0, this.walkInteract - dt * 2.6)
+
     const actualSpeed = dt > 0 ? moved / dt : 0
     const targetBlend = Math.min(1, actualSpeed / JOG_SPEED)
     this.walkBlend = this.options.reducedMotion ? targetBlend : approach(this.walkBlend, targetBlend, dt, 10)
@@ -1806,7 +2067,17 @@ export class HomeScene3D {
       this.walkMarker.scale.setScalar(pulse)
     }
 
-    return moved > 1e-4 || inputMag > 0.01 || this.walkPath.length > 0 || this.walkBlend > 0.01
+    this.refreshNearbyInteractable()
+
+    return moved > 1e-4
+      || inputMag > 0.01
+      || this.walkPath.length > 0
+      || this.walkBlend > 0.01
+      || this.walkY > 0
+      || this.walkVy !== 0
+      || this.walkAir > 0.01
+      || this.walkLand > 0.01
+      || this.walkInteract > 0.01
   }
 
   private stepResident(time: number) {
@@ -1834,15 +2105,24 @@ export class HomeScene3D {
         {
           x: this.walkPos.x,
           z: this.walkPos.z,
+          y: this.walkPosture === 'sit' ? this.walkSeatY : this.walkY,
           yaw: this.walkYaw,
           blend: this.walkBlend,
           phase: this.walkPhase,
+          air: this.walkAir,
+          airVy: this.walkVy,
+          land: this.walkLand,
+          posture: this.walkPosture,
+          bed: this.walkPosture === 'lie' ? this.walkAnchor : null,
+          interact: this.walkInteract,
         },
       )
       const lamp = this.devices.get('night-light')
       let tint = this.current.residentTint
       if (template.id === 'my-home') {
-        const here = roomAt(template, { x: this.walkPos.x, y: 0, z: this.walkPos.z }) ?? room
+        const here = this.walkPosture === 'lie' && this.walkAnchor
+          ? this.walkAnchor.roomId
+          : (roomAt(template, { x: this.walkPos.x, y: 0, z: this.walkPos.z }) ?? room)
         const zone = here === 'home-bedroom-a' ? 'main' : here === 'home-bedroom-b' ? 'second' : here === 'home-living' ? 'lounge' : undefined
         const source = zone && this.lamps.find(l => l.zone === zone)
         if (source?.light.intensity && source.intensity > 0) {
@@ -1878,8 +2158,11 @@ export class HomeScene3D {
       this.lightOff = !nextLamp
       this.lampOn = nextLamp
     }
-    for (const [kind, visual] of Object.entries(visuals) as Array<[DeviceKind, DeviceVisual]>)
+    for (const [kind, visual] of Object.entries(visuals) as Array<[DeviceKind, DeviceVisual]>) {
+      this.deviceActive.set(kind, Boolean(visual.active))
       this.entry(kind).model.setVisual(visual)
+    }
+    this.refreshNearbyInteractable()
     this.invalidate()
   }
 
@@ -2010,6 +2293,7 @@ export class HomeScene3D {
     this.walkPath = []
     this.walkMarker.visible = false
     if (this.walkActive && this.roomView && this.home && roomId) {
+      this.resetWalkExtras()
       const space = this.ensureWalkSpace()
       const spot = this.standingSpotFn?.(this.home, roomId)
       const next = space && (

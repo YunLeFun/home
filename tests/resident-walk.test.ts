@@ -3,7 +3,10 @@ import { furnitureFootprint, resolveHomeLayout } from '~/utils/scene3d/layout'
 import { planX, planZ, roomAt, roomBounds, SCENE3D, worldX } from '~/utils/scene3d/projection'
 import {
   buildWalkSpace,
+  computeSeatPose,
+  findNearestInteractable,
   findWalkPath,
+  INTERACT_RANGE,
   isWalkable,
   nearestWalkable,
   RESIDENT_RADIUS,
@@ -102,3 +105,109 @@ describe('resident walk navigation', () => {
     expect(findWalkPath(space, start, { x: 50, z: 50 })).toBeNull()
   })
 })
+
+describe('resident seat pose and object interaction', () => {
+  it('computes forward seat offsets across sofa and bay-seat rotations', () => {
+    const base = { id: 's', kind: 'sofa' as const, roomId: 'r', x: 1, z: 2, d: 1 }
+    const p0 = computeSeatPose({ ...base, rotation: 0 })
+    const p90 = computeSeatPose({ ...base, rotation: 90 })
+    const p180 = computeSeatPose({ ...base, rotation: 180 })
+    const p270 = computeSeatPose({ ...base, rotation: 270 })
+    expect(p0.z).toBeCloseTo(2.14, 5)
+    expect(p0.x).toBeCloseTo(1, 5)
+    expect(p90.x).toBeCloseTo(1.14, 5)
+    expect(p90.z).toBeCloseTo(2, 5)
+    expect(p180.z).toBeCloseTo(1.86, 5)
+    expect(p270.x).toBeCloseTo(0.86, 5)
+    expect(p0.y).toBeCloseTo(0.19, 5)
+
+    const bay = computeSeatPose({ id: 'b', kind: 'bay-seat', roomId: 'r', x: 0, z: 0, h: 0.61, d: 0.64, rotation: 180 })
+    expect(bay.y).toBeCloseTo(0.38, 5)
+    expect(bay.z).toBeCloseTo(-0.064, 5)
+  })
+
+  it('finds nearby sofa, bed, door, cabinet, curtain, and devices within range', () => {
+    const home = resolveHomeLayout('my-home')
+    const sofa = home.furniture.find(f => f.id === 'home-living-sofa')!
+    const bed = home.furniture.find(f => f.id === 'home-bedroom-a-bed')!
+    const cabinet = home.furniture.find(f => f.id === 'home-glass-cabinet')!
+    const kitchenDoor = home.furniture.find(f => f.id === 'home-kitchen-door')!
+
+    expect(findNearestInteractable({
+      home,
+      pos: { x: sofa.x + 0.85, z: sofa.z! },
+      yaw: -Math.PI / 2,
+    })?.kind).toBe('seat')
+
+    expect(findNearestInteractable({
+      home,
+      pos: { x: bed.x - 1.2, z: bed.z! },
+      yaw: Math.PI / 2,
+    })?.kind).toBe('bed')
+
+    expect(findNearestInteractable({
+      home,
+      pos: { x: kitchenDoor.x, z: (kitchenDoor.z ?? 0) + 0.5 },
+      yaw: Math.PI,
+      doors: new Set([kitchenDoor.id]),
+    })?.kind).toBe('door')
+
+    const cabTarget = findNearestInteractable({
+      home,
+      pos: { x: cabinet.x - 0.6, z: cabinet.z! },
+      yaw: Math.PI / 2,
+      hasOfficeDoors: true,
+      officeDoorsOpen: true,
+    })
+    expect(cabTarget?.kind).toBe('cabinet')
+    expect(cabTarget?.actionLabel).toBe('关柜门')
+
+    expect(findNearestInteractable({
+      home,
+      pos: { x: 0, z: 0 },
+      yaw: 0,
+      hasCurtain: true,
+      curtainPos: { x: 0.5, z: 0 },
+    })?.kind).toBe('curtain')
+
+    const devTarget = findNearestInteractable({
+      home,
+      pos: { x: 0, z: 0 },
+      yaw: 0,
+      devices: [{ deviceId: 'fan', name: '循环风扇', x: 0.6, z: 0, active: false }],
+    })
+    expect(devTarget?.kind).toBe('device')
+    expect(devTarget?.actionLabel).toBe('开循环风扇')
+
+    // Beyond INTERACT_RANGE returns null
+    expect(findNearestInteractable({
+      home,
+      pos: { x: 0, z: 0 },
+      yaw: 0,
+      devices: [{ deviceId: 'fan', name: '循环风扇', x: INTERACT_RANGE + 1, z: 0, active: false }],
+    })).toBeNull()
+  })
+
+  it('prefers the target Xiao Yun faces and respects restrictRoomId', () => {
+    const home = resolveHomeLayout('my-home')
+    const nearA = { deviceId: 'fan' as const, name: '风扇', x: 0.7, z: 0, active: false }
+    const nearB = { deviceId: 'night-light' as const, name: '小夜灯', x: -0.65, z: 0, active: true }
+    // Slightly closer to night-light, but facing fan (+X) gives fan the -0.2 bonus.
+    const picked = findNearestInteractable({
+      home,
+      pos: { x: 0, z: 0 },
+      yaw: Math.PI / 2,
+      devices: [nearA, nearB],
+    })
+    expect(picked?.deviceId).toBe('fan')
+
+    const bed = home.furniture.find(f => f.id === 'home-bedroom-a-bed')!
+    expect(findNearestInteractable({
+      home,
+      pos: { x: bed.x - 1.2, z: bed.z! },
+      yaw: Math.PI / 2,
+      restrictRoomId: 'home-living',
+    })).toBeNull()
+  })
+})
+

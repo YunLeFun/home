@@ -196,6 +196,39 @@ function pauseTelevision() {
     television.dispatch({ type: 'pause' })
 }
 
+function interactDeviceByResident(deviceId: DeviceKind) {
+  haptic('light')
+  const name = HOME_DEVICES[deviceId].name
+  if (deviceId === 'robot-vacuum') {
+    const cleaning = isDeviceRunning('robot-vacuum', deviceStates['robot-vacuum'].state.value)
+    deviceStates['robot-vacuum'].dispatch({ type: cleaning ? 'pause' : 'start' })
+    showNotice(cleaning ? `小云暂停了${name}` : `小云启动了${name}`)
+    return
+  }
+  const wasRunning = isDeviceRunning(deviceId, deviceStates[deviceId].state.value)
+  switch (deviceId) {
+    case 'air-conditioner':
+      deviceStates['air-conditioner'].dispatch({ type: 'toggleStatus' })
+      break
+    case 'television':
+      deviceStates.television.dispatch({ type: 'toggle-power' })
+      break
+    case 'night-light':
+      deviceStates['night-light'].dispatch({ type: 'set-power', power: !deviceStates['night-light'].state.value.power })
+      break
+    case 'fan':
+      deviceStates.fan.dispatch({ type: 'toggle' })
+      break
+    case 'hand-warmer':
+      deviceStates['hand-warmer'].dispatch({ type: 'toggle' })
+      break
+    case 'christmas-tree':
+      deviceStates['christmas-tree'].dispatch({ type: 'toggle' })
+      break
+  }
+  showNotice(`小云${wasRunning ? '关闭了' : '打开了'}${name}`)
+}
+
 function placeDevice(deviceId: DeviceKind, target: SurfaceTarget) {
   const placed = editor.placeDevice(deviceId, target)
   showNotice(placed ? `${HOME_DEVICES[deviceId].name}已吸附到合适位置` : '这里不能摆放，设备已回到原位')
@@ -565,6 +598,7 @@ onUnmounted(() => {
               :weather="sceneWeather.weather.value"
               :inset-right="editor.selectedDeviceId.value && !editor.editMode.value ? 380 : 0"
               @select="selectDevice"
+              @interact-device="interactDeviceByResident"
               @room-select="selectRoom"
               @place="placeDevice"
               @nudge="editor.moveDeviceByKeyboard"

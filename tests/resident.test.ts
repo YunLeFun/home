@@ -166,3 +166,95 @@ it('animates procedural walk gait on the GLB rig and restores awake/sleep poses 
   }
 })
 
+it('animates jump, landing cushion, sit, and interact reach poses and restores awake pose', async () => {
+  const loader = mockResidentModel()
+  const guest = await loadResident()
+  try {
+    const home = resolveHomeLayout('my-home')
+    const duvets = new Map<string, (amount: number) => void>()
+    const boneLocalToRoot = (name: string) => {
+      guest.root.updateMatrixWorld(true)
+      const wp = guest.root.getObjectByName(name)!.getWorldPosition(new Vector3())
+      return guest.root.worldToLocal(wp)
+    }
+
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets)
+    const awakeHead = boneLocalToRoot('head')
+
+    // Idle standing reference
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 0,
+      z: 0,
+      y: 0,
+      yaw: 0,
+      blend: 0,
+      phase: 0,
+    })
+    const idleHipsY = boneLocalToRoot('hips').y
+    const idleLeftHandY = boneLocalToRoot('leftHand').y
+    const idleRightHandZ = boneLocalToRoot('rightHand').z
+
+    // Airborne jump pose lifts root.y, raises arms outward/upward, and bends knees backward.
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 0,
+      z: 0,
+      y: 0.45,
+      yaw: 0,
+      blend: 0,
+      phase: 0,
+      air: 1,
+      airVy: 1.5,
+    })
+    expect(guest.root.position.y).toBeCloseTo(0.475, 5)
+    expect(boneLocalToRoot('leftHand').y).toBeGreaterThan(idleLeftHandY)
+    expect(boneLocalToRoot('leftFoot').z).toBeLessThan(boneLocalToRoot('leftLowerLeg').z)
+
+    // Landing cushion lowers hips smoothly.
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 0,
+      z: 0,
+      y: 0,
+      yaw: 0,
+      blend: 0,
+      phase: 0,
+      land: 1,
+    })
+    expect(boneLocalToRoot('hips').y).toBeLessThan(idleHipsY)
+
+    // Reach gesture raises right hand forward.
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 0,
+      z: 0,
+      y: 0,
+      yaw: 0,
+      blend: 0,
+      phase: 0,
+      interact: 0.5,
+    })
+    expect(boneLocalToRoot('rightHand').z).toBeGreaterThan(idleRightHandZ)
+
+    // Seated pose extends thighs forward and keeps shins below knees.
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets, {
+      x: 0.5,
+      z: 0.5,
+      y: 0.2,
+      yaw: Math.PI / 2,
+      blend: 0,
+      phase: 0,
+      posture: 'sit',
+    })
+    expect(guest.root.position.y).toBeCloseTo(0.2, 5)
+    expect(boneLocalToRoot('leftLowerLeg').z).toBeGreaterThan(boneLocalToRoot('leftUpperLeg').z)
+    expect(boneLocalToRoot('leftFoot').y).toBeLessThan(boneLocalToRoot('leftLowerLeg').y)
+
+    // Returning to awake restores baseline head position with zero residual pose.
+    guest.update(home, 'home-living', 'awake', undefined, 1, 0.5, duvets)
+    expect(boneLocalToRoot('head').distanceTo(awakeHead)).toBeLessThan(1e-6)
+  }
+  finally {
+    loader.mockRestore()
+    guest.dispose()
+  }
+})
+
+
