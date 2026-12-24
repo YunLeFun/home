@@ -321,7 +321,7 @@ const others = computed(() => (id.value === 'washer' ? ['开始洗涤', '暂停�
 @media (max-width: 720px) {
   .quick-control {
     width: 100%;
-    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    padding: 16px 16px calc(16px + var(--safe-bottom, env(safe-area-inset-bottom)));
     border-radius: 26px 26px 0 0;
   }
   .quick-control:not(.is-standalone)::before {

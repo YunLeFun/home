@@ -288,7 +288,10 @@ onMounted(refresh)
   display: grid;
   gap: 4px;
   min-width: 184px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 72px - var(--safe-top, 0px));
   padding: 6px;
+  overflow-y: auto;
   border: 1px solid var(--brand-line);
   border-radius: 16px;
   background: var(--brand-glass-strong);
@@ -388,7 +391,7 @@ html.dark .home-theme-toggle.is-christmas > span:first-child { color: #ffd07a; }
     min-height: 40px;
     padding-inline: 10px;
   }
-  .home-template-select select { font-size: 14px; }
+  .home-template-select select { font-size: 16px; }
   .home-brand { gap: 7px; min-width: 0; overflow: hidden; }
   .home-brand > span:last-child { min-width: 0; overflow: hidden; }
   .home-brand strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -450,8 +453,43 @@ html.dark .home-theme-toggle.is-christmas > span:first-child { color: #ffd07a; }
   }
 }
 .home-topbar .account-login {font-size:12px;white-space:nowrap;width:42px;border-radius:13px}
-#home-account {position:fixed;inset:60px 18px auto auto; margin:0; padding:16px;min-width:190px;background:var(--sheet,#fff);color:var(--text,#162844);border:1px solid var(--hair,#dce5ef);border-radius:16px;box-shadow:0 8px 35px #17294226}
-#home-account:popover-open {display:grid;gap:8px}
-#home-account small {color:var(--muted)}
-#home-account button,#home-account a {cursor:pointer;text-align:left;font:inherit;border:0;border-radius:10px;padding:9px;color:var(--accent);background:var(--tint)}
+#home-account {
+  position: fixed;
+  inset: calc(60px + var(--safe-top, 0px)) max(18px, var(--safe-right, 0px)) auto auto;
+  margin: 0;
+  padding: 16px;
+  min-width: 190px;
+  max-width: calc(100vw - 24px);
+  background: var(--sheet, var(--brand-glass-strong));
+  color: var(--text, var(--brand-ink));
+  border: 1px solid var(--hair, var(--brand-line));
+  border-radius: 16px;
+  box-shadow: 0 8px 35px #17294226;
+  backdrop-filter: blur(18px);
+}
+#home-account:popover-open { display: grid; gap: 8px; }
+#home-account small { color: var(--muted, var(--brand-muted)); }
+#home-account button, #home-account a {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: none;
+  font: inherit;
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: var(--accent, var(--brand-primary));
+  background: var(--tint, var(--brand-primary-soft));
+}
+@media (max-width: 720px) {
+  #home-account {
+    top: calc(54px + var(--safe-top, 0px));
+    right: max(12px, var(--safe-right, 0px));
+  }
+}
+.home-topbar.is-app-immersive #home-account {
+  right: max(12px, var(--safe-right, 0px), var(--app-capsule-right, 0px));
+}
 </style>

@@ -139,7 +139,7 @@ useHead({ title: () => definition.value.name })
 .device-detail__panel { display: grid; place-items: center; min-width: 0; animation: rise-in var(--dur-3) var(--ease-out) 160ms backwards; }
 
 @media (max-width: 860px) {
-  .device-detail { padding: var(--safe-top, 0px) 14px calc(32px + var(--safe-bottom, 0px)); }
+  .device-detail { padding: var(--safe-top, 0px) max(14px, var(--safe-right, 0px)) calc(32px + var(--safe-bottom, 0px)) max(14px, var(--safe-left, 0px)); }
   .device-detail__main { grid-template-columns: 1fr; gap: 24px; padding-top: 12px; }
   .device-detail__topbar { min-height: 60px; }
   .device-detail__integrations { justify-content: center; }
