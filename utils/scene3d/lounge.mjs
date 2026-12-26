@@ -81,6 +81,7 @@ export function lounge(T, view, kit, root, box, disk) {
   box(shades, 1.91, 2.257, -0.035, 0.081, 0.35, 0.097, silver)
   shades.name = 'motorized-curtains'
   shades.userData.roomId = 'home-living'
+  shades.userData.noCollision = true
   view.furnitureObjects.set('motorized-curtains', shades)
   const panels = []
   for (const side of [-1, 1]) {

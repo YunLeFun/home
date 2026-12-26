@@ -80,6 +80,36 @@ describe('resident walk navigation', () => {
     expect(afterPush.x).toBeLessThan(planX(647, home.template.width))
   })
 
+  it('navigates bathroom and bedroom-b doorways and toggles kitchen sliding door blocking in my-home', () => {
+    const home = resolveHomeLayout('my-home')
+    const w = home.template.width
+    const h = home.template.height
+    const living = { x: planX(400, w), z: planZ(250, h) }
+    const kitchen = { x: planX(160, w), z: planZ(420, h) }
+    const bathroom = { x: planX(95, w), z: planZ(265, h) }
+    const bedroomB = { x: planX(740, w), z: planZ(195, h) }
+
+    const closedSpace = buildWalkSpace(home)
+    expect(findWalkPath(closedSpace, living, kitchen)).toBeNull()
+
+    const doorFront = { x: planX(196, w), z: planZ(365, h) }
+    const bumpedDoor = resolveWalkMove(closedSpace, doorFront, 0, -0.6)
+    expect(bumpedDoor.z).toBeGreaterThan(planZ(334, h))
+
+    const openSpace = buildWalkSpace(home, null, { openDoors: new Set(['home-kitchen-door']) })
+    const toKitchen = findWalkPath(openSpace, doorFront, kitchen)
+    expect(toKitchen).not.toBeNull()
+    expect(roomAt(home.template, { x: toKitchen!.at(-1)!.x, y: 0, z: toKitchen!.at(-1)!.z })).toBe('home-kitchen')
+
+    const toBathroom = findWalkPath(openSpace, living, bathroom)
+    expect(toBathroom).not.toBeNull()
+    expect(roomAt(home.template, { x: toBathroom!.at(-1)!.x, y: 0, z: toBathroom!.at(-1)!.z })).toBe('home-bathroom')
+
+    const toBedroomB = findWalkPath(openSpace, living, bedroomB)
+    expect(toBedroomB).not.toBeNull()
+    expect(roomAt(home.template, { x: toBedroomB!.at(-1)!.x, y: 0, z: toBedroomB!.at(-1)!.z })).toBe('home-bedroom-b')
+  })
+
   it('keeps resident inside restrictRoomId when restricted to one room', () => {
     const home = resolveHomeLayout('my-home')
     const space = buildWalkSpace(home, 'home-living')

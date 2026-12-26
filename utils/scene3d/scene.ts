@@ -11,16 +11,17 @@ import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/cons
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
 import type { Activity, loadResident, standingSpot } from './resident'
+import { buildRobotDynamicCollider, DOOR_OPEN_THRESHOLD, extractSceneColliders } from './colliders'
 import {
   buildWalkSpace,
   computeSeatPose,
+  findBestRoomSpawn,
   findNearestInteractable,
   findWalkPath,
   JOG_SPEED,
-  JUMP_GRAVITY,
   JUMP_VELOCITY,
   nearestWalkable,
-  resolveWalkMove,
+  stepCharacter3D,
   STRIDE_LENGTH,
   WALK_SPEED,
   type InteractableDeviceCandidate,
@@ -405,9 +406,12 @@ export class HomeScene3D {
   private walkCamDir = new THREE.Vector3()
   private walkY = 0
   private walkVy = 0
+  private walkGrounded = true
   private walkAir = 0
   private walkLand = 0
   private walkInteract = 0
+  private lastDoorColliderKey = ''
+  private wasDuvetAsleep = true
   private walkPosture: 'stand' | 'sit' | 'lie' = 'stand'
   private walkSeatY = 0
   private walkAnchor: FurnitureSpec | null = null
@@ -1359,6 +1363,13 @@ export class HomeScene3D {
     this.layoutDevices()
     partitionLights(THREE, this.deviceRoot, this.template.id === 'my-home')
     this.updateRoute()
+    this.walkSpace = null
+    if (this.walkActive && this.walkPosture === 'stand' && this.home) {
+      const space = this.ensureWalkSpace()
+      const snapped = space && nearestWalkable(space, this.walkPos, 0.85, this.walkY)
+      if (snapped)
+        this.walkPos = snapped
+    }
     this.invalidate()
   }
 
@@ -1727,12 +1738,59 @@ export class HomeScene3D {
     this.lightOff = false
   }
 
+  private doorColliderKey(): string {
+    const states: string[] = [
+      `office:${this.officeDoorsOpen ? 1 : 0}`,
+      `bed:${Math.round(this.smartBedFraction * 20)}`,
+      `quilt:${this.quiltFolded ? 1 : 0}`,
+    ]
+    for (const [id, door] of this.doors) {
+      const open = (door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD
+      states.push(`${id}:${open ? 1 : 0}`)
+    }
+    return states.join('|')
+  }
+
+  private syncDynamicColliders(space: WalkSpace) {
+    const robot = this.devices.get('robot-vacuum')
+    const robotCollider = this.robot.cleaning
+      ? buildRobotDynamicCollider(
+          robot?.holder.position.x ?? 0,
+          robot?.holder.position.z ?? 0,
+          Boolean(robot?.holder.visible),
+        )
+      : null
+    space.dynamicColliders = robotCollider ? [robotCollider] : []
+  }
+
   private ensureWalkSpace(): WalkSpace | null {
     if (!this.home)
       return null
     const restrictRoomId = this.roomView ? this.focusRoomId : null
-    if (!this.walkSpace || this.walkSpace.home !== this.home || this.walkSpace.restrictRoomId !== restrictRoomId)
-      this.walkSpace = buildWalkSpace(this.home, restrictRoomId)
+    const doorKey = this.doorColliderKey()
+    if (
+      !this.walkSpace
+      || this.walkSpace.home !== this.home
+      || this.walkSpace.restrictRoomId !== restrictRoomId
+      || doorKey !== this.lastDoorColliderKey
+    ) {
+      const sceneColliders = extractSceneColliders({
+        home: this.home,
+        restrictRoomId,
+        furnitureRoot: this.furnitureRoot,
+        furnitureObjects: this.furnitureObjects,
+        devices: this.devices,
+        dock: this.dock,
+        doors: this.doors,
+        robotCleaning: this.robot.cleaning,
+      })
+      this.walkSpace = buildWalkSpace(this.home, restrictRoomId, {
+        sceneColliders,
+        placements: this.placements,
+        robotCleaning: this.robot.cleaning,
+      })
+      this.lastDoorColliderKey = doorKey
+    }
     return this.walkSpace
   }
 
@@ -1760,8 +1818,8 @@ export class HomeScene3D {
     }
     const room = this.currentResidentRoom()
     const spot = this.standingSpotFn?.(this.home, room)
-    const fallback = (spot && nearestWalkable(space, { x: spot.x, z: spot.z }, 0.85))
-      ?? nearestWalkable(space, { x: (space.bounds.x0 + space.bounds.x1) / 2, z: (space.bounds.z0 + space.bounds.z1) / 2 }, 3)
+    const fallback = findBestRoomSpawn(space, spot ? { x: spot.x, z: spot.z } : null, room)
+      ?? findBestRoomSpawn(space, null, null)
     if (fallback)
       this.walkPos = fallback
     this.walkYaw = 0
@@ -1770,6 +1828,7 @@ export class HomeScene3D {
   private resetWalkExtras() {
     this.walkY = 0
     this.walkVy = 0
+    this.walkGrounded = true
     this.walkAir = 0
     this.walkLand = 0
     this.walkInteract = 0
@@ -1851,6 +1910,9 @@ export class HomeScene3D {
     }
     this.walkPosture = 'stand'
     this.walkSeatY = 0
+    this.walkY = 0
+    this.walkVy = 0
+    this.walkGrounded = true
     this.walkAnchor = null
     this.walkReturnPos = null
     this.refreshNearbyInteractable()
@@ -1867,8 +1929,9 @@ export class HomeScene3D {
     }
     if (this.walkPosture !== 'stand')
       this.standUpResident()
-    if (this.walkY <= 0.01 && this.walkVy <= 0) {
+    if (this.walkGrounded && this.walkVy <= 0) {
       this.walkVy = JUMP_VELOCITY
+      this.walkGrounded = false
       this.walkLand = 0
       this.invalidate()
     }
@@ -1935,6 +1998,7 @@ export class HomeScene3D {
       this.walkInteract = 1
       this.officeDoorsOpen = !this.officeDoorsOpen
       this.setOfficeDoors?.(this.officeDoorsOpen ? 1 : 0)
+      this.walkSpace = null
     }
     else {
       this.walkInteract = 1
@@ -2006,7 +2070,8 @@ export class HomeScene3D {
       this.initWalkOrigin()
     if (this.walkPosture !== 'stand')
       this.standUpResident()
-    const path = findWalkPath(space, this.walkPos, hitPoint)
+    this.syncDynamicColliders(space)
+    const path = findWalkPath(space, this.walkPos, hitPoint, this.walkY, space.dynamicColliders.length > 0)
     if (!path || path.length === 0)
       return false
     this.walkActive = true
@@ -2119,12 +2184,31 @@ export class HomeScene3D {
       this.walkSpeed = approach(this.walkSpeed, targetSpeed, dt, targetSpeed > this.walkSpeed ? 11 : 14)
     }
 
-    let moved = 0
+    this.syncDynamicColliders(space)
+
+    const dx = this.walkSpeed > 0.01 && (dirX !== 0 || dirZ !== 0) ? dirX * this.walkSpeed * dt : 0
+    const dz = this.walkSpeed > 0.01 && (dirX !== 0 || dirZ !== 0) ? dirZ * this.walkSpeed * dt : 0
+    const result = stepCharacter3D(space, {
+      x: this.walkPos.x,
+      y: this.walkY,
+      z: this.walkPos.z,
+      vy: this.walkVy,
+      grounded: this.walkGrounded,
+    }, {
+      dx,
+      dz,
+      dt,
+    })
+
+    const moved = result.moved
+    this.walkPos = { x: result.state.x, z: result.state.z }
+    this.walkY = result.state.y
+    this.walkVy = result.state.vy
+    this.walkGrounded = result.state.grounded
+    if (result.landed)
+      this.walkLand = 1
+
     if (this.walkSpeed > 0.01 && (dirX !== 0 || dirZ !== 0)) {
-      const prev = this.walkPos
-      const next = resolveWalkMove(space, prev, dirX * this.walkSpeed * dt, dirZ * this.walkSpeed * dt)
-      moved = Math.hypot(next.x - prev.x, next.z - prev.z)
-      this.walkPos = next
       if (moved > 1e-5) {
         this.walkPhase += (moved / STRIDE_LENGTH) * Math.PI * 2
         const targetYaw = Math.atan2(dirX, dirZ)
@@ -2133,23 +2217,23 @@ export class HomeScene3D {
         this.walkYaw += this.options.reducedMotion ? delta : delta * (1 - Math.exp(-dt * 12))
       }
       else if (this.walkPath.length > 0 && inputMag <= 0.01) {
-        // Blocked while following a waypoint — stop cleanly so we don't spin in place.
-        this.walkPath = []
-        this.walkMarker.visible = false
+        const goal = this.walkPath.at(-1)!
+        const replanned = space.dynamicColliders.length > 0
+          ? findWalkPath(space, this.walkPos, goal, this.walkY, true)
+          : null
+        const nextWp = replanned?.[0]
+        if (replanned && nextWp && Math.hypot(nextWp.x - this.walkPos.x, nextWp.z - this.walkPos.z) > 0.06) {
+          this.walkPath = replanned
+        }
+        else {
+          // Blocked while following a waypoint — stop cleanly so we don't spin in place.
+          this.walkPath = []
+          this.walkMarker.visible = false
+        }
       }
     }
 
-    if (this.walkY > 0 || this.walkVy !== 0) {
-      this.walkY += this.walkVy * dt
-      this.walkVy -= JUMP_GRAVITY * dt
-      if (this.walkY <= 0) {
-        this.walkY = 0
-        this.walkVy = 0
-        this.walkLand = 1
-      }
-    }
-
-    const targetAir = this.walkY > 0.01 ? 1 : 0
+    const targetAir = !this.walkGrounded ? 1 : 0
     this.walkAir = this.options.reducedMotion ? targetAir : approach(this.walkAir, targetAir, dt, 18)
     if (this.walkAir < 0.005 && targetAir === 0)
       this.walkAir = 0
@@ -2173,7 +2257,7 @@ export class HomeScene3D {
       || inputMag > 0.01
       || this.walkPath.length > 0
       || this.walkBlend > 0.01
-      || this.walkY > 0
+      || !this.walkGrounded
       || this.walkVy !== 0
       || this.walkAir > 0.01
       || this.walkLand > 0.01
@@ -2329,8 +2413,10 @@ export class HomeScene3D {
   setRobot(cleaning: boolean, progress: number) {
     const changed = cleaning !== this.robot.cleaning
     this.robot = { cleaning, progress, at: performance.now() }
-    if (changed)
+    if (changed) {
       this.updateRoute()
+      this.walkSpace = null
+    }
     this.invalidate()
   }
 
@@ -2451,17 +2537,6 @@ export class HomeScene3D {
     this.walkSpace = null
     this.walkPath = []
     this.walkMarker.visible = false
-    if (this.walkActive && this.roomView && this.home && roomId) {
-      this.resetWalkExtras()
-      const space = this.ensureWalkSpace()
-      const spot = this.standingSpotFn?.(this.home, roomId)
-      const next = space && (
-        (spot && nearestWalkable(space, { x: spot.x, z: spot.z }, 0.85))
-        ?? nearestWalkable(space, { x: (space.bounds.x0 + space.bounds.x1) / 2, z: (space.bounds.z0 + space.bounds.z1) / 2 }, 3)
-      )
-      if (next)
-        this.walkPos = next
-    }
     // Start the transition at the previous bearing even if the new room faces another way.
     this.orbit.yaw += yaw - this.baseYaw
     this.orbit.pitch += pitch - this.basePitch
@@ -2469,6 +2544,14 @@ export class HomeScene3D {
     this.updateWallSightlines()
     this.updateWallVisibility(true)
     this.layoutDevices()
+    if (this.walkActive && this.roomView && this.home && roomId) {
+      this.resetWalkExtras()
+      const space = this.ensureWalkSpace()
+      const spot = this.standingSpotFn?.(this.home, roomId)
+      const next = space && findBestRoomSpawn(space, spot ? { x: spot.x, z: spot.z } : null, roomId)
+      if (next)
+        this.walkPos = next
+    }
     this.resetView()
   }
 
@@ -2755,6 +2838,10 @@ export class HomeScene3D {
     busy = this.stepWalk(dt, time) || busy
     for (const door of this.doors.values())
       busy = door.step(dt, this.options.reducedMotion) || busy
+    if (this.walkSpace && this.doorColliderKey() !== this.lastDoorColliderKey) {
+      this.walkSpace = null
+      busy = true
+    }
     if (Math.abs(this.smartBedFraction - this.smartBedTarget) > 0.002) {
       this.smartBedFraction = this.options.reducedMotion
         ? this.smartBedTarget
@@ -2762,6 +2849,8 @@ export class HomeScene3D {
       if (Math.abs(this.smartBedFraction - this.smartBedTarget) <= 0.002)
         this.smartBedFraction = this.smartBedTarget
       this.setSmartBedFraction?.(this.smartBedFraction)
+      if (this.smartBedFraction === this.smartBedTarget && this.walkSpace)
+        this.walkSpace = null
       busy = busy || this.smartBedFraction !== this.smartBedTarget
     }
     const masterBedObj = this.furnitureObjects.get(SMART_BED_SPEC.bedId)
@@ -2798,6 +2887,10 @@ export class HomeScene3D {
             residentBody: this.masterResidentOnBed ? this.masterResidentBody : null,
             reducedMotion: this.options.reducedMotion,
           })
+          const duvetAsleep = this.masterDuvetSim.asleep
+          if (duvetAsleep && !this.wasDuvetAsleep && this.walkSpace)
+            this.walkSpace = null
+          this.wasDuvetAsleep = duvetAsleep
           busy = busy || duvetBusy
         }
         this.wasMasterBedVisible = masterBedVisible

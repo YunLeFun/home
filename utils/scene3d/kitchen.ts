@@ -288,7 +288,9 @@ function cart({ box, round, ring, wire, glass }: Parts) {
     ring(0.179, y, 0, y > 0.3 ? 0.115 : 0.092, 0.006, steel).rotation.x = half
 }
 
-function slidingDoor(kit: Kit, track: Parts, { w = 0.6, h = 2.1 }: FurnitureSpec): BuiltFurniture {
+export const FITTED_SLIDING_DOOR_DEFAULT_WIDTH = 0.6
+
+function slidingDoor(kit: Kit, track: Parts, { w = FITTED_SLIDING_DOOR_DEFAULT_WIDTH, h = 2.1 }: FurnitureSpec): BuiltFurniture {
   // The rail stays fixed while the single glazed leaf slides along the kitchen side.
   track.box(-w / 2, h - 0.025, 0, 2 * w, 0.05, 0.054, black)
   track.box(-w / 2, 0.006, 0, 2 * w, 0.012, 0.045, steel)
@@ -312,6 +314,7 @@ function slidingDoor(kit: Kit, track: Parts, { w = 0.6, h = 2.1 }: FurnitureSpec
   ring(bar + 0.05, 1.01, -0.018, 0.045, 0.006, black)
   box(edge, 0.96, -0.02, 0.018, 0.25, 0.008, steel)
   leaf.finish()
+  leaf.object.name = 'sliding-door-leaf'
   track.object.add(leaf.object)
   let open = false
   let progress = 0
@@ -319,6 +322,7 @@ function slidingDoor(kit: Kit, track: Parts, { w = 0.6, h = 2.1 }: FurnitureSpec
     object: track.object,
     door: {
       toggle() { open = !open },
+      getOpenFraction() { return progress },
       step(dt, reduced) {
         const target = open ? 1 : 0
         if (progress === target)

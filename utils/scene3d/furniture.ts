@@ -30,7 +30,7 @@ export interface PhaseTargets {
 export interface BuiltFurniture {
   object: THREE.Object3D
   lamp?: SceneLamp
-  door?: { toggle: () => void, step: (dt: number, reduced: boolean) => boolean }
+  door?: { toggle: () => void, step: (dt: number, reduced: boolean) => boolean, getOpenFraction?: () => number }
   tuck?: (amount: number) => void
   /** Ambient motion, called with seconds since start. */
   tick?: (time: number) => void
@@ -602,6 +602,7 @@ function windowFrame(kit: Kit, spec: FurnitureSpec, targets: PhaseTargets): Buil
     beam.rotation.x = -Math.atan2(1.7, drop)
     beam.position.set(0, -0.02, 0.06)
     beam.renderOrder = 2
+    beam.userData.noCollision = true
     object.add(beam)
   }
   const phase = spec.x

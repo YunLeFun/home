@@ -1,0 +1,867 @@
+import * as THREE from 'three'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { resolveHomeLayout } from '~/utils/scene3d/layout'
+import { createDefaultHomeState } from '~/constants/home'
+import { dressSet } from '~/utils/scene3d/details.mjs'
+import { buildDevice } from '~/utils/scene3d/devices'
+import { buildFurniture } from '~/utils/scene3d/furniture'
+import { Kit } from '~/utils/scene3d/kit'
+import { isPlan, PLAN3D, planX, planZ, projectPlacement, SCENE3D } from '~/utils/scene3d/projection'
+import {
+  auditSceneColliders,
+  buildHeadlessColliders,
+  buildRobotDynamicCollider,
+  type ColliderBox3D,
+  type DeviceColliderEntry,
+  type DoorColliderHandle,
+  extractSceneColliders,
+} from '~/utils/scene3d/colliders'
+import {
+  buildWalkSpace,
+  findBestRoomSpawn,
+  findCeilingHeight,
+  findSupportHeight,
+  findWalkPath,
+  isWalkable,
+  RESIDENT_HEIGHT,
+  RESIDENT_RADIUS,
+  resolveWalkMove,
+  STEP_HEIGHT,
+  stepCharacter3D,
+} from '~/utils/scene3d/resident-walk'
+
+function createMockCanvas() {
+  const grad = { addColorStop() {} }
+  const ctx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'center',
+    textBaseline: 'middle',
+    fillRect() {},
+    clearRect() {},
+    strokeRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    bezierCurveTo() {},
+    quadraticCurveTo() {},
+    arc() {},
+    ellipse() {},
+    roundRect() {},
+    fill() {},
+    stroke() {},
+    fillText() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    transform() {},
+    setTransform() {},
+    createLinearGradient: () => grad,
+    createRadialGradient: () => grad,
+  }
+  return {
+    width: 256,
+    height: 256,
+    getContext: () => ctx,
+  }
+}
+
+let origDocument: unknown
+
+beforeAll(() => {
+  origDocument = (globalThis as { document?: unknown }).document
+  ;(globalThis as { document?: unknown }).document = {
+    createElement: (tag: string) => (tag === 'canvas' ? createMockCanvas() : {}),
+  }
+})
+
+afterAll(() => {
+  if (origDocument === undefined)
+    delete (globalThis as { document?: unknown }).document
+  else
+    (globalThis as { document?: unknown }).document = origDocument
+})
+
+function buildMockSceneForTemplate(templateId: 'my-home' | 'cloud-apartment' | 'studio') {
+  const home = resolveHomeLayout(templateId)
+  const placements = createDefaultHomeState(templateId).placements
+  const kit = new Kit()
+  const deviceKit = new Kit()
+  const furnitureRoot = new THREE.Group()
+  const templateRoot = new THREE.Group()
+  const furnitureObjects = new Map<string, THREE.Object3D>()
+  const doors = new Map<string, DoorColliderHandle>()
+  const devices = new Map<import('~/types').DeviceKind, DeviceColliderEntry>()
+  const phaseTargets = {
+    sky: kit.track(new THREE.MeshBasicMaterial({ color: '#9fcbf3' })),
+    cloud: kit.track(new THREE.MeshBasicMaterial({ color: '#ffffff' })),
+    beams: [kit.track(new THREE.MeshBasicMaterial({ color: '#fff6dc', transparent: true, opacity: 0.3 }))],
+  }
+  const ceiling = isPlan(home.template) ? PLAN3D.height : SCENE3D.height
+
+  for (const spec of home.furniture) {
+    const built = buildFurniture(kit, spec, phaseTargets, ceiling, templateId === 'my-home')
+    built.object.position.set(spec.x, spec.y ?? 0, spec.z ?? 0)
+    built.object.rotation.y = THREE.MathUtils.degToRad(spec.rotation ?? 0)
+    built.object.userData.roomId = spec.roomId
+    built.object.userData.flat = spec.kind === 'rug'
+    furnitureRoot.add(built.object)
+    furnitureObjects.set(spec.id, built.object)
+    if (built.door)
+      doors.set(spec.id, built.door)
+  }
+
+  // Minimal mock view expected by dressSet / lounge.mjs / photos.mjs / master.mjs
+  const mockView = {
+    furnitureKit: kit,
+    furnitureRoot,
+    templateRoot,
+    furnitureObjects,
+    lamps: [],
+    officeDoorsOpen: false,
+    setOfficeDoors: undefined as ((fraction: number) => void) | undefined,
+    masterDuvetSim: undefined as { setFoldTarget: (target: number, immediate?: boolean) => void, step: (args: { dt: number, smartBedFraction: number, tuckAmount: number, residentBody: null, reducedMotion: boolean }) => boolean } | undefined,
+    renderer: { extensions: { has: () => false } },
+    nearestPlanWall: () => undefined,
+  }
+  dressSet(mockView, home.template)
+
+  for (const placement of placements) {
+    const projected = projectPlacement(home.template, placement, home.tabletops)
+    if (!projected)
+      continue
+    const model = buildDevice(deviceKit, placement.deviceId)
+    const holder = new THREE.Group()
+    holder.visible = true
+    holder.position.set(projected.position.x, projected.position.y, projected.position.z)
+    holder.rotation.y = projected.surfaceKind === 'wall'
+      ? Math.atan2(projected.normal.x, projected.normal.z)
+      : -THREE.MathUtils.degToRad(placement.rotation)
+    holder.add(model.object)
+    devices.set(placement.deviceId, { holder, scale: 1, lift: 0 })
+  }
+
+  const dispose = () => {
+    kit.dispose()
+    deviceKit.dispose()
+  }
+
+  return { home, placements, furnitureRoot, furnitureObjects, devices, doors, mockView, dispose }
+}
+
+describe('automatic 3D scene collider extraction & audit', () => {
+  it.each(['my-home', 'cloud-apartment', 'studio'] as const)('passes automated collision audit on real 3D meshes for %s', (templateId) => {
+    const scene = buildMockSceneForTemplate(templateId)
+    try {
+      const colliders = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        devices: scene.devices,
+        doors: scene.doors,
+      })
+      const space = buildWalkSpace(scene.home, null, { sceneColliders: colliders, placements: scene.placements })
+      const report = auditSceneColliders(space, undefined, (s, x, z) => isWalkable(s, x, z))
+      expect(report.colliderCount).toBeGreaterThan(0)
+      expect(report.issues, JSON.stringify(report.issues, null, 2)).toEqual([])
+    }
+    finally {
+      scene.dispose()
+    }
+  })
+
+  it('captures previously-missing my-home props, protruding subparts, and floor devices while keeping flat/soft items walkable', () => {
+    const scene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = scene.home.template.width
+      const h = scene.home.template.height
+      const colliders = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        devices: scene.devices,
+        doors: scene.doors,
+      })
+      const space = buildWalkSpace(scene.home, null, { sceneColliders: colliders, placements: scene.placements })
+
+      // 1. Floor devices block walking
+      for (const id of ['fan', 'christmas-tree'] as const) {
+        const placement = scene.placements.find(p => p.deviceId === id)!
+        const projected = projectPlacement(scene.home.template, placement, scene.home.tabletops)!
+        expect(isWalkable(space, projected.position.x, projected.position.z), id).toBe(false)
+      }
+
+      // 2. dressSet props & protruding subparts block walking
+      const solidSpots: Array<[string, number, number]> = [
+        ['office chair', 438, 108],
+        ['air purifier', 576, 143],
+        ['entry stool', 238, 202],
+        ['coffee side table', 406, 476],
+        ['dining chair', 514, 459],
+        ['bedroom-b oak box', 699, 148],
+      ]
+      for (const [label, px, py] of solidSpots) {
+        expect(isWalkable(space, planX(px, w), planZ(py, h)), label).toBe(false)
+      }
+
+      // 3. 床尾杂物 must NOT have merged across the bedroom-b aisle into one giant box
+      const bedroomBAisle = { x: planX(765, w), z: planZ(195, h) }
+      expect(isWalkable(space, bedroomBAisle.x, bedroomBAisle.z)).toBe(true)
+
+      // 4. Flat items (entry red doormat, weighing scale) and motorized curtains stay walkable
+      expect(isWalkable(space, planX(282, w), planZ(39, h))).toBe(true)
+      const stoolColliders = colliders.filter(c => c.id === '矮凳与秤')
+      expect(stoolColliders.length).toBeGreaterThan(0)
+      // The flat weighing scale (y=167) must be excluded; only the stool (y=202 ± 16) is solid.
+      for (const c of stoolColliders)
+        expect(c.z0).toBeGreaterThan(planZ(180, h))
+      expect(isWalkable(space, planX(440, w), planZ(530, h))).toBe(true)
+
+      // 5. High AC wall unit sits well above floor walking height (does not block floor movement)
+      const acPlacement = scene.placements.find(p => p.deviceId === 'air-conditioner')!
+      const acProj = projectPlacement(scene.home.template, acPlacement, scene.home.tabletops)!
+      expect(acProj.position.y).toBeGreaterThan(RESIDENT_HEIGHT)
+      const acColliders = colliders.filter(c => c.id === 'device:air-conditioner')
+      for (const c of acColliders)
+        expect(c.y0).toBeGreaterThan(RESIDENT_HEIGHT)
+    }
+    finally {
+      scene.dispose()
+    }
+  })
+
+  it('preserves living-to-balcony navigation on real my-home meshes and routes around parked vacuums', () => {
+    const scene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = scene.home.template.width
+      const h = scene.home.template.height
+      const colliders = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        devices: scene.devices,
+        doors: scene.doors,
+        robotCleaning: false,
+      })
+      const space = buildWalkSpace(scene.home, null, {
+        sceneColliders: colliders,
+        placements: scene.placements,
+        robotCleaning: false,
+      })
+
+      // Living room -> balcony route passes cleanly around round coffee table & chairs (P1 #1)
+      const living = { x: planX(480, w), z: planZ(220, h) }
+      const balcony = { x: planX(460, w), z: planZ(630, h) }
+      const toBalcony = findWalkPath(space, living, balcony)
+      expect(toBalcony).not.toBeNull()
+      expect(toBalcony!.length).toBeGreaterThan(0)
+
+      // Parked robot vacuum is in static colliders and pathing routes around it (P2 #3)
+      const vacuumEntry = scene.devices.get('robot-vacuum')!
+      const vx = vacuumEntry.holder.position.x
+      const vz = vacuumEntry.holder.position.z
+      expect(space.colliders.some(c => c.id === 'device:robot-vacuum' && c.shape === 'cylinder')).toBe(true)
+      expect(isWalkable(space, vx, vz)).toBe(false)
+      const detour = findWalkPath(space, { x: vx - 0.8, z: vz }, { x: vx + 0.8, z: vz })
+      expect(detour).not.toBeNull()
+      expect(detour!.some(wp => Math.hypot(wp.x - vx, wp.z - vz) > 0.35)).toBe(true)
+
+      // Clicking a floor spot while standing on top of the open north edge of home-living-table finds a path (P2 #9)
+      const tableSpec = scene.home.furniture.find(f => f.id === 'home-living-table')!
+      const tableStand = { x: tableSpec.x - 0.1, z: tableSpec.z! - 0.28 }
+      const tableSupport = findSupportHeight(space, tableStand.x, tableStand.z, 0.42, 0.05)
+      expect(tableSupport).toBeGreaterThan(0.38)
+      expect(tableSupport).toBeLessThan(0.45)
+      const fromTable = findWalkPath(space, tableStand, living, tableSupport)
+      expect(fromTable).not.toBeNull()
+    }
+    finally {
+      scene.dispose()
+    }
+  })
+
+  it('preserves tabletop support heights when clustering furniture with accessories', () => {
+    const myHome = buildMockSceneForTemplate('my-home')
+    const apt = buildMockSceneForTemplate('cloud-apartment')
+    try {
+      const myColliders = extractSceneColliders({
+        home: myHome.home,
+        furnitureRoot: myHome.furnitureRoot,
+        furnitureObjects: myHome.furnitureObjects,
+        devices: myHome.devices,
+        doors: myHome.doors,
+      })
+      const myTable = myHome.home.furniture.find(f => f.id === 'home-living-table')!
+      const myGlassBoxes = myColliders.filter(c => c.id === myTable.id && c.standable && c.x1 - c.x0 > 0.7)
+      expect(myGlassBoxes.length).toBeGreaterThan(0)
+      for (const b of myGlassBoxes)
+        expect(b.y1).toBeLessThan(0.45)
+
+      const aptColliders = extractSceneColliders({
+        home: apt.home,
+        furnitureRoot: apt.furnitureRoot,
+        furnitureObjects: apt.furnitureObjects,
+        devices: apt.devices,
+        doors: apt.doors,
+      })
+      const aptTable = apt.home.furniture.find(f => f.id === 'living-table')!
+      const aptTop = aptColliders.filter(c => c.id === aptTable.id && c.standable && c.x1 - c.x0 > 1.5)
+      expect(aptTop.length).toBeGreaterThan(0)
+      for (const b of aptTop)
+        expect(b.y1).toBeLessThan(0.47)
+    }
+    finally {
+      myHome.dispose()
+      apt.dispose()
+    }
+  })
+
+  it('keeps uncontrolled sliding doors passable, updates office cabinet bounds when opened, and skips hidden variant meshes', () => {
+    const scene = buildMockSceneForTemplate('my-home')
+    try {
+      // Uncontrolled sliding doors (not in doors map) never emit blocking colliders (P1 #2)
+      const noControllerColliders = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        devices: scene.devices,
+        doors: new Map(),
+      })
+      expect(noControllerColliders.some(c => c.id === 'home-kitchen-door')).toBe(false)
+
+      // Office glass cabinet doors widen collider footprint when swung open (P3 #10)
+      const closedBoxes = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        doors: scene.doors,
+      }).filter(c => c.id === 'home-glass-cabinet')
+      const closedMinX = Math.min(...closedBoxes.map(b => b.x0))
+
+      scene.mockView.setOfficeDoors?.(1)
+      const openBoxes = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        doors: scene.doors,
+      }).filter(c => c.id === 'home-glass-cabinet')
+      const openMinX = Math.min(...openBoxes.map(b => b.x0))
+      expect(openMinX).toBeLessThan(closedMinX - 0.15)
+
+      // Hidden descendant replacement mesh is skipped; top-level hidden camera-cutaway root is kept (P3 #11)
+      const testRoot = new THREE.Group()
+      testRoot.visible = false
+      const solid = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.5), new THREE.MeshBasicMaterial())
+      solid.position.set(0, 0.4, 0)
+      const hiddenVariant = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.5), new THREE.MeshBasicMaterial())
+      hiddenVariant.position.set(2, 0.4, 0)
+      hiddenVariant.visible = false
+      testRoot.add(solid, hiddenVariant)
+      const wrapper = new THREE.Group()
+      wrapper.add(testRoot)
+      const extracted = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: wrapper,
+        furnitureObjects: new Map(),
+        doors: new Map(),
+      })
+      expect(extracted.length).toBe(1)
+      expect(extracted[0]!.x1).toBeLessThan(1)
+    }
+    finally {
+      scene.dispose()
+    }
+  })
+
+  it('prevents desk-chair over-merging, excludes inactive morph targets, enforces single-mesh standability, matches audit ids, and orients headless devices', () => {
+    const myHome = buildMockSceneForTemplate('my-home')
+    const apt = buildMockSceneForTemplate('cloud-apartment')
+    try {
+      const w = myHome.home.template.width
+      const h = myHome.home.template.height
+      const myColliders = extractSceneColliders({
+        home: myHome.home,
+        furnitureRoot: myHome.furnitureRoot,
+        furnitureObjects: myHome.furnitureObjects,
+        devices: myHome.devices,
+        doors: myHome.doors,
+      })
+      const mySpace = buildWalkSpace(myHome.home, null, { sceneColliders: myColliders, placements: myHome.placements })
+
+      // Office chair must not inflate the entire 2.0m desk footprint across (360, 115) (R2 P2)
+      expect(isWalkable(mySpace, planX(360, w), planZ(115, h))).toBe(true)
+
+      // Tall single/batched fridge must not be marked standable (R2 P3)
+      const fridgeBoxes = myColliders.filter(c => c.id === 'home-kitchen-fridge')
+      expect(fridgeBoxes.length).toBeGreaterThan(0)
+      for (const b of fridgeBoxes)
+        expect(b.standable).toBe(false)
+
+      // Removing home-living-table colliders must fail audit even with hand-warmer on top (R2 P3)
+      const withoutTable = buildWalkSpace(myHome.home, null, {
+        sceneColliders: myColliders.filter(c => c.id !== 'home-living-table'),
+        placements: myHome.placements,
+      })
+      const missingReport = auditSceneColliders(withoutTable, undefined, (s, x, z) => isWalkable(s, x, z))
+      expect(missingReport.issues.some(i => i.code === 'missing-collider' && i.id === 'home-living-table')).toBe(true)
+
+      // Resting cloud-apartment duvet must exclude inactive morph targets (R2 P2)
+      const aptColliders = extractSceneColliders({
+        home: apt.home,
+        furnitureRoot: apt.furnitureRoot,
+        furnitureObjects: apt.furnitureObjects,
+        devices: apt.devices,
+        doors: apt.doors,
+      })
+      const standableBedBoxes = aptColliders.filter(c => c.id === 'bed' && c.standable)
+      expect(standableBedBoxes.length).toBeGreaterThan(0)
+      expect(Math.max(...standableBedBoxes.map(b => b.y1))).toBeLessThan(0.75)
+
+      // Headless wall-mounted TV on a vertical wall must orient its long span along Z (R2 P3)
+      const tvPlacement = myHome.placements.find(p => p.deviceId === 'television')!
+      const headless = buildHeadlessColliders(myHome.home, null, [tvPlacement])
+      const tvBox = headless.find(c => c.id === 'device:television')
+      if (tvBox) {
+        const dx = tvBox.x1 - tvBox.x0
+        const dz = tvBox.z1 - tvBox.z0
+        // Television on home-bedroom-a-wall faces east/west -> thin along X, wide along Z
+        expect(dz).toBeGreaterThan(dx)
+      }
+    }
+    finally {
+      myHome.dispose()
+      apt.dispose()
+    }
+  })
+
+  it('blocks closed kitchen sliding door and allows passage when open using live door handles', () => {
+    const scene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = scene.home.template.width
+      const h = scene.home.template.height
+      const from = { x: planX(196, w), z: planZ(290, h) }
+      const to = { x: planX(160, w), z: planZ(420, h) }
+
+      const closedColliders = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        devices: scene.devices,
+        doors: scene.doors,
+      })
+      const closedSpace = buildWalkSpace(scene.home, null, { sceneColliders: closedColliders })
+      expect(findWalkPath(closedSpace, from, to)).toBeNull()
+
+      const openDoors = new Map<string, DoorColliderHandle>([
+        ['home-kitchen-door', { getOpenFraction: () => 1 }],
+      ])
+      const openColliders = extractSceneColliders({
+        home: scene.home,
+        furnitureRoot: scene.furnitureRoot,
+        furnitureObjects: scene.furnitureObjects,
+        devices: scene.devices,
+        doors: openDoors,
+      })
+      const openSpace = buildWalkSpace(scene.home, null, { sceneColliders: openColliders })
+      expect(findWalkPath(openSpace, from, to)).not.toBeNull()
+    }
+    finally {
+      scene.dispose()
+    }
+  })
+})
+
+describe('3D game-engine capsule character controller', () => {
+  it('slides cleanly along walls/furniture and never tunnels into tight corners', () => {
+    const home = resolveHomeLayout('cloud-apartment')
+    const space = buildWalkSpace(home)
+    const table = home.furniture.find(f => f.id === 'living-table')!
+    const tableBox = space.colliders.find(c => c.id === table.id)!
+    const start = { x: tableBox.x0 + 0.6, z: tableBox.z1 + RESIDENT_RADIUS + 0.04 }
+    const slid = resolveWalkMove(space, start, -0.4, -0.5)
+    expect(slid.x).toBeLessThan(start.x - 0.3)
+    expect(slid.z).toBeGreaterThanOrEqual(tableBox.z1 + RESIDENT_RADIUS - 0.005)
+
+    // Corner stress test: jam diagonally into room corner repeatedly
+    const cornerBox: ColliderBox3D = {
+      id: 'corner-wall-test',
+      kind: 'furniture',
+      x0: -0.5,
+      x1: 0.5,
+      y0: 0,
+      y1: 1.2,
+      z0: 0.5,
+      z1: 1.5,
+      standable: false,
+    }
+    const testSpace = buildWalkSpace(home, 'living-room', { sceneColliders: [cornerBox] })
+    let pos = { x: 0.5 + RESIDENT_RADIUS + 0.1, z: 0.5 - RESIDENT_RADIUS - 0.1 }
+    for (let i = 0; i < 30; i++) {
+      pos = resolveWalkMove(testSpace, pos, -0.15, 0.15)
+      expect(isWalkable(testSpace, pos.x, pos.z, RESIDENT_RADIUS - 0.005)).toBe(true)
+    }
+  })
+
+  it('supports jumping onto a standable coffee table, falling off edges, step-up, and ceiling clamping', () => {
+    const home = resolveHomeLayout('studio')
+    const table: ColliderBox3D = {
+      id: 'test-table',
+      kind: 'furniture',
+      x0: -0.6,
+      x1: 0.6,
+      y0: 0,
+      y1: 0.42,
+      z0: 1.8,
+      z1: 2.6,
+      standable: true,
+    }
+    const step: ColliderBox3D = {
+      id: 'test-step',
+      kind: 'prop',
+      x0: 1.2,
+      x1: 2.0,
+      y0: 0,
+      y1: 0.08,
+      z0: 1.8,
+      z1: 2.6,
+      standable: true,
+    }
+    const lowCeiling: ColliderBox3D = {
+      id: 'test-ceiling',
+      kind: 'prop',
+      x0: -2.6,
+      x1: -1.4,
+      y0: 1.25,
+      y1: 1.4,
+      z0: 1.8,
+      z1: 2.6,
+      standable: false,
+    }
+    const space = buildWalkSpace(home, null, { sceneColliders: [table, step, lowCeiling] })
+
+    // Jump onto coffee table and land cleanly at y = 0.42
+    let state = { x: 0, y: 0, z: 1.8 - RESIDENT_RADIUS - 0.12, vy: 0, grounded: true }
+    let res = stepCharacter3D(space, state, { dx: 0, dz: 0, dt: 1 / 60, jump: true })
+    state = res.state
+    expect(state.grounded).toBe(false)
+    let landedOnTable = false
+    for (let i = 0; i < 60; i++) {
+      res = stepCharacter3D(space, state, { dx: 0, dz: 0.02, dt: 1 / 60 })
+      state = res.state
+      if (res.landed && state.y > 0.35) {
+        landedOnTable = true
+        break
+      }
+    }
+    expect(landedOnTable).toBe(true)
+    expect(state.y).toBeCloseTo(0.42, 3)
+    expect(state.grounded).toBe(true)
+
+    // Walk off the table edge -> immediately clears grounded on the first step off (P2 #6)
+    let becameAirborne = false
+    let fellToFloor = false
+    for (let i = 0; i < 60; i++) {
+      res = stepCharacter3D(space, state, { dx: 0, dz: -0.04, dt: 1 / 60 })
+      state = res.state
+      if (!state.grounded)
+        becameAirborne = true
+      if (res.landed && state.y === 0) {
+        fellToFloor = true
+        break
+      }
+    }
+    expect(becameAirborne).toBe(true)
+    expect(fellToFloor).toBe(true)
+    expect(state.y).toBe(0)
+    expect(state.grounded).toBe(true)
+
+    // Jump next to a 0.60m platform (higher than peak jump ~0.51m): must never snap/land while ascending (P2 #8)
+    const highPlatform: ColliderBox3D = {
+      id: 'test-high-platform',
+      kind: 'furniture',
+      x0: 3.0,
+      x1: 4.0,
+      y0: 0,
+      y1: 0.6,
+      z0: 1.8,
+      z1: 2.6,
+      standable: true,
+    }
+    const highSpace = buildWalkSpace(home, null, { sceneColliders: [highPlatform] })
+    let jumpState = { x: 3.0 - RESIDENT_RADIUS - 0.05, y: 0, z: 2.2, vy: 0, grounded: true }
+    let jumpRes = stepCharacter3D(highSpace, jumpState, { dx: 0.04, dz: 0, dt: 1 / 60, jump: true })
+    jumpState = jumpRes.state
+    for (let i = 0; i < 40; i++) {
+      jumpRes = stepCharacter3D(highSpace, jumpState, { dx: 0.04, dz: 0, dt: 1 / 60 })
+      jumpState = jumpRes.state
+      if (jumpRes.landed)
+        expect(jumpState.y).toBeLessThan(0.55)
+    }
+
+    // Stationary resident overlapped by a newly closed static door is pushed out with dx=0, dz=0 (P2 #7)
+    const doorBox: ColliderBox3D = {
+      id: 'test-closed-door',
+      kind: 'door',
+      x0: -0.2,
+      x1: 0.2,
+      y0: 0,
+      y1: 2.1,
+      z0: 2.15,
+      z1: 2.25,
+      standable: false,
+    }
+    const doorSpace = buildWalkSpace(home, null, { sceneColliders: [doorBox] })
+    const stuckRes = stepCharacter3D(doorSpace, { x: 0, y: 0, z: 2.2, vy: 0, grounded: true }, { dx: 0, dz: 0, dt: 1 / 60 })
+    expect(isWalkable(doorSpace, stuckRes.state.x, stuckRes.state.z, RESIDENT_RADIUS - 0.005)).toBe(true)
+
+    // Auto step-up over 8cm platform (<= STEP_HEIGHT)
+    expect(step.y1).toBeLessThanOrEqual(STEP_HEIGHT)
+    let stepState = { x: 1.2 - RESIDENT_RADIUS - 0.04, y: 0, z: 2.2, vy: 0, grounded: true }
+    for (let i = 0; i < 15; i++) {
+      stepState = stepCharacter3D(space, stepState, { dx: 0.04, dz: 0, dt: 1 / 60 }).state
+    }
+    expect(stepState.x).toBeGreaterThan(1.2)
+    expect(findSupportHeight(space, stepState.x, stepState.z, stepState.y)).toBeCloseTo(0.08, 3)
+
+    // Ceiling bonk clamping
+    let ceilState = { x: -2.0, y: 0, z: 2.2, vy: 0, grounded: true }
+    expect(findCeilingHeight(space, ceilState.x, ceilState.z, ceilState.y)).toBeCloseTo(1.25, 3)
+    let bonked = false
+    ceilState = stepCharacter3D(space, ceilState, { dx: 0, dz: 0, dt: 1 / 60, jump: true }).state
+    for (let i = 0; i < 30; i++) {
+      const stepRes = stepCharacter3D(space, ceilState, { dx: 0, dz: 0, dt: 1 / 60 })
+      ceilState = stepRes.state
+      if (stepRes.hitCeiling)
+        bonked = true
+      expect(ceilState.y + RESIDENT_HEIGHT).toBeLessThanOrEqual(1.25 + 1e-4)
+    }
+    expect(bonked).toBe(true)
+  })
+
+  it('nudges a standing resident aside when a moving robot vacuum collider enters', () => {
+    const home = resolveHomeLayout('studio')
+    const space = buildWalkSpace(home, null, { sceneColliders: [] })
+    const start = { x: 0, y: 0, z: 2.2, vy: 0, grounded: true }
+    const robot = buildRobotDynamicCollider(0.15, 2.2, true)!
+    space.dynamicColliders = [robot]
+    const res = stepCharacter3D(space, start, { dx: 0, dz: 0, dt: 1 / 60 })
+    expect(res.state.x).toBeLessThanOrEqual(robot.x0 - RESIDENT_RADIUS + 1e-4)
+  })
+
+  it('prevents airborne tunneling, validates recovery against obstacles, checks step-up headroom, selects same-side elevated exits, and matches jump peaks across frame rates', () => {
+    const home = resolveHomeLayout('cloud-apartment')
+
+    // 1. Airborne sprint-jump must not tunnel through a 0.60m tall, 0.26m deep obstacle (R2 P1)
+    const wallTable: ColliderBox3D = {
+      id: 'tall-thin',
+      kind: 'furniture',
+      x0: -4.5,
+      x1: -3.5,
+      y0: 0,
+      y1: 0.6,
+      z0: 2.0,
+      z1: 2.26,
+      standable: true,
+    }
+    const tunnelSpace = buildWalkSpace(home, 'living-room', { sceneColliders: [wallTable] })
+    let s = { x: -4.0, y: 0, z: 2.0 - RESIDENT_RADIUS - 0.05, vy: 0, grounded: true }
+    s = stepCharacter3D(tunnelSpace, s, { dx: 0, dz: 0.06, dt: 1 / 60, jump: true }).state
+    for (let i = 0; i < 45; i++) {
+      s = stepCharacter3D(tunnelSpace, s, { dx: 0, dz: 0.06, dt: 1 / 60 }).state
+    }
+    expect(s.z).toBeLessThan(2.0)
+
+    // 2. Stationary recovery must never push resident into a neighbouring collider (R2 P2)
+    const tree: ColliderBox3D = {
+      id: 'nearby-tree',
+      kind: 'device',
+      x0: -4.65,
+      x1: -4.1,
+      y0: 0,
+      y1: 1.5,
+      z0: 1.8,
+      z1: 2.6,
+      standable: false,
+    }
+    const recSpace = buildWalkSpace(home, 'living-room', { sceneColliders: [tree] })
+    recSpace.dynamicColliders = [buildRobotDynamicCollider(-3.95, 2.2, true)!]
+    const recovered = stepCharacter3D(recSpace, { x: -4.02, y: 0, z: 2.2, vy: 0, grounded: true }, { dx: 0, dz: 0, dt: 1 / 60 }).state
+    expect(isWalkable(recSpace, recovered.x, recovered.z, RESIDENT_RADIUS - 0.005)).toBe(true)
+
+    // 3. Grounded step-up must reject moving under a low overhang when headroom is insufficient (R2 P2)
+    const step: ColliderBox3D = { id: 'low-step', kind: 'prop', x0: -4.4, x1: -3.6, y0: 0, y1: 0.08, z0: 2.0, z1: 2.6, standable: true }
+    const overhang: ColliderBox3D = { id: 'low-overhang', kind: 'prop', x0: -4.4, x1: -3.6, y0: 1.1, y1: 1.4, z0: 2.0, z1: 2.6, standable: false }
+    const headSpace = buildWalkSpace(home, 'living-room', { sceneColliders: [step, overhang] })
+    let hs = { x: -4.0, y: 0, z: 2.0 - RESIDENT_RADIUS - 0.02, vy: 0, grounded: true }
+    for (let i = 0; i < 10; i++) {
+      hs = stepCharacter3D(headSpace, hs, { dx: 0, dz: 0.04, dt: 1 / 60 }).state
+      expect(hs.y + RESIDENT_HEIGHT).toBeLessThanOrEqual(1.1 + 1e-4)
+    }
+
+    // 4. Elevated pathfinding beside cloud-apartment partition wall picks exit on the same side (R2 P2)
+    const sideTable: ColliderBox3D = { id: 'side-table', kind: 'furniture', x0: -2.6, x1: -1.86, y0: 0, y1: 0.42, z0: 0.7, z1: 1.5, standable: true }
+    const partSpace = buildWalkSpace(home, null, { sceneColliders: [sideTable] })
+    const exitPath = findWalkPath(partSpace, { x: -2.2, z: 1.1 }, { x: -3.0, z: 2.0 }, 0.42)
+    expect(exitPath).not.toBeNull()
+    expect(exitPath![0]!.x).toBeLessThan(-1.8)
+
+    // 5. Frame-rate-independent vertical jump peak: lands on 0.52m platform at both 60 FPS and 144 FPS (R2 P2)
+    const studioHome = resolveHomeLayout('studio')
+    const sofa: ColliderBox3D = { id: 'studio-sofa-test', kind: 'furniture', x0: -0.5, x1: 0.5, y0: 0, y1: 0.52, z0: 2.0, z1: 2.8, standable: true }
+    const fpsSpace = buildWalkSpace(studioHome, null, { sceneColliders: [sofa] })
+    const simulatePeak = (fps: number) => {
+      const dt = 1 / fps
+      let st = { x: 0, y: 0, z: 2.0 - RESIDENT_RADIUS - 0.1, vy: 0, grounded: true }
+      let peak = 0
+      st = stepCharacter3D(fpsSpace, st, { dx: 0, dz: 0, dt, jump: true }).state
+      for (let i = 0; i < fps; i++) {
+        st = stepCharacter3D(fpsSpace, st, { dx: 0, dz: 0, dt }).state
+        if (st.y > peak)
+          peak = st.y
+      }
+      return peak
+    }
+    const peak60 = simulatePeak(60)
+    const peak144 = simulatePeak(144)
+    expect(peak60).toBeGreaterThan(0.52)
+    expect(peak144).toBeGreaterThan(0.52)
+    expect(Math.abs(peak60 - peak144)).toBeLessThan(0.01)
+  })
+
+  it('handles connected master bedroom spawn, elevated wall exits, large grid speed, active-input recovery, dynamic vacuum detours, quilt fold refresh, step-up headroom pathing, and fitted door width defaults', () => {
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const myColliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: myColliders, placements: myScene.placements })
+
+      // 1. Master bedroom connected spawn reaches main aisle (730, 350) (R3 P1)
+      const preferredIsolated = { x: planX(799, w), z: planZ(540, h) }
+      const spawn = findBestRoomSpawn(mySpace, preferredIsolated, 'home-bedroom-a')
+      expect(spawn).not.toBeNull()
+      const aislePath = findWalkPath(mySpace, spawn!, { x: planX(730, w), z: planZ(350, h) })
+      expect(aislePath).not.toBeNull()
+
+      // 2. Elevated start beside partition never bypasses elevated exit check (R3 P2)
+      const aptHome = resolveHomeLayout('cloud-apartment')
+      const sideTable: ColliderBox3D = { id: 'side-table', kind: 'furniture', x0: -2.6, x1: -1.86, y0: 0, y1: 0.42, z0: 0.7, z1: 1.5, standable: true }
+      const partSpace = buildWalkSpace(aptHome, null, { sceneColliders: [sideTable] })
+      const acrossPath = findWalkPath(partSpace, { x: -2.05, z: 1.1 }, { x: -1.2, z: 1.1 }, 0.42)
+      expect(acrossPath).not.toBeNull()
+      expect(acrossPath![0]!.x).toBeLessThan(-1.8)
+
+      // 3. Large 30x30m layout with 49 obstacles builds path quickly via rasterized grid (R3 P2)
+      const bigObstacles: ColliderBox3D[] = []
+      for (let ix = 0; ix < 7; ix++) {
+        for (let iz = 0; iz < 7; iz++) {
+          const cx = -12 + ix * 4
+          const cz = -12 + iz * 4
+          bigObstacles.push({
+            id: `sofa-${ix}-${iz}`,
+            kind: 'furniture',
+            x0: cx - 1,
+            x1: cx + 1,
+            y0: 0,
+            y1: 0.8,
+            z0: cz - 0.45,
+            z1: cz + 0.45,
+            standable: true,
+          })
+        }
+      }
+      const bigSpace = {
+        ...partSpace,
+        plan: false,
+        bounds: { x0: -15, x1: 15, z0: -15, z1: 15 },
+        roomPolygons: [[{ x: -15, y: -15 }, { x: 15, y: -15 }, { x: 15, y: 15 }, { x: -15, y: 15 }]],
+        colliders: bigObstacles,
+        dynamicColliders: [],
+        wallBoxes: [],
+        obstacles: [],
+        walls: [],
+        grid: null,
+      }
+      const t0 = performance.now()
+      const bigPath = findWalkPath(bigSpace, { x: -14, z: -14 }, { x: 14, z: 14 })
+      const elapsedMs = performance.now() - t0
+      expect(bigPath).not.toBeNull()
+      expect(elapsedMs).toBeLessThan(250)
+
+      // 4. Overlap recovery runs even while movement input is held (R3 P2)
+      mySpace.dynamicColliders = [buildRobotDynamicCollider(planX(576, w), planZ(220, h), true)!]
+      const heldRes = stepCharacter3D(
+        mySpace,
+        { x: planX(584, w), y: 0, z: planZ(183, h), vy: 0, grounded: true },
+        { dx: 0, dz: 0.02, dt: 1 / 60 },
+      )
+      expect(isWalkable(mySpace, heldRes.state.x, heldRes.state.z, RESIDENT_RADIUS - 0.005)).toBe(true)
+
+      // 5. Cleaning vacuum detour via includeDynamic=true (R3 P2)
+      const vacX = planX(440, w)
+      const vacZ = planZ(220, h)
+      mySpace.dynamicColliders = [buildRobotDynamicCollider(vacX, vacZ, true)!]
+      const detour = findWalkPath(mySpace, { x: planX(355, w), z: vacZ }, { x: planX(555, w), z: vacZ }, 0, true)
+      expect(detour).not.toBeNull()
+      expect(detour!.some(wp => Math.abs(wp.z - vacZ) > 0.25)).toBe(true)
+
+      // 6. Folding master bed quilt updates extracted bed colliders (R3 P2)
+      const drapedBed = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        doors: myScene.doors,
+      }).filter(c => c.id === 'home-bedroom-a-bed')
+      const drapedArea = drapedBed.reduce((sum, b) => sum + (b.x1 - b.x0) * (b.z1 - b.z0), 0)
+      myScene.mockView.masterDuvetSim?.setFoldTarget(1, true)
+      myScene.mockView.masterDuvetSim?.step({ dt: 1 / 60, smartBedFraction: 0, tuckAmount: 0, residentBody: null, reducedMotion: true })
+      const foldedBed = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        doors: myScene.doors,
+      }).filter(c => c.id === 'home-bedroom-a-bed')
+      const foldedArea = foldedBed.reduce((sum, b) => sum + (b.x1 - b.x0) * (b.z1 - b.z0), 0)
+      expect(foldedBed.length).toBeGreaterThan(0)
+      expect(foldedArea).not.toBeCloseTo(drapedArea, 2)
+
+      // 7. Floor pathfinding detours around low step + low overhang headroom trap (R3 P2)
+      const stepTrap: ColliderBox3D = { id: 'step-trap', kind: 'prop', x0: -4.4, x1: -3.6, y0: 0, y1: 0.08, z0: 2.0, z1: 2.6, standable: true }
+      const overhangTrap: ColliderBox3D = { id: 'overhang-trap', kind: 'prop', x0: -4.4, x1: -3.6, y0: 1.1, y1: 1.4, z0: 2.0, z1: 2.6, standable: false }
+      const trapSpace = buildWalkSpace(aptHome, 'living-room', { sceneColliders: [stepTrap, overhangTrap] })
+      expect(isWalkable(trapSpace, -4.0, 2.3)).toBe(false)
+      const trapPath = findWalkPath(trapSpace, { x: -4.0, z: 1.6 }, { x: -4.0, z: 3.0 })
+      expect(trapPath).not.toBeNull()
+      expect(trapPath!.length).toBeGreaterThan(1)
+      expect(trapPath!.some(wp => Math.abs(wp.x + 4.0) > 0.35)).toBe(true)
+
+      // 8. Fitted sliding door without explicit width uses 0.6m default matching renderer (R3 P3)
+      const customHome = {
+        ...myScene.home,
+        furniture: [
+          { id: 'custom-fitted-door', kind: 'sliding-door' as const, variant: 'fitted' as const, roomId: 'home-kitchen', x: 0, z: 0 },
+        ],
+      }
+      const doorColliders = extractSceneColliders({
+        home: customHome,
+        doors: new Map([['custom-fitted-door', { getOpenFraction: () => 0 }]]),
+      })
+      expect(doorColliders).toHaveLength(1)
+      expect(doorColliders[0]!.x1 - doorColliders[0]!.x0).toBeCloseTo(0.6, 5)
+    }
+    finally {
+      myScene.dispose()
+    }
+  })
+})
