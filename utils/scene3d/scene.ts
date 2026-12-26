@@ -11,7 +11,7 @@ import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/cons
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
 import type { Activity, loadResident, standingSpot } from './resident'
-import { buildRobotDynamicCollider, DOOR_OPEN_THRESHOLD, extractSceneColliders } from './colliders'
+import { buildRobotDynamicCollider, DOOR_OPEN_THRESHOLD, extractSceneColliders, extractSingleFurnitureColliders } from './colliders'
 import {
   buildWalkSpace,
   computeSeatPose,
@@ -414,7 +414,8 @@ export class HomeScene3D {
   private walkAir = 0
   private walkLand = 0
   private walkInteract = 0
-  private lastDoorColliderKey = ''
+  private lastBaseColliderKey = ''
+  private lastBedColliderKey = ''
   private lastDuvetSettledVersion = 0
   private walkPosture: 'stand' | 'sit' | 'lie' = 'stand'
   private walkSeatY = 0
@@ -1771,12 +1772,9 @@ export class HomeScene3D {
       this.walkSpace = null
   }
 
-  private doorColliderKey(): string {
+  private baseColliderKey(): string {
     const states: string[] = [
       `office:${this.officeDoorsOpen ? 1 : 0}`,
-      `bed:${Math.round(this.smartBedFraction * 20)}`,
-      `quilt:${this.quiltFolded ? 1 : 0}`,
-      `duvet:${this.masterDuvetSim?.settledVersion ?? 0}`,
     ]
     const ordinaryIds = [...this.duvetTuckAmounts.keys()]
       .filter(id => !(id === SMART_BED_SPEC.bedId && this.masterDuvetSim?.ownsMesh))
@@ -1790,6 +1788,10 @@ export class HomeScene3D {
       states.push(`${id}:${open ? 1 : 0}`)
     }
     return states.join('|')
+  }
+
+  private bedColliderKey(): string {
+    return `bed:${Math.round(this.smartBedFraction * 20)}|quilt:${this.quiltFolded ? 1 : 0}|duvet:${this.masterDuvetSim?.settledVersion ?? 0}`
   }
 
   private syncDynamicColliders(space: WalkSpace) {
@@ -1808,12 +1810,13 @@ export class HomeScene3D {
     if (!this.home)
       return null
     const restrictRoomId = this.roomView ? this.focusRoomId : null
-    const doorKey = this.doorColliderKey()
+    const baseKey = this.baseColliderKey()
+    const bedKey = this.bedColliderKey()
     if (
       !this.walkSpace
       || this.walkSpace.home !== this.home
       || this.walkSpace.restrictRoomId !== restrictRoomId
-      || doorKey !== this.lastDoorColliderKey
+      || baseKey !== this.lastBaseColliderKey
     ) {
       const sceneColliders = extractSceneColliders({
         home: this.home,
@@ -1830,7 +1833,24 @@ export class HomeScene3D {
         placements: this.placements,
         robotCleaning: this.robot.cleaning,
       })
-      this.lastDoorColliderKey = doorKey
+      this.lastBaseColliderKey = baseKey
+      this.lastBedColliderKey = bedKey
+    }
+    else if (bedKey !== this.lastBedColliderKey) {
+      const bedSpec = this.home.furniture.find(item => item.id === SMART_BED_SPEC.bedId)
+      const bedObj = bedSpec ? this.furnitureObjects.get(bedSpec.id) : undefined
+      if (bedSpec && bedObj && (!restrictRoomId || bedSpec.roomId === restrictRoomId)) {
+        const nextBed = extractSingleFurnitureColliders(bedSpec, bedObj)
+        const updated = this.walkSpace.colliders
+          .filter(c => c.id !== SMART_BED_SPEC.bedId)
+          .concat(nextBed)
+        this.walkSpace = buildWalkSpace(this.home, restrictRoomId, {
+          sceneColliders: updated,
+          placements: this.placements,
+          robotCleaning: this.robot.cleaning,
+        })
+      }
+      this.lastBedColliderKey = bedKey
     }
     return this.walkSpace
   }
@@ -2193,10 +2213,6 @@ export class HomeScene3D {
       this.notifyInteractable(null)
       return false
     }
-    const space = this.ensureWalkSpace()
-    if (!space)
-      return false
-
     const inputMag = Math.hypot(this.walkInput.x, this.walkInput.y)
     if (this.walkPosture !== 'stand') {
       if (inputMag > 0.01 || this.walkPath.length > 0)
@@ -2206,6 +2222,9 @@ export class HomeScene3D {
         return false
       }
     }
+    const space = this.ensureWalkSpace()
+    if (!space)
+      return false
 
     let dirX = 0
     let dirZ = 0
@@ -2918,8 +2937,12 @@ export class HomeScene3D {
     busy = this.stepWalk(dt, time) || busy
     for (const door of this.doors.values())
       busy = door.step(dt, this.options.reducedMotion) || busy
-    if (this.walkSpace && this.doorColliderKey() !== this.lastDoorColliderKey) {
+    if (this.walkSpace && this.baseColliderKey() !== this.lastBaseColliderKey) {
       this.walkSpace = null
+      busy = true
+    }
+    else if (this.walkSpace && this.walkPosture === 'stand' && this.bedColliderKey() !== this.lastBedColliderKey) {
+      this.lastBedColliderKey = ''
       busy = true
     }
     if (Math.abs(this.smartBedFraction - this.smartBedTarget) > 0.002) {
@@ -2929,8 +2952,8 @@ export class HomeScene3D {
       if (Math.abs(this.smartBedFraction - this.smartBedTarget) <= 0.002)
         this.smartBedFraction = this.smartBedTarget
       this.setSmartBedFraction?.(this.smartBedFraction)
-      if (this.smartBedFraction === this.smartBedTarget && this.walkSpace)
-        this.walkSpace = null
+      if (this.smartBedFraction === this.smartBedTarget)
+        this.lastBedColliderKey = ''
       busy = busy || this.smartBedFraction !== this.smartBedTarget
     }
     const masterBedObj = this.furnitureObjects.get(SMART_BED_SPEC.bedId)
@@ -2970,8 +2993,7 @@ export class HomeScene3D {
           const settledVersion = this.masterDuvetSim.settledVersion
           if (settledVersion !== this.lastDuvetSettledVersion) {
             this.lastDuvetSettledVersion = settledVersion
-            if (this.walkSpace)
-              this.walkSpace = null
+            this.lastBedColliderKey = ''
           }
           busy = busy || duvetBusy
         }

@@ -15,6 +15,7 @@ import {
   type DeviceColliderEntry,
   type DoorColliderHandle,
   extractSceneColliders,
+  extractSingleFurnitureColliders,
 } from '~/utils/scene3d/colliders'
 import {
   buildWalkSpace,
@@ -23,6 +24,7 @@ import {
   findSupportHeight,
   findWalkPath,
   isWalkable,
+  JOG_SPEED,
   recoverValidPosition,
   RESIDENT_HEIGHT,
   RESIDENT_RADIUS,
@@ -132,6 +134,7 @@ function buildMockSceneForTemplate(templateId: import('~/types').HomeTemplateId)
     officeDoorsOpen: false,
     setOfficeDoors: undefined as ((fraction: number) => void) | undefined,
     masterDuvetSim: undefined as { readonly asleep: boolean, readonly settledVersion: number, setFoldTarget: (target: number, immediate?: boolean) => void, step: (args: { dt: number, smartBedFraction: number, tuckAmount: number, residentBody: null, reducedMotion: boolean }) => boolean } | undefined,
+    setSmartBedFraction: undefined as ((fraction: number) => void) | undefined,
     renderer: { extensions: { has: () => false } },
     nearestPlanWall: () => undefined,
   }
@@ -1377,6 +1380,95 @@ describe('3D game-engine capsule character controller', () => {
       const spawn = findBestRoomSpawn(cleaningSpace, vacPos, 'home-living')
       expect(spawn).not.toBeNull()
       expect(isWalkable(cleaningSpace, spawn!.x, spawn!.z, RESIDENT_RADIUS, 0, true, true)).toBe(true)
+    }
+    finally {
+      myScene.dispose()
+    }
+  })
+
+  it('passes Round 8 regressions (no midair freeze, isolated cylinder exit, bounded elevated latency, incremental bed refresh)', () => {
+    // 2. Isolated standable cylinder exit in studio succeeds and replays cleanly (R8 P2)
+    const studioHome = resolveHomeLayout('studio')
+    const cyl: ColliderBox3D = { id: 'cyl', kind: 'prop', x0: -0.4, x1: 0.4, y0: 0, y1: 0.42, z0: 1.6, z1: 2.4, shape: 'cylinder', standable: true }
+    const cylSpace = buildWalkSpace(studioHome, null, { sceneColliders: [cyl] })
+    const cylPath = findWalkPath(cylSpace, { x: 0, z: 2.0 }, { x: 1.6, z: 2.0 }, 0.42)
+    expect(cylPath).not.toBeNull()
+    let cylState = { x: 0, y: 0.42, z: 2.0, vy: 0, grounded: true }
+    const cylRoute = [...cylPath!]
+    const dt = 1 / 60
+    for (let i = 0; i < 360 && cylRoute.length > 0; i++) {
+      const wp = cylRoute[0]!
+      const dx = wp.x - cylState.x
+      const dz = wp.z - cylState.z
+      const dist = Math.hypot(dx, dz)
+      if (dist < 0.08) {
+        if (cylRoute.length > 1 && !cylState.grounded && cylState.y > 0.02) {
+          cylState = stepCharacter3D(cylSpace, cylState, { dx: 0, dz: 0, dt }).state
+          continue
+        }
+        cylRoute.shift()
+        continue
+      }
+      const stepLen = Math.min(dist, WALK_SPEED * dt)
+      cylState = stepCharacter3D(cylSpace, cylState, { dx: (dx / dist) * stepLen, dz: (dz / dist) * stepLen, dt }).state
+    }
+    expect(Math.hypot(cylState.x - 1.6, cylState.z - 2.0)).toBeLessThan(0.2)
+
+    // 1, 3, 4. my-home bedroom B sprint-jump, bounded elevated path latency, and incremental smart-bed extraction
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+
+      // 1. Sprint-jump east from bedroom B bed (950, 160), release after 0.45s -> never freezes midair (R8 P1)
+      const bedStart = { x: planX(950, w), z: planZ(160, h) }
+      const bedY = findSupportHeight(mySpace, bedStart.x, bedStart.z, 0, 1.0)
+      let airState = { x: bedStart.x, y: bedY, z: bedStart.z, vy: 0, grounded: true }
+      for (let i = 0; i < 27; i++) {
+        airState = stepCharacter3D(mySpace, airState, { dx: JOG_SPEED * dt, dz: 0, dt, jump: i === 0 }).state
+      }
+      for (let i = 0; i < 120; i++) {
+        airState = stepCharacter3D(mySpace, airState, { dx: 0, dz: 0, dt }).state
+      }
+      expect(airState.grounded).toBe(true)
+      expect(isWalkable(mySpace, airState.x, airState.z, RESIDENT_RADIUS - 0.004, airState.y, true, true)).toBe(true)
+
+      // 3. Elevated pathfinding latency from bedroom B bed (950, 160) -> (440, 220) is bounded (R8 P2)
+      const t0 = performance.now()
+      const fastPath = findWalkPath(mySpace, bedStart, { x: planX(440, w), z: planZ(220, h) }, bedY)
+      const elapsedMs = performance.now() - t0
+      expect(fastPath).not.toBeNull()
+      expect(elapsedMs).toBeLessThan(200)
+
+      // 4. Incremental single-bed extraction matches full extraction and runs fast across 20 tilt steps (R8 P2)
+      const bedSpec = myScene.home.furniture.find(f => f.id === 'home-bedroom-a-bed')!
+      const bedObj = myScene.furnitureObjects.get(bedSpec.id)!
+      const tBed0 = performance.now()
+      for (let i = 1; i <= 20; i++) {
+        const f = i / 20
+        myScene.mockView.setSmartBedFraction?.(f)
+        myScene.mockView.masterDuvetSim?.step({ dt, smartBedFraction: f, tuckAmount: 0, residentBody: null, reducedMotion: false })
+        extractSingleFurnitureColliders(bedSpec, bedObj)
+      }
+      const bedElapsed = performance.now() - tBed0
+      expect(bedElapsed).toBeLessThan(150)
+      const singleFinal = extractSingleFurnitureColliders(bedSpec, bedObj)
+      const fullFinal = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      }).filter(c => c.id === bedSpec.id)
+      expect(singleFinal).toEqual(fullFinal)
     }
     finally {
       myScene.dispose()

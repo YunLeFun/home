@@ -878,24 +878,22 @@ function recoverToNearbySupport(
   space: WalkSpace,
   x: number,
   z: number,
-  refY: number,
+  prevY: number,
   includeDynamic: boolean,
 ): { x: number, z: number, y: number } | null {
-  const step = 0.06
+  const step = 0.08
   const angles = 24
-  for (let r = step; r <= 0.5 + 1e-6; r += step) {
+  for (let r = step; r <= 1.5 + 1e-6; r += step) {
     let best: { x: number, z: number, y: number } | null = null
     let bestDist = Infinity
     for (let i = 0; i < angles; i++) {
       const a = (i / angles) * Math.PI * 2
       const cx = x + Math.cos(a) * r
       const cz = z + Math.sin(a) * r
-      const sy = findSupportHeight(space, cx, cz, refY, 0.05, includeDynamic)
-      if (sy <= 0.02)
-        continue
+      const sy = findSupportHeight(space, cx, cz, prevY, 0.05, includeDynamic)
       if (!isWalkable(space, cx, cz, RESIDENT_RADIUS - WALKABLE_EPSILON, sy, includeDynamic, true))
         continue
-      if (!canTransitionWithoutWallCrossing(space, x, z, cx, cz, sy, true, includeDynamic))
+      if (!canTransitionWithoutWallCrossing(space, x, z, cx, cz, prevY, false, includeDynamic))
         continue
       const d = Math.hypot(cx - x, cz - z)
       if (d < bestDist) {
@@ -1067,13 +1065,19 @@ export function stepCharacter3D(
         vy = 0
         grounded = true
       }
-      else if (isWalkable(space, state.x, state.z, RESIDENT_RADIUS - WALKABLE_EPSILON, state.y, includeDynamic, state.grounded)) {
-        return {
-          state: { ...state, vy: Math.max(0, state.vy) },
-          moved: 0,
-          landed: false,
-          hitCeiling,
+      else {
+        const floorSpawn = findBestRoomSpawn(space, { x, z }, null)
+        if (floorSpawn) {
+          x = floorSpawn.x
+          z = floorSpawn.z
         }
+        else {
+          x = state.x
+          z = state.z
+        }
+        y = 0
+        vy = 0
+        grounded = true
       }
     }
   }
@@ -1140,6 +1144,28 @@ interface ElevatedExit {
   point: WalkPoint
   dist: number
   prefix: WalkPoint[]
+  rayDir: { dx: number, dz: number }
+}
+
+function buildLocalWalkSpace(space: WalkSpace, center: WalkPoint, radius: number): WalkSpace {
+  const x0 = center.x - radius
+  const x1 = center.x + radius
+  const z0 = center.z - radius
+  const z1 = center.z + radius
+  const colliders = space.colliders.filter(c => c.x1 >= x0 && c.x0 <= x1 && c.z1 >= z0 && c.z0 <= z1)
+  const dynamicColliders = space.dynamicColliders.filter(c => c.x1 >= x0 && c.x0 <= x1 && c.z1 >= z0 && c.z0 <= z1)
+  const wallBoxes = space.wallBoxes.filter((w) => {
+    const hx = Math.abs(w.tx) * w.halfLen + Math.abs(w.tz) * w.halfThick
+    const hz = Math.abs(w.tz) * w.halfLen + Math.abs(w.tx) * w.halfThick
+    return w.cx + hx >= x0 && w.cx - hx <= x1 && w.cz + hz >= z0 && w.cz - hz <= z1
+  })
+  return {
+    ...space,
+    colliders,
+    dynamicColliders,
+    wallBoxes,
+    grid: null,
+  }
 }
 
 function buildExitPrefix(from: WalkPoint, trail: WalkPoint[], exit: WalkPoint): WalkPoint[] {
@@ -1203,14 +1229,14 @@ function validateElevatedExitPrefix(
 }
 
 function collectElevatedExits(
-  space: WalkSpace,
+  localSpace: WalkSpace,
   from: WalkPoint,
   startY: number,
   maxRadius = 2.6,
   includeDynamic = false,
 ): ElevatedExit[] {
   const exits: ElevatedExit[] = []
-  const angles = 32
+  const angles = 24
   const dt = 1 / 30
   const stepDist = WALK_SPEED * dt
   const maxSteps = Math.ceil(maxRadius / stepDist) + 12
@@ -1222,7 +1248,7 @@ function collectElevatedExits(
     let travelled = 0
     const groundedTrail: WalkPoint[] = [{ x: from.x, z: from.z }]
     for (let step = 0; step < maxSteps; step++) {
-      const res = stepCharacter3D(space, sim, {
+      const res = stepCharacter3D(localSpace, sim, {
         dx: dx * stepDist,
         dz: dz * stepDist,
         dt,
@@ -1236,17 +1262,22 @@ function collectElevatedExits(
           groundedTrail.push({ x: sim.x, z: sim.z })
       }
 
-      if (isWalkable(space, sim.x, sim.z, RESIDENT_RADIUS, 0, includeDynamic, true)
-        && (sim.y <= 0.02 || hasVerticalDropClearance(space, sim.x, sim.z, sim.y, 0, includeDynamic))) {
+      if (isWalkable(localSpace, sim.x, sim.z, RESIDENT_RADIUS, 0, includeDynamic, true)
+        && (sim.y <= 0.02 || hasVerticalDropClearance(localSpace, sim.x, sim.z, sim.y, 0, includeDynamic))) {
+        if (!sim.grounded || sim.y > 0.02) {
+          const backX = sim.x - dx * 0.09
+          const backZ = sim.z - dz * 0.09
+          if (findSupportHeight(localSpace, backX, backZ, startY, 0.05, includeDynamic) > 0.02)
+            continue
+        }
         const exit: WalkPoint = { x: sim.x, z: sim.z }
         const prefix = buildExitPrefix(from, groundedTrail, exit)
-        if (validateElevatedExitPrefix(space, from, startY, prefix, includeDynamic)) {
-          exits.push({
-            point: exit,
-            dist: travelled,
-            prefix,
-          })
-        }
+        exits.push({
+          point: exit,
+          dist: travelled,
+          prefix,
+          rayDir: { dx, dz },
+        })
         break
       }
       if (res.moved < 1e-4 && sim.grounded)
@@ -1611,9 +1642,11 @@ export function findWalkPath(
   }
 
   let start: WalkPoint | null = null
+  let localSpace: WalkSpace | null = null
   let elevatedExits: ElevatedExit[] | null = null
   if (isElevatedStart) {
-    elevatedExits = collectElevatedExits(space, from, startY, 2.6, includeDynamic)
+    localSpace = buildLocalWalkSpace(space, from, 3.4)
+    elevatedExits = collectElevatedExits(localSpace, from, startY, 2.6, includeDynamic)
     if (elevatedExits.length === 0)
       return null
   }
@@ -1635,163 +1668,198 @@ export function findWalkPath(
   const { cols, rows, walkable } = grid
   const total = cols * rows
   const goalIdx = gCell.r * cols + gCell.c
-  const gScore = new Float32Array(total).fill(Infinity)
-  const fScore = new Float32Array(total).fill(Infinity)
-  const cameFrom = new Int32Array(total).fill(-1)
-  const closed = new Uint8Array(total)
 
-  // Simple binary min-heap on fScore
-  const heap: number[] = []
-  const heapPush = (idx: number) => {
-    heap.push(idx)
-    let i = heap.length - 1
-    while (i > 0) {
-      const p = (i - 1) >> 1
-      if (fScore[heap[p]!]! <= fScore[heap[i]!]!)
-        break
-      const tmp = heap[p]!
-      heap[p] = heap[i]!
-      heap[i] = tmp
-      i = p
-    }
-  }
-  const heapPop = () => {
-    const top = heap[0]!
-    const last = heap.pop()!
-    if (heap.length > 0) {
-      heap[0] = last
-      let i = 0
-      while (true) {
-        const l = i * 2 + 1
-        const r = l + 1
-        let smallest = i
-        if (l < heap.length && fScore[heap[l]!]! < fScore[heap[smallest]!]!)
-          smallest = l
-        if (r < heap.length && fScore[heap[r]!]! < fScore[heap[smallest]!]!)
-          smallest = r
-        if (smallest === i)
+  const runSearch = (candidates: ElevatedExit[] | null): { smoothed: WalkPoint[], chosenSeed: ElevatedExit | null } | null => {
+    const gScore = new Float32Array(total).fill(Infinity)
+    const fScore = new Float32Array(total).fill(Infinity)
+    const cameFrom = new Int32Array(total).fill(-1)
+    const closed = new Uint8Array(total)
+
+    const heap: number[] = []
+    const heapPush = (idx: number) => {
+      heap.push(idx)
+      let i = heap.length - 1
+      while (i > 0) {
+        const p = (i - 1) >> 1
+        if (fScore[heap[p]!]! <= fScore[heap[i]!]!)
           break
-        const tmp = heap[i]!
-        heap[i] = heap[smallest]!
-        heap[smallest] = tmp
-        i = smallest
+        const tmp = heap[p]!
+        heap[p] = heap[i]!
+        heap[i] = tmp
+        i = p
       }
     }
-    return top
-  }
-
-  const seedExitByIdx = new Map<number, ElevatedExit>()
-  let singleStartIdx = -1
-  if (elevatedExits) {
-    for (const exit of elevatedExits) {
-      const direct = cellFor(grid, exit.point)
-      const directOk = Boolean(walkable[direct.r * cols + direct.c])
-        && (!includeDynamic || !isCellBlockedByDynamic(space, grid, direct.c, direct.r))
-      const eCell = directOk ? direct : nearestWalkableCell(space, grid, exit.point, includeDynamic)
-      if (!eCell)
-        continue
-      const eIdx = eCell.r * cols + eCell.c
-      const seedG = exit.dist / grid.cellSize
-      if (seedG < gScore[eIdx]!) {
-        gScore[eIdx] = seedG
-        fScore[eIdx] = seedG + Math.hypot(gCell.c - eCell.c, gCell.r - eCell.r)
-        cameFrom[eIdx] = -1
-        seedExitByIdx.set(eIdx, exit)
-        heapPush(eIdx)
+    const heapPop = () => {
+      const top = heap[0]!
+      const last = heap.pop()!
+      if (heap.length > 0) {
+        heap[0] = last
+        let i = 0
+        while (true) {
+          const l = i * 2 + 1
+          const r = l + 1
+          let smallest = i
+          if (l < heap.length && fScore[heap[l]!]! < fScore[heap[smallest]!]!)
+            smallest = l
+          if (r < heap.length && fScore[heap[r]!]! < fScore[heap[smallest]!]!)
+            smallest = r
+          if (smallest === i)
+            break
+          const tmp = heap[i]!
+          heap[i] = heap[smallest]!
+          heap[smallest] = tmp
+          i = smallest
+        }
       }
+      return top
     }
-    if (heap.length === 0)
-      return null
-  }
-  else {
-    const sCell = nearestWalkableCell(space, grid, start!, includeDynamic)
-    if (!sCell)
-      return null
-    singleStartIdx = sCell.r * cols + sCell.c
-    gScore[singleStartIdx] = 0
-    fScore[singleStartIdx] = Math.hypot(gCell.c - sCell.c, gCell.r - sCell.r)
-    heapPush(singleStartIdx)
-  }
 
-  let found = false
-  while (heap.length > 0) {
-    const current = heapPop()
-    if (current === goalIdx) {
-      found = true
-      break
-    }
-    if (closed[current])
-      continue
-    closed[current] = 1
-    const cr = Math.floor(current / cols)
-    const cc = current - cr * cols
-    for (const [dc, dr, cost] of NEIGHBORS) {
-      const nc = cc + dc
-      const nr = cr + dr
-      if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
-        continue
-      const nIdx = nr * cols + nc
-      if (closed[nIdx] || !walkable[nIdx] || (includeDynamic && isCellBlockedByDynamic(space, grid, nc, nr)))
-        continue
-      // Prevent diagonal corner clipping
-      if (dc !== 0 && dr !== 0) {
-        if (!walkable[cr * cols + nc] || !walkable[nr * cols + cc])
+    const seedExitByIdx = new Map<number, ElevatedExit>()
+    let singleStartIdx = -1
+    if (candidates) {
+      for (const exit of candidates) {
+        const direct = cellFor(grid, exit.point)
+        const directOk = Boolean(walkable[direct.r * cols + direct.c])
+          && (!includeDynamic || !isCellBlockedByDynamic(space, grid, direct.c, direct.r))
+        const eCell = directOk ? direct : nearestWalkableCell(space, grid, exit.point, includeDynamic)
+        if (!eCell)
           continue
-        if (includeDynamic && (isCellBlockedByDynamic(space, grid, nc, cr) || isCellBlockedByDynamic(space, grid, cc, nr)))
-          continue
+        const eIdx = eCell.r * cols + eCell.c
+        const seedG = exit.dist / grid.cellSize
+        if (seedG < gScore[eIdx]!) {
+          gScore[eIdx] = seedG
+          fScore[eIdx] = seedG + Math.hypot(gCell.c - eCell.c, gCell.r - eCell.r)
+          cameFrom[eIdx] = -1
+          seedExitByIdx.set(eIdx, exit)
+          heapPush(eIdx)
+        }
       }
-      const tentative = gScore[current]! + cost
-      if (tentative < gScore[nIdx]!) {
-        cameFrom[nIdx] = current
-        gScore[nIdx] = tentative
-        fScore[nIdx] = tentative + Math.hypot(gCell.c - nc, gCell.r - nr)
-        heapPush(nIdx)
-      }
+      if (heap.length === 0)
+        return null
     }
-  }
+    else {
+      const sCell = nearestWalkableCell(space, grid, start!, includeDynamic)
+      if (!sCell)
+        return null
+      singleStartIdx = sCell.r * cols + sCell.c
+      gScore[singleStartIdx] = 0
+      fScore[singleStartIdx] = Math.hypot(gCell.c - sCell.c, gCell.r - sCell.r)
+      heapPush(singleStartIdx)
+    }
 
-  if (!found)
-    return null
-
-  let rootIdx = goalIdx
-  const raw: WalkPoint[] = []
-  for (let idx = goalIdx; idx !== -1; idx = cameFrom[idx]!) {
-    rootIdx = idx
-    if (idx === singleStartIdx)
-      break
-    if (elevatedExits && cameFrom[idx] === -1)
-      break
-    const r = Math.floor(idx / cols)
-    const c = idx - r * cols
-    raw.push({ x: grid.x0 + c * grid.cellSize, z: grid.z0 + r * grid.cellSize })
-  }
-  raw.reverse()
-  if (raw.length > 0)
-    raw[raw.length - 1] = goal
-  else
-    raw.push(goal)
-
-  const chosenSeed = elevatedExits ? (seedExitByIdx.get(rootIdx) ?? null) : null
-  const anchorStart = chosenSeed?.point ?? start!
-
-  // Greedy line-of-sight string-pulling
-  const smoothed: WalkPoint[] = []
-  let anchor: WalkPoint = anchorStart
-  let i = 0
-  while (i < raw.length) {
-    let farthest = i
-    for (let j = raw.length - 1; j > i; j--) {
-      if (hasLineOfSight(space, anchor, raw[j]!, includeDynamic)) {
-        farthest = j
+    let found = false
+    while (heap.length > 0) {
+      const current = heapPop()
+      if (current === goalIdx) {
+        found = true
         break
       }
+      if (closed[current])
+        continue
+      closed[current] = 1
+      const cr = Math.floor(current / cols)
+      const cc = current - cr * cols
+      for (const [dc, dr, cost] of NEIGHBORS) {
+        const nc = cc + dc
+        const nr = cr + dr
+        if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
+          continue
+        const nIdx = nr * cols + nc
+        if (closed[nIdx] || !walkable[nIdx] || (includeDynamic && isCellBlockedByDynamic(space, grid, nc, nr)))
+          continue
+        // Prevent diagonal corner clipping
+        if (dc !== 0 && dr !== 0) {
+          if (!walkable[cr * cols + nc] || !walkable[nr * cols + cc])
+            continue
+          if (includeDynamic && (isCellBlockedByDynamic(space, grid, nc, cr) || isCellBlockedByDynamic(space, grid, cc, nr)))
+            continue
+        }
+        const tentative = gScore[current]! + cost
+        if (tentative < gScore[nIdx]!) {
+          cameFrom[nIdx] = current
+          gScore[nIdx] = tentative
+          fScore[nIdx] = tentative + Math.hypot(gCell.c - nc, gCell.r - nr)
+          heapPush(nIdx)
+        }
+      }
     }
-    const next = raw[farthest]!
-    smoothed.push(next)
-    anchor = next
-    i = farthest + 1
+
+    if (!found)
+      return null
+
+    let rootIdx = goalIdx
+    const raw: WalkPoint[] = []
+    for (let idx = goalIdx; idx !== -1; idx = cameFrom[idx]!) {
+      rootIdx = idx
+      if (idx === singleStartIdx)
+        break
+      if (candidates && cameFrom[idx] === -1)
+        break
+      const r = Math.floor(idx / cols)
+      const c = idx - r * cols
+      raw.push({ x: grid.x0 + c * grid.cellSize, z: grid.z0 + r * grid.cellSize })
+    }
+    raw.reverse()
+    if (raw.length > 0)
+      raw[raw.length - 1] = goal
+    else
+      raw.push(goal)
+
+    const chosenSeed = candidates ? (seedExitByIdx.get(rootIdx) ?? null) : null
+    const anchorStart = chosenSeed?.point ?? start!
+
+    // Greedy line-of-sight string-pulling
+    const smoothed: WalkPoint[] = []
+    let anchor: WalkPoint = anchorStart
+    let i = 0
+    while (i < raw.length) {
+      let farthest = i
+      for (let j = raw.length - 1; j > i; j--) {
+        if (hasLineOfSight(space, anchor, raw[j]!, includeDynamic)) {
+          farthest = j
+          break
+        }
+      }
+      const next = raw[farthest]!
+      smoothed.push(next)
+      anchor = next
+      i = farthest + 1
+    }
+    return { smoothed, chosenSeed }
   }
-  return finishWithExit(smoothed, chosenSeed?.prefix ?? null)
+
+  if (!elevatedExits || !localSpace) {
+    const result = runSearch(null)
+    return result ? result.smoothed : null
+  }
+
+  // Lazily validate only the winning exit prefix (with extension fallback if rejected near an edge).
+  const remaining = [...elevatedExits]
+  for (let attempt = 0; attempt < 6 && remaining.length > 0; attempt++) {
+    const result = runSearch(remaining)
+    if (!result || !result.chosenSeed)
+      return null
+    const seed = result.chosenSeed
+    if (validateElevatedExitPrefix(localSpace, from, startY, seed.prefix, includeDynamic))
+      return finishWithExit(result.smoothed, seed.prefix)
+    const idx = remaining.indexOf(seed)
+    if (idx !== -1)
+      remaining.splice(idx, 1)
+    const extended: WalkPoint = {
+      x: seed.point.x + seed.rayDir.dx * 0.16,
+      z: seed.point.z + seed.rayDir.dz * 0.16,
+    }
+    if (isWalkable(localSpace, extended.x, extended.z, RESIDENT_RADIUS, 0, includeDynamic, true)
+      && hasLineOfSight(localSpace, seed.point, extended, includeDynamic)) {
+      remaining.push({
+        point: extended,
+        dist: seed.dist + 0.16,
+        prefix: [...seed.prefix.slice(0, -1), extended],
+        rayDir: seed.rayDir,
+      })
+    }
+  }
+  return null
 }
 
 export type InteractableKind = 'seat' | 'bed' | 'door' | 'cabinet' | 'curtain' | 'washer' | 'device'

@@ -481,6 +481,29 @@ export function buildDoorColliders(
   return result
 }
 
+export function extractSingleFurnitureColliders(spec: FurnitureSpec, obj: THREE.Object3D): ColliderBox3D[] {
+  if (SKIP_FURNITURE_KINDS.has(spec.kind) || spec.kind === 'sliding-door')
+    return []
+  if (spec.kind === 'shower') {
+    const parts = extractObjectMeshBoxes(obj, {
+      id: spec.id,
+      kind: 'furniture',
+      standable: false,
+      roomId: spec.roomId,
+    })
+    if (parts.length > 0)
+      return [parts.reduce((acc, p) => mergeTwoBoxes(acc, p))]
+    return []
+  }
+  const standable = !NON_STANDABLE_FURNITURE_KINDS.has(spec.kind) && !spec.on && !spec.y
+  return extractObjectMeshBoxes(obj, {
+    id: spec.id,
+    kind: 'furniture',
+    standable,
+    roomId: spec.roomId,
+  })
+}
+
 export function extractSceneColliders(options: ExtractSceneCollidersOptions): ColliderBox3D[] {
   const {
     home,
@@ -513,30 +536,9 @@ export function extractSceneColliders(options: ExtractSceneCollidersOptions): Co
         continue
       const spec = specByObj.get(child)
       if (spec) {
-        if (SKIP_FURNITURE_KINDS.has(spec.kind) || spec.kind === 'sliding-door')
-          continue
         if (restrictRoomId && spec.roomId !== restrictRoomId)
           continue
-        if (spec.kind === 'shower') {
-          const parts = extractObjectMeshBoxes(child, {
-            id: spec.id,
-            kind: 'furniture',
-            standable: false,
-            roomId: spec.roomId,
-          })
-          if (parts.length > 0) {
-            colliders.push(parts.reduce((acc, p) => mergeTwoBoxes(acc, p)))
-          }
-          continue
-        }
-        const standable = !NON_STANDABLE_FURNITURE_KINDS.has(spec.kind) && !spec.on && !spec.y
-        const boxes = extractObjectMeshBoxes(child, {
-          id: spec.id,
-          kind: 'furniture',
-          standable,
-          roomId: spec.roomId,
-        })
-        colliders.push(...boxes)
+        colliders.push(...extractSingleFurnitureColliders(spec, child))
         continue
       }
 
