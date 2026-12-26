@@ -862,6 +862,53 @@ export function recoverValidPosition(
   return nearestReachableWalkable(space, { x, z }, 0.9, y, grounded, includeDynamic)
 }
 
+function canDescendSafelyAt(
+  space: WalkSpace,
+  x: number,
+  z: number,
+  targetY: number,
+  includeDynamic: boolean,
+): boolean {
+  if (isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, targetY, includeDynamic, true))
+    return true
+  return recoverValidPosition(space, x, z, targetY, true, includeDynamic) !== null
+}
+
+function recoverToNearbySupport(
+  space: WalkSpace,
+  x: number,
+  z: number,
+  refY: number,
+  includeDynamic: boolean,
+): { x: number, z: number, y: number } | null {
+  const step = 0.06
+  const angles = 24
+  for (let r = step; r <= 0.5 + 1e-6; r += step) {
+    let best: { x: number, z: number, y: number } | null = null
+    let bestDist = Infinity
+    for (let i = 0; i < angles; i++) {
+      const a = (i / angles) * Math.PI * 2
+      const cx = x + Math.cos(a) * r
+      const cz = z + Math.sin(a) * r
+      const sy = findSupportHeight(space, cx, cz, refY, 0.05, includeDynamic)
+      if (sy <= 0.02)
+        continue
+      if (!isWalkable(space, cx, cz, RESIDENT_RADIUS - WALKABLE_EPSILON, sy, includeDynamic, true))
+        continue
+      if (!canTransitionWithoutWallCrossing(space, x, z, cx, cz, sy, true, includeDynamic))
+        continue
+      const d = Math.hypot(cx - x, cz - z)
+      if (d < bestDist) {
+        bestDist = d
+        best = { x: cx, z: cz, y: sy }
+      }
+    }
+    if (best)
+      return best
+  }
+  return null
+}
+
 export function stepCharacter3D(
   space: WalkSpace,
   state: CharacterState3D,
@@ -932,8 +979,38 @@ export function stepCharacter3D(
   const prevY = y
   if (grounded) {
     const groundSupport = findSupportHeight(space, x, z, y, STEP_HEIGHT, includeDynamic)
-    if (y > groundSupport + 0.005)
-      grounded = false
+    if (y > groundSupport + 0.005) {
+      if (state.grounded && y > 0.02 && !canDescendSafelyAt(space, x, z, groundSupport, includeDynamic)) {
+        const slides: WalkPoint[] = [
+          { x, z: state.z },
+          { x: state.x, z },
+        ]
+        let kept = false
+        for (const cand of slides) {
+          if (!isWalkable(space, cand.x, cand.z, RESIDENT_RADIUS - WALKABLE_EPSILON, state.y, includeDynamic, true))
+            continue
+          const sY = findSupportHeight(space, cand.x, cand.z, state.y, STEP_HEIGHT, includeDynamic)
+          if (sY >= state.y - 0.005 || canDescendSafelyAt(space, cand.x, cand.z, sY, includeDynamic)) {
+            x = cand.x
+            z = cand.z
+            moved = Math.hypot(x - state.x, z - state.z)
+            if (y > sY + 0.005)
+              grounded = false
+            kept = true
+            break
+          }
+        }
+        if (!kept) {
+          x = state.x
+          z = state.z
+          y = state.y
+          moved = 0
+        }
+      }
+      else {
+        grounded = false
+      }
+    }
   }
 
   if (!grounded || vy > 0) {
@@ -980,6 +1057,24 @@ export function stepCharacter3D(
     if (safe) {
       x = safe.x
       z = safe.z
+    }
+    else {
+      const sup = recoverToNearbySupport(space, x, z, prevY, includeDynamic)
+      if (sup) {
+        x = sup.x
+        z = sup.z
+        y = sup.y
+        vy = 0
+        grounded = true
+      }
+      else if (isWalkable(space, state.x, state.z, RESIDENT_RADIUS - WALKABLE_EPSILON, state.y, includeDynamic, state.grounded)) {
+        return {
+          state: { ...state, vy: Math.max(0, state.vy) },
+          moved: 0,
+          landed: false,
+          hitCeiling,
+        }
+      }
     }
   }
 
@@ -1066,6 +1161,47 @@ function buildExitPrefix(from: WalkPoint, trail: WalkPoint[], exit: WalkPoint): 
   return maxDev > 0.08 && peak ? [peak, exit] : [exit]
 }
 
+function validateElevatedExitPrefix(
+  space: WalkSpace,
+  from: WalkPoint,
+  startY: number,
+  prefix: WalkPoint[],
+  includeDynamic: boolean,
+): boolean {
+  const exit = prefix[prefix.length - 1]
+  if (!exit)
+    return false
+  let sim: CharacterState3D = { x: from.x, y: startY, z: from.z, vy: 0, grounded: true }
+  const route = [...prefix]
+  const dt = 1 / 60
+  for (let frame = 0; frame < 300 && route.length > 0; frame++) {
+    const wp = route[0]!
+    const dx = wp.x - sim.x
+    const dz = wp.z - sim.z
+    const dist = Math.hypot(dx, dz)
+    if (dist < 0.08) {
+      if (route.length > 1 && !sim.grounded && sim.y > 0.02) {
+        sim = stepCharacter3D(space, sim, { dx: 0, dz: 0, dt, includeDynamic }).state
+        continue
+      }
+      route.shift()
+      continue
+    }
+    const stepLen = Math.min(dist, WALK_SPEED * dt)
+    const res = stepCharacter3D(space, sim, { dx: (dx / dist) * stepLen, dz: (dz / dist) * stepLen, dt, includeDynamic })
+    sim = res.state
+    if (res.moved < 1e-5 && sim.grounded)
+      return false
+  }
+  for (let frame = 0; frame < 60 && (!sim.grounded || sim.y > 0.02); frame++) {
+    sim = stepCharacter3D(space, sim, { dx: 0, dz: 0, dt, includeDynamic }).state
+  }
+  return sim.grounded
+    && sim.y <= 0.02
+    && Math.hypot(sim.x - exit.x, sim.z - exit.z) <= 0.22
+    && isWalkable(space, sim.x, sim.z, RESIDENT_RADIUS - WALKABLE_EPSILON, 0, includeDynamic, true)
+}
+
 function collectElevatedExits(
   space: WalkSpace,
   from: WalkPoint,
@@ -1084,7 +1220,7 @@ function collectElevatedExits(
     const dz = Math.sin(a)
     let sim: CharacterState3D = { x: from.x, y: startY, z: from.z, vy: 0, grounded: true }
     let travelled = 0
-    const trail: WalkPoint[] = [{ x: from.x, z: from.z }]
+    const groundedTrail: WalkPoint[] = [{ x: from.x, z: from.z }]
     for (let step = 0; step < maxSteps; step++) {
       const res = stepCharacter3D(space, sim, {
         dx: dx * stepDist,
@@ -1094,18 +1230,23 @@ function collectElevatedExits(
       })
       sim = res.state
       travelled += res.moved
-      const prev = trail[trail.length - 1]!
-      if (Math.hypot(sim.x - prev.x, sim.z - prev.z) > 0.04)
-        trail.push({ x: sim.x, z: sim.z })
+      if (sim.grounded && sim.y > 0.02) {
+        const prev = groundedTrail[groundedTrail.length - 1]!
+        if (Math.hypot(sim.x - prev.x, sim.z - prev.z) > 0.04)
+          groundedTrail.push({ x: sim.x, z: sim.z })
+      }
 
       if (isWalkable(space, sim.x, sim.z, RESIDENT_RADIUS, 0, includeDynamic, true)
         && (sim.y <= 0.02 || hasVerticalDropClearance(space, sim.x, sim.z, sim.y, 0, includeDynamic))) {
         const exit: WalkPoint = { x: sim.x, z: sim.z }
-        exits.push({
-          point: exit,
-          dist: travelled,
-          prefix: buildExitPrefix(from, trail, exit),
-        })
+        const prefix = buildExitPrefix(from, groundedTrail, exit)
+        if (validateElevatedExitPrefix(space, from, startY, prefix, includeDynamic)) {
+          exits.push({
+            point: exit,
+            dist: travelled,
+            prefix,
+          })
+        }
         break
       }
       if (res.moved < 1e-4 && sim.grounded)
@@ -1316,6 +1457,8 @@ export function findBestRoomSpawn(
     for (let c = 0; c < cols; c++) {
       const idx = rowOffset + c
       if (!walkable[idx])
+        continue
+      if (isCellBlockedByDynamic(space, grid, c, r))
         continue
       const x = x0 + c * cellSize
       if (poly && !pointInPolygon({ x, y: z }, poly))

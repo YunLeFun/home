@@ -1303,4 +1303,83 @@ describe('3D game-engine capsule character controller', () => {
       myScene.dispose()
     }
   })
+
+  it('passes Round 7 regressions (narrow-gap trapping, exit prefix validation, elevated refresh, dynamic room spawn)', () => {
+    // 1. Narrow 31cm gap behind cloud-apartment console cannot trap resident at y=0 (R7 P1)
+    const aptHome = resolveHomeLayout('cloud-apartment')
+    const consoleCol: ColliderBox3D = { id: 'console', kind: 'furniture', x0: -5.0, x1: -3.2, y0: 0, y1: 0.55, z0: 0.31, z1: 0.79, standable: true }
+    const gapSpace = buildWalkSpace(aptHome, 'living-room', { sceneColliders: [consoleCol] })
+    const dt = 1 / 60
+    let gapState = { x: -4.1, y: 0.55, z: 0.55, vy: 0, grounded: true }
+    for (let i = 0; i < 90; i++) {
+      gapState = stepCharacter3D(gapSpace, gapState, { dx: 0, dz: -WALK_SPEED * dt, dt }).state
+      expect(isWalkable(gapSpace, gapState.x, gapState.z, RESIDENT_RADIUS - 0.004, gapState.y, true, gapState.grounded)).toBe(true)
+    }
+
+    // 2–4. my-home elevated exit prefix, elevated layout refresh, and dynamic vacuum spawn filtering (R7 P2)
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+
+      // 2. Elevated coffee table (405,363) -> (730,350) replays cleanly with stepWalk rules
+      const start = { x: planX(405, w), z: planZ(363, h) }
+      const startY = findSupportHeight(mySpace, start.x, start.z, 0, 1.0)
+      const goal = { x: planX(730, w), z: planZ(350, h) }
+      const path = findWalkPath(mySpace, start, goal, startY)
+      expect(path).not.toBeNull()
+      let sim = { x: start.x, y: startY, z: start.z, vy: 0, grounded: true }
+      let route = [...path!]
+      for (let i = 0; i < 600 && route.length > 0; i++) {
+        const wp = route[0]!
+        const dx = wp.x - sim.x
+        const dz = wp.z - sim.z
+        const dist = Math.hypot(dx, dz)
+        if (dist < 0.08) {
+          if (route.length > 1 && !sim.grounded && sim.y > 0.02) {
+            sim = stepCharacter3D(mySpace, sim, { dx: 0, dz: 0, dt }).state
+            continue
+          }
+          route.shift()
+          continue
+        }
+        const stepLen = Math.min(dist, WALK_SPEED * dt)
+        const res = stepCharacter3D(mySpace, sim, { dx: (dx / dist) * stepLen, dz: (dz / dist) * stepLen, dt })
+        sim = res.state
+        if (res.moved < 1e-5 && sim.grounded) {
+          route = []
+          break
+        }
+      }
+      expect(Math.hypot(sim.x - goal.x, sim.z - goal.z)).toBeLessThan(0.25)
+
+      // 3. Elevated position at (405, 382) stays intact under height-aware recovery
+      const keep = { x: planX(405, w), z: planZ(382, h) }
+      const keepY = findSupportHeight(mySpace, keep.x, keep.z, 0, 1.0)
+      const rec = recoverValidPosition(mySpace, keep.x, keep.z, keepY, true)
+      expect(rec).not.toBeNull()
+      expect(Math.hypot(rec!.x - keep.x, rec!.z - keep.z)).toBeLessThan(1e-5)
+
+      // 4. findBestRoomSpawn avoids active dynamic vacuum collider
+      const cleaningSpace = buildWalkSpace(myScene.home, null, {
+        sceneColliders: colliders.filter(c => c.id !== 'device:robot-vacuum'),
+      })
+      const vacPos = { x: planX(440, w), z: planZ(220, h) }
+      cleaningSpace.dynamicColliders = [buildRobotDynamicCollider(vacPos.x, vacPos.z, true)!]
+      const spawn = findBestRoomSpawn(cleaningSpace, vacPos, 'home-living')
+      expect(spawn).not.toBeNull()
+      expect(isWalkable(cleaningSpace, spawn!.x, spawn!.z, RESIDENT_RADIUS, 0, true, true)).toBe(true)
+    }
+    finally {
+      myScene.dispose()
+    }
+  })
 })

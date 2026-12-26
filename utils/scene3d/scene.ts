@@ -802,12 +802,6 @@ export class HomeScene3D {
             this.walkAnchor = updated
           }
         }
-        else {
-          const space = this.ensureWalkSpace()
-          const snapped = space && nearestWalkable(space, this.walkPos, 0.85)
-          if (snapped)
-            this.walkPos = snapped
-        }
       }
     }
     this.updateWallVisibility(true)
@@ -1381,8 +1375,18 @@ export class HomeScene3D {
       if (space) {
         this.syncDynamicColliders(space)
         const snapped = recoverValidPosition(space, this.walkPos.x, this.walkPos.z, this.walkY, this.walkGrounded)
-        if (snapped)
+        if (snapped) {
           this.walkPos = snapped
+        }
+        else if (this.walkY > 0.02) {
+          const floorSnapped = recoverValidPosition(space, this.walkPos.x, this.walkPos.z, 0, true)
+          if (floorSnapped) {
+            this.walkPos = floorSnapped
+            this.walkY = 0
+            this.walkVy = 0
+            this.walkGrounded = true
+          }
+        }
       }
     }
     this.invalidate()
@@ -2621,6 +2625,8 @@ export class HomeScene3D {
     if (this.walkActive && this.roomView && this.home && roomId) {
       this.resetWalkExtras()
       const space = this.ensureWalkSpace()
+      if (space)
+        this.syncDynamicColliders(space)
       const spot = this.standingSpotFn?.(this.home, roomId)
       const next = space && findBestRoomSpawn(space, spot ? { x: spot.x, z: spot.z } : null, roomId)
       if (next)
