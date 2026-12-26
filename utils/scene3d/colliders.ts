@@ -115,7 +115,7 @@ const SKIP_NODE_NAMES = new Set([
 
 const MIN_MESH_SPAN = 0.004
 const MAX_FLAT_HEIGHT = 0.06
-const MIN_CEILING_HEIGHT = 2.25
+const MIN_CEILING_HEIGHT = 3.1
 const DEFAULT_CLUSTER_GAP = 0.05
 const DEFAULT_MAX_AREA_WASTE = 1.32
 const SMALL_DETAIL_SPAN = 0.24
@@ -775,9 +775,18 @@ export interface AuditExpectedObject {
 }
 
 function pointCoveredByCollider(c: ColliderBox3D, x: number, z: number, y0: number, y1: number, tol = 0.05): boolean {
+  if (c.y1 <= y0 || c.y0 >= y1)
+    return false
+  if (c.shape === 'cylinder') {
+    const cx = (c.x0 + c.x1) / 2
+    const cz = (c.z0 + c.z1) / 2
+    const cr = Math.max(c.x1 - c.x0, c.z1 - c.z0) / 2 + tol
+    const dx = x - cx
+    const dz = z - cz
+    return dx * dx + dz * dz <= cr * cr
+  }
   return x >= c.x0 - tol && x <= c.x1 + tol
     && z >= c.z0 - tol && z <= c.z1 + tol
-    && c.y1 > y0 && c.y0 < y1
 }
 
 function openingMidpoint(wall: PlanWall, width: number, height: number, atCm: number, openWidthCm: number) {

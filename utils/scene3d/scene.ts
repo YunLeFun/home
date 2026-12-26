@@ -18,9 +18,11 @@ import {
   findBestRoomSpawn,
   findNearestInteractable,
   findWalkPath,
+  isWalkable,
   JOG_SPEED,
   JUMP_VELOCITY,
   nearestWalkable,
+  recoverValidPosition,
   stepCharacter3D,
   STRIDE_LENGTH,
   WALK_SPEED,
@@ -330,6 +332,7 @@ export class HomeScene3D {
   private furnitureKit = new Kit()
   private doors = new Map<string, NonNullable<BuiltFurniture['door']>>()
   private duvets = new Map<string, (amount: number) => void>()
+  private duvetTuckAmounts = new Map<string, number>()
   private furnitureObjects = new Map<string, THREE.Object3D>()
   private wallObjects = new Map<string, { object: THREE.Group, panel: WallPanel }>()
   private wallMode: WallMode = 'auto'
@@ -826,6 +829,7 @@ export class HomeScene3D {
     this.furnitureObjects.clear()
     this.doors.clear()
     this.duvets.clear()
+    this.duvetTuckAmounts.clear()
     this.lamps = []
     this.ticks = []
     const ceiling = isPlan(template) ? PLAN3D.height : SCENE3D.height
@@ -865,8 +869,13 @@ export class HomeScene3D {
         built.object.userData.doorId = item.id
         this.doors.set(item.id, built.door)
       }
-      if (built.tuck)
-        this.duvets.set(item.id, built.tuck)
+      if (built.tuck) {
+        const rawTuck = built.tuck
+        this.duvets.set(item.id, (amount: number) => {
+          this.duvetTuckAmounts.set(item.id, amount)
+          rawTuck(amount)
+        })
+      }
       if (built.lamp) {
         if (template.id === 'my-home' && item.id === 'home-kitchen-cupboards') built.lamp.zone = 'kitchen'
         if (template.id === 'my-home' && item.id === 'home-dining-pendant') built.lamp.zone = 'lounge'
@@ -1367,9 +1376,12 @@ export class HomeScene3D {
     this.walkSpace = null
     if (this.walkActive && this.walkPosture === 'stand' && this.home) {
       const space = this.ensureWalkSpace()
-      const snapped = space && nearestWalkable(space, this.walkPos, 0.85, this.walkY)
-      if (snapped)
-        this.walkPos = snapped
+      if (space) {
+        this.syncDynamicColliders(space)
+        const snapped = recoverValidPosition(space, this.walkPos.x, this.walkPos.z, this.walkY, this.walkGrounded)
+        if (snapped)
+          this.walkPos = snapped
+      }
     }
     this.invalidate()
   }
@@ -1739,6 +1751,20 @@ export class HomeScene3D {
     this.lightOff = false
   }
 
+  private resetOrdinaryDuvets() {
+    let changed = false
+    for (const [id, tuck] of this.duvets) {
+      if (id === SMART_BED_SPEC.bedId && this.masterDuvetSim?.ownsMesh)
+        continue
+      if ((this.duvetTuckAmounts.get(id) ?? 0) > 1e-4) {
+        tuck(0)
+        changed = true
+      }
+    }
+    if (changed)
+      this.walkSpace = null
+  }
+
   private doorColliderKey(): string {
     const states: string[] = [
       `office:${this.officeDoorsOpen ? 1 : 0}`,
@@ -1746,6 +1772,13 @@ export class HomeScene3D {
       `quilt:${this.quiltFolded ? 1 : 0}`,
       `duvet:${this.masterDuvetSim?.settledVersion ?? 0}`,
     ]
+    const ordinaryIds = [...this.duvetTuckAmounts.keys()]
+      .filter(id => !(id === SMART_BED_SPEC.bedId && this.masterDuvetSim?.ownsMesh))
+      .sort()
+    for (const id of ordinaryIds) {
+      const amount = this.duvetTuckAmounts.get(id) ?? 0
+      states.push(`tuck:${id}:${amount > 0.05 ? 1 : 0}`)
+    }
     for (const [id, door] of this.doors) {
       const open = (door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD
       states.push(`${id}:${open ? 1 : 0}`)
@@ -1802,28 +1835,32 @@ export class HomeScene3D {
   }
 
   private initWalkOrigin() {
+    if (!this.walkActive)
+      this.resetOrdinaryDuvets()
     const space = this.ensureWalkSpace()
     if (!space || !this.home)
       return
+    this.syncDynamicColliders(space)
     if (this.walkActive) {
-      const snapped = nearestWalkable(space, this.walkPos, 0.85)
-      if (snapped)
+      const snapped = recoverValidPosition(space, this.walkPos.x, this.walkPos.z, this.walkY, this.walkGrounded)
+      if (snapped) {
         this.walkPos = snapped
-      return
+        return
+      }
     }
+    const room = this.currentResidentRoom()
     const rootPos = this.resident?.root.position
-    const candidate = rootPos ? nearestWalkable(space, { x: rootPos.x, z: rootPos.z }, 0.35) : null
-    if (candidate) {
-      this.walkPos = candidate
+    const spot = this.standingSpotFn?.(this.home, room)
+    const preferred = rootPos ? { x: rootPos.x, z: rootPos.z } : (spot ? { x: spot.x, z: spot.z } : null)
+    const connected = findBestRoomSpawn(space, preferred, room)
+      ?? findBestRoomSpawn(space, preferred, null)
+    if (rootPos && connected && isWalkable(space, rootPos.x, rootPos.z) && Math.hypot(connected.x - rootPos.x, connected.z - rootPos.z) <= 0.12) {
+      this.walkPos = { x: rootPos.x, z: rootPos.z }
       this.walkYaw = this.resident?.root.rotation.y ?? 0
       return
     }
-    const room = this.currentResidentRoom()
-    const spot = this.standingSpotFn?.(this.home, room)
-    const fallback = findBestRoomSpawn(space, spot ? { x: spot.x, z: spot.z } : null, room)
-      ?? findBestRoomSpawn(space, null, null)
-    if (fallback)
-      this.walkPos = fallback
+    if (connected)
+      this.walkPos = connected
     this.walkYaw = 0
   }
 
@@ -1900,10 +1937,14 @@ export class HomeScene3D {
   standUpResident() {
     if (this.walkPosture === 'stand')
       return
+    this.resetOrdinaryDuvets()
     const space = this.ensureWalkSpace()
     const desired = this.walkReturnPos ?? this.walkPos
     if (space) {
-      const snapped = nearestWalkable(space, desired, 1.2)
+      this.syncDynamicColliders(space)
+      const snapped = recoverValidPosition(space, desired.x, desired.z, 0, true)
+        ?? findBestRoomSpawn(space, desired, this.currentResidentRoom())
+        ?? nearestWalkable(space, desired, 1.2)
       if (snapped)
         this.walkPos = snapped
     }
@@ -2064,6 +2105,8 @@ export class HomeScene3D {
     if (t <= 0)
       return false
     const hitPoint = { x: ray.origin.x + ray.direction.x * t, z: ray.origin.z + ray.direction.z * t }
+    if (!this.walkActive || this.walkPosture === 'lie')
+      this.resetOrdinaryDuvets()
     const space = this.ensureWalkSpace()
     if (!space)
       return false

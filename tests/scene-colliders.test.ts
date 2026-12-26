@@ -23,11 +23,13 @@ import {
   findSupportHeight,
   findWalkPath,
   isWalkable,
+  recoverValidPosition,
   RESIDENT_HEIGHT,
   RESIDENT_RADIUS,
   resolveWalkMove,
   STEP_HEIGHT,
   stepCharacter3D,
+  WALK_SPEED,
 } from '~/utils/scene3d/resident-walk'
 
 function createMockCanvas() {
@@ -96,6 +98,7 @@ function buildMockSceneForTemplate(templateId: import('~/types').HomeTemplateId)
   const templateRoot = new THREE.Group()
   const furnitureObjects = new Map<string, THREE.Object3D>()
   const doors = new Map<string, DoorColliderHandle>()
+  const duvets = new Map<string, (amount: number) => void>()
   const devices = new Map<import('~/types').DeviceKind, DeviceColliderEntry>()
   const deviceModels = new Map<import('~/types').DeviceKind, import('~/utils/scene3d/devices').DeviceModel>()
   const phaseTargets = {
@@ -115,6 +118,8 @@ function buildMockSceneForTemplate(templateId: import('~/types').HomeTemplateId)
     furnitureObjects.set(spec.id, built.object)
     if (built.door)
       doors.set(spec.id, built.door)
+    if (built.tuck)
+      duvets.set(spec.id, built.tuck)
   }
 
   // Minimal mock view expected by dressSet / lounge.mjs / photos.mjs / master.mjs
@@ -153,7 +158,7 @@ function buildMockSceneForTemplate(templateId: import('~/types').HomeTemplateId)
     deviceKit.dispose()
   }
 
-  return { home, placements, furnitureRoot, furnitureObjects, devices, deviceModels, doors, mockView, dispose }
+  return { home, placements, furnitureRoot, furnitureObjects, devices, deviceModels, doors, duvets, mockView, dispose }
 }
 
 describe('automatic 3D scene collider extraction & audit', () => {
@@ -1006,6 +1011,188 @@ describe('3D game-engine capsule character controller', () => {
       finally {
         memScene.dispose()
       }
+    }
+  })
+
+  it('passes Round 5 regressions (closed door recovery, wall-aware placement recovery, elevated descent, connected spawn, ordinary duvet, overhead reach, cylinder audit)', () => {
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+
+      // 1. Closed door blocks recovery push-through (R5 P1)
+      const kitchenDoorZ = planZ(334, h)
+      mySpace.dynamicColliders = [buildRobotDynamicCollider(planX(198, w), planZ(395, h), true)!]
+      const doorRes = stepCharacter3D(
+        mySpace,
+        { x: planX(198, w), y: 0, z: planZ(355, h), vy: 0, grounded: true },
+        { dx: 0, dz: 0, dt: 1 / 60 },
+      )
+      expect(doorRes.state.z).toBeGreaterThan(kitchenDoorZ)
+
+      // Initially overlapping a closed door still recovers back to the original side.
+      mySpace.dynamicColliders = []
+      const doorSide = recoverValidPosition(mySpace, planX(196, w), kitchenDoorZ + 0.01, 0, true)
+      expect(doorSide).not.toBeNull()
+      expect(doorSide!.z).toBeGreaterThan(kitchenDoorZ)
+
+      // 3. Elevated exit descent validation avoids parked vacuum on coffee table jump-off (R5 P2)
+      const tableStart = { x: planX(405, w), z: planZ(363, h) }
+      const tableY = findSupportHeight(mySpace, tableStart.x, tableStart.z, 0, 1.0)
+      expect(tableY).toBeGreaterThan(0.2)
+      const tableGoal = { x: planX(740, w), z: planZ(400, h) }
+      const tablePath = findWalkPath(mySpace, tableStart, tableGoal, tableY)
+      expect(tablePath).not.toBeNull()
+      let sim = { x: tableStart.x, y: tableY, z: tableStart.z, vy: 0, grounded: true }
+      let wpIdx = 0
+      const dt = 1 / 60
+      for (let frame = 0; frame < 600 && wpIdx < tablePath!.length; frame++) {
+        const wp = tablePath![wpIdx]!
+        const dx = wp.x - sim.x
+        const dz = wp.z - sim.z
+        const dist = Math.hypot(dx, dz)
+        const reach = wpIdx === tablePath!.length - 1 ? 0.08 : 0.09
+        if (dist <= reach) {
+          wpIdx++
+          continue
+        }
+        const stepLen = Math.min(dist, WALK_SPEED * dt)
+        sim = stepCharacter3D(mySpace, sim, { dx: (dx / dist) * stepLen, dz: (dz / dist) * stepLen, dt }).state
+      }
+      expect(Math.hypot(sim.x - tableGoal.x, sim.z - tableGoal.z)).toBeLessThan(0.25)
+
+      // 4. Connected-component spawn avoids isolated pocket when fan is moved in focused master bedroom (R5 P2)
+      const masterFan = myScene.devices.get('fan')!.holder
+      masterFan.position.set(planX(740, w), masterFan.position.y, planZ(455, h))
+      masterFan.updateMatrixWorld(true)
+      const masterColliders = extractSceneColliders({
+        home: myScene.home,
+        restrictRoomId: 'home-bedroom-a',
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const masterSpace = buildWalkSpace(myScene.home, 'home-bedroom-a', { sceneColliders: masterColliders, placements: myScene.placements })
+      const isolatedSpot = { x: planX(747, w), z: planZ(537, h) }
+      const spawn = findBestRoomSpawn(masterSpace, isolatedSpot, 'home-bedroom-a')
+      expect(spawn).not.toBeNull()
+      expect(Math.hypot(spawn!.x - isolatedSpot.x, spawn!.z - isolatedSpot.z)).toBeGreaterThan(0.12)
+      expect(findWalkPath(masterSpace, spawn!, { x: planX(737, w), z: planZ(401, h) })).not.toBeNull()
+
+      // 7. Cylindrical collider audit rejects bounding-box corner (R5 P3)
+      const livingTable = colliders.find(c => c.id === 'home-living-table' && c.shape === 'cylinder')!
+      expect(livingTable).toBeDefined()
+      const cornerAudit = auditSceneColliders(mySpace, [{
+        id: 'home-living-table',
+        x: livingTable.x1,
+        z: livingTable.z1,
+        y0: 0.12,
+        y1: 1.05,
+      }])
+      expect(cornerAudit.issues.some(i => i.code === 'missing-collider' && i.id === 'home-living-table')).toBe(true)
+    }
+    finally {
+      myScene.dispose()
+    }
+
+    // 2. Wall-aware recovery prevents snapping across cloud-apartment partition (R5 P2)
+    // 5. Ordinary duvet morphs update extracted bed height (R5 P2)
+    const apt = buildMockSceneForTemplate('cloud-apartment')
+    try {
+      const fanHolder = apt.devices.get('fan')!.holder
+      fanHolder.position.set(-2.25, fanHolder.position.y, 2)
+      fanHolder.updateMatrixWorld(true)
+      const aptColliders = extractSceneColliders({
+        home: apt.home,
+        furnitureRoot: apt.furnitureRoot,
+        furnitureObjects: apt.furnitureObjects,
+        devices: apt.devices,
+        doors: apt.doors,
+      })
+      const aptSpace = buildWalkSpace(apt.home, null, { sceneColliders: aptColliders, placements: apt.placements })
+      const recovered = recoverValidPosition(aptSpace, -2.04, 2, 0, true)
+      expect(recovered).not.toBeNull()
+      expect(recovered!.x).toBeLessThan(-1.8)
+      expect(isWalkable(aptSpace, recovered!.x, recovered!.z)).toBe(true)
+
+      const bedEntry = [...apt.duvets.entries()][0]
+      expect(bedEntry).toBeDefined()
+      const [bedId, tuck] = bedEntry!
+      const duvetTop = () => Math.max(...extractSceneColliders({
+        home: apt.home,
+        furnitureRoot: apt.furnitureRoot,
+        furnitureObjects: apt.furnitureObjects,
+        devices: apt.devices,
+        doors: apt.doors,
+      }).filter(c => c.id === bedId && c.y1 < 1.0).map(c => c.y1))
+      tuck(0)
+      const restTop = duvetTop()
+      tuck(0.95)
+      const tuckedTop = duvetTop()
+      tuck(0)
+      const resetTop = duvetTop()
+      expect(tuckedTop).toBeGreaterThan(restTop + 0.1)
+      expect(resetTop).toBeCloseTo(restTop, 2)
+    }
+    finally {
+      apt.dispose()
+    }
+
+    // 6. Overhead pendant within jump reach from furniture is retained for ceiling checks (R5 P2)
+    const kit = new Kit()
+    try {
+      const aptHome = resolveHomeLayout('cloud-apartment')
+      const phaseTargets = {
+        sky: kit.track(new THREE.MeshBasicMaterial({ color: '#9fcbf3' })),
+        cloud: kit.track(new THREE.MeshBasicMaterial({ color: '#ffffff' })),
+        beams: [kit.track(new THREE.MeshBasicMaterial({ color: '#fff6dc', transparent: true, opacity: 0.3 }))],
+      }
+      const root = new THREE.Group()
+      const map = new Map<string, THREE.Object3D>()
+      const tableSpec: import('~/constants/scene3d').FurnitureSpec = { id: 'test-dining', kind: 'dining-table', roomId: 'living-room', x: -4.0, z: 2.0, w: 1.2, d: 0.9, h: 0.75 }
+      const pendantSpec: import('~/constants/scene3d').FurnitureSpec = { id: 'test-pendant', kind: 'pendant', roomId: 'living-room', x: -4.0, y: 2.46, z: 2.0 }
+      for (const spec of [tableSpec, pendantSpec]) {
+        const built = buildFurniture(kit, spec, phaseTargets, 2.7, false)
+        built.object.position.set(spec.x, spec.y ?? 0, spec.z ?? 0)
+        built.object.userData.roomId = spec.roomId
+        root.add(built.object)
+        map.set(spec.id, built.object)
+      }
+      const customHome = { ...aptHome, furniture: [tableSpec, pendantSpec] }
+      const overheadColliders = extractSceneColliders({
+        home: customHome,
+        furnitureRoot: root,
+        furnitureObjects: map,
+      })
+      const pendantCol = overheadColliders.find(c => c.id === 'test-pendant')
+      expect(pendantCol).toBeDefined()
+      expect(pendantCol!.y0).toBeGreaterThan(2.25)
+      const overheadSpace = buildWalkSpace(customHome, 'living-room', { sceneColliders: overheadColliders })
+      const startY = findSupportHeight(overheadSpace, -4.0, 2.0, 0, 1.0)
+      let jumpState = { x: -4.0, y: startY, z: 2.0, vy: 0, grounded: true }
+      let maxHead = jumpState.y + RESIDENT_HEIGHT
+      let hit = false
+      for (let i = 0; i < 60; i++) {
+        const res = stepCharacter3D(overheadSpace, jumpState, { dx: 0, dz: 0, dt: 1 / 60, jump: i === 0 })
+        jumpState = res.state
+        if (res.hitCeiling)
+          hit = true
+        maxHead = Math.max(maxHead, jumpState.y + RESIDENT_HEIGHT)
+      }
+      expect(hit).toBe(true)
+      expect(maxHead).toBeLessThanOrEqual(pendantCol!.y0 + 1e-4)
+    }
+    finally {
+      kit.dispose()
     }
   })
 })

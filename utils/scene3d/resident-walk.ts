@@ -643,6 +643,16 @@ function segmentIntersectsWallSolid(ax: number, az: number, bx: number, bz: numb
   return tMin <= tMax
 }
 
+function doorBoxToOBB(c: ColliderBox3D): ColliderWallOBB {
+  const hx = (c.x1 - c.x0) / 2
+  const hz = (c.z1 - c.z0) / 2
+  const cx = (c.x0 + c.x1) / 2
+  const cz = (c.z0 + c.z1) / 2
+  if (hx >= hz)
+    return { cx, cz, tx: 1, tz: 0, halfLen: hx, halfThick: hz, y0: c.y0, y1: c.y1 }
+  return { cx, cz, tx: 0, tz: 1, halfLen: hz, halfThick: hx, y0: c.y0, y1: c.y1 }
+}
+
 function canTransitionWithoutWallCrossing(
   space: WalkSpace,
   ax: number,
@@ -664,6 +674,17 @@ function canTransitionWithoutWallCrossing(
       return false
     const startDistSq = closestPointOnWallOBB(ax, az, wall).distSq
     activeWalls.push({ wall, minAllowedSq: Math.min(startDistSq, maxAllowedSq) - 1e-4 })
+  }
+  for (const c of space.colliders) {
+    if (c.kind !== 'door')
+      continue
+    if (!verticalOverlaps(c.y0, c.y1, y + 0.01, bodyTop))
+      continue
+    const obb = doorBoxToOBB(c)
+    if (segmentIntersectsWallSolid(ax, az, bx, bz, obb))
+      return false
+    const startDistSq = closestPointOnWallOBB(ax, az, obb).distSq
+    activeWalls.push({ wall: obb, minAllowedSq: Math.min(startDistSq, maxAllowedSq) - 1e-4 })
   }
 
   const steps = Math.max(1, Math.ceil(dist / SUBSTEP_DISTANCE))
@@ -751,7 +772,9 @@ export function resolveWalkMove(space: WalkSpace, from: WalkPoint, dx: number, d
   return cur
 }
 
-function recoverValidPosition(space: WalkSpace, x: number, z: number, y: number, grounded: boolean): WalkPoint | null {
+export function recoverValidPosition(space: WalkSpace, x: number, z: number, y = 0, grounded = true): WalkPoint | null {
+  if (isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded))
+    return { x, z }
   const pushed = pushOut(space, x, z, y, RESIDENT_RADIUS, grounded)
   if (isWalkable(space, pushed.x, pushed.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded)
     && canTransitionWithoutWallCrossing(space, x, z, pushed.x, pushed.z, y))
@@ -920,6 +943,23 @@ export function nearestWalkable(
   return null
 }
 
+function hasVerticalDropClearance(
+  space: WalkSpace,
+  x: number,
+  z: number,
+  fromY: number,
+  toY: number,
+  includeDynamic: boolean,
+): boolean {
+  if (fromY <= toY + 0.02)
+    return true
+  for (let sampleY = toY + 0.02; sampleY < fromY; sampleY += 0.15) {
+    if (!checkClearanceAt(space, x, z, RESIDENT_RADIUS, sampleY, includeDynamic, false))
+      return false
+  }
+  return true
+}
+
 function collectElevatedExits(
   space: WalkSpace,
   from: WalkPoint,
@@ -929,18 +969,62 @@ function collectElevatedExits(
 ): Array<{ point: WalkPoint, dist: number }> {
   const exits: Array<{ point: WalkPoint, dist: number }> = []
   const angles = 32
-  const step = 0.06
+  const dt = 1 / 60
+  const stepDist = WALK_SPEED * dt
   for (let i = 0; i < angles; i++) {
     const a = (i / angles) * Math.PI * 2
     const dx = Math.cos(a)
     const dz = Math.sin(a)
-    for (let r = step; r <= maxRadius + 1e-6; r += step) {
-      const x = from.x + dx * r
-      const z = from.z + dz * r
-      if (!checkClearanceAt(space, x, z, RESIDENT_RADIUS, startY, includeDynamic, true))
+    let curX = from.x
+    let curZ = from.z
+    let curY = startY
+    let vy = 0
+    let grounded = true
+    let travelled = 0
+    while (travelled + stepDist <= maxRadius + 1e-6) {
+      const nextX = curX + dx * stepDist
+      const nextZ = curZ + dz * stepDist
+      if (!checkClearanceAt(space, nextX, nextZ, RESIDENT_RADIUS, curY, includeDynamic, grounded))
         break
-      if (isWalkable(space, x, z, RESIDENT_RADIUS, 0, includeDynamic, true)) {
-        exits.push({ point: { x, z }, dist: r })
+      if (!canTransitionWithoutWallCrossing(space, curX, curZ, nextX, nextZ, curY))
+        break
+      curX = nextX
+      curZ = nextZ
+      travelled += stepDist
+
+      if (grounded) {
+        const support = findSupportHeight(space, curX, curZ, curY, STEP_HEIGHT)
+        if (curY > support + 0.005) {
+          grounded = false
+        }
+        else {
+          if (support > curY + 0.005 && !checkClearanceAt(space, curX, curZ, RESIDENT_RADIUS, support, includeDynamic, true))
+            break
+          curY = support
+        }
+      }
+      if (!grounded) {
+        const prevY = curY
+        const nextY = curY + vy * dt - 0.5 * JUMP_GRAVITY * dt * dt
+        vy -= JUMP_GRAVITY * dt
+        const airSupport = findSupportHeight(space, curX, curZ, prevY, 0.02)
+        if (nextY <= airSupport) {
+          curY = airSupport
+          vy = 0
+          grounded = true
+          if (!checkClearanceAt(space, curX, curZ, RESIDENT_RADIUS, curY, includeDynamic, true))
+            break
+        }
+        else {
+          curY = nextY
+          if (!checkClearanceAt(space, curX, curZ, RESIDENT_RADIUS, curY, includeDynamic, false))
+            break
+        }
+      }
+
+      if (isWalkable(space, curX, curZ, RESIDENT_RADIUS, 0, includeDynamic, true)
+        && (curY <= 0.02 || hasVerticalDropClearance(space, curX, curZ, curY, 0, includeDynamic))) {
+        exits.push({ point: { x: curX, z: curZ }, dist: travelled })
         break
       }
     }
