@@ -411,7 +411,7 @@ export class HomeScene3D {
   private walkLand = 0
   private walkInteract = 0
   private lastDoorColliderKey = ''
-  private wasDuvetAsleep = true
+  private lastDuvetSettledVersion = 0
   private walkPosture: 'stand' | 'sit' | 'lie' = 'stand'
   private walkSeatY = 0
   private walkAnchor: FurnitureSpec | null = null
@@ -898,6 +898,7 @@ export class HomeScene3D {
       })
     }
     this.quiltFolded = Boolean(sim?.isFolded)
+    this.lastDuvetSettledVersion = sim?.settledVersion ?? 0
     this.notifyQuiltState()
     this.applyThemeBedding()
     for (const tick of this.ticks)
@@ -1743,6 +1744,7 @@ export class HomeScene3D {
       `office:${this.officeDoorsOpen ? 1 : 0}`,
       `bed:${Math.round(this.smartBedFraction * 20)}`,
       `quilt:${this.quiltFolded ? 1 : 0}`,
+      `duvet:${this.masterDuvetSim?.settledVersion ?? 0}`,
     ]
     for (const [id, door] of this.doors) {
       const open = (door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD
@@ -2887,10 +2889,12 @@ export class HomeScene3D {
             residentBody: this.masterResidentOnBed ? this.masterResidentBody : null,
             reducedMotion: this.options.reducedMotion,
           })
-          const duvetAsleep = this.masterDuvetSim.asleep
-          if (duvetAsleep && !this.wasDuvetAsleep && this.walkSpace)
-            this.walkSpace = null
-          this.wasDuvetAsleep = duvetAsleep
+          const settledVersion = this.masterDuvetSim.settledVersion
+          if (settledVersion !== this.lastDuvetSettledVersion) {
+            this.lastDuvetSettledVersion = settledVersion
+            if (this.walkSpace)
+              this.walkSpace = null
+          }
           busy = busy || duvetBusy
         }
         this.wasMasterBedVisible = masterBedVisible

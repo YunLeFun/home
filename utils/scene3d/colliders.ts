@@ -75,7 +75,7 @@ export interface CollisionAuditReport {
 export const DOOR_OPEN_THRESHOLD = 0.65
 
 export const DEVICE_FALLBACK_BOXES: Record<DeviceKind, { hx: number, hz: number, y0: number, y1: number }> = {
-  'fan': { hx: 0.28, hz: 0.28, y0: 0, y1: 1.22 },
+  'fan': { hx: 0.37, hz: 0.37, y0: 0, y1: 1.24 },
   'christmas-tree': { hx: 0.44, hz: 0.44, y0: 0, y1: 1.52 },
   'robot-vacuum': { hx: 0.27, hz: 0.27, y0: 0, y1: 0.11 },
   'air-conditioner': { hx: 0.58, hz: 0.16, y0: -0.18, y1: 0.18 },
@@ -576,6 +576,12 @@ export function extractSceneColliders(options: ExtractSceneCollidersOptions): Co
           entry.holder.scale.setScalar(1)
           entry.holder.updateMatrixWorld(true)
         }
+        if (deviceId === 'fan') {
+          const swept = extractSweptFanCollider(entry.holder, -(entry.lift ?? 0))
+          if (swept && (!restrictBounds || overlapsXZ(swept, restrictBounds)))
+            colliders.push(swept)
+          continue
+        }
         const boxes = extractObjectMeshBoxes(
           entry.holder,
           { id: `device:${deviceId}`, kind: 'device', standable: false },
@@ -675,7 +681,7 @@ export function buildHeadlessColliders(
         y1: projected.position.y + def.y1,
         z0: projected.position.z - rz,
         z1: projected.position.z + rz,
-        shape: placement.deviceId === 'robot-vacuum' ? 'cylinder' : 'box',
+        shape: placement.deviceId === 'robot-vacuum' || placement.deviceId === 'fan' ? 'cylinder' : 'box',
         standable: false,
         roomId: placement.roomId,
       }
@@ -687,6 +693,54 @@ export function buildHeadlessColliders(
 
   colliders.push(...buildDoorColliders(home, undefined, restrictRoomId, openDoors))
   return colliders
+}
+
+function extractSweptFanCollider(holder: THREE.Object3D, yOffset: number): ColliderBox3D | null {
+  holder.updateMatrixWorld(true)
+  const origin = new THREE.Vector3()
+  holder.getWorldPosition(origin)
+  const vertex = new THREE.Vector3()
+  let minY = Infinity
+  let maxY = -Infinity
+  let maxRadius = 0
+
+  const visit = (node: THREE.Object3D) => {
+    if (node !== holder && !node.visible)
+      return
+    if (node !== holder && shouldSkipObject(node))
+      return
+    if (node instanceof THREE.Mesh) {
+      const pos = node.geometry?.attributes?.position
+      if (pos) {
+        for (let i = 0; i < pos.count; i++) {
+          vertex.fromBufferAttribute(pos, i).applyMatrix4(node.matrixWorld)
+          const vy = vertex.y + yOffset
+          if (vy < minY) minY = vy
+          if (vy > maxY) maxY = vy
+          const r = Math.hypot(vertex.x - origin.x, vertex.z - origin.z)
+          if (r > maxRadius) maxRadius = r
+        }
+      }
+    }
+    for (const child of node.children)
+      visit(child)
+  }
+
+  visit(holder)
+  if (!Number.isFinite(minY) || !Number.isFinite(maxY) || maxRadius <= 0)
+    return null
+  return {
+    id: 'device:fan',
+    kind: 'device',
+    x0: origin.x - maxRadius,
+    x1: origin.x + maxRadius,
+    y0: minY,
+    y1: maxY,
+    z0: origin.z - maxRadius,
+    z1: origin.z + maxRadius,
+    shape: 'cylinder',
+    standable: false,
+  }
 }
 
 export function buildRobotDynamicCollider(
@@ -767,13 +821,31 @@ export function auditSceneColliders(
   const targets: AuditExpectedObject[] = expectedObjects ?? home.furniture
     .filter(item => FURNITURE_KINDS[item.kind].blocks && !item.y && !item.on && item.kind !== 'sliding-door')
     .filter(item => !space.restrictRoomId || item.roomId === space.restrictRoomId)
-    .map(item => ({
-      id: item.id,
-      x: item.x,
-      z: item.z ?? 0,
-      y0: 0.12,
-      y1: 1.05,
-    }))
+    .map((item) => {
+      if (item.kind === 'shower' && item.variant === 'handheld') {
+        // Handheld showers mount their mixer & hose against the rear wall instead of footprint center.
+        const d = item.d ?? FURNITURE_KINDS.shower.size.d
+        const lx = -0.12
+        const lz = -d / 2 + 0.1
+        const rad = ((item.rotation ?? 0) * Math.PI) / 180
+        const cos = Math.cos(rad)
+        const sin = Math.sin(rad)
+        return {
+          id: item.id,
+          x: item.x + lx * cos + lz * sin,
+          z: (item.z ?? 0) - lx * sin + lz * cos,
+          y0: 0.12,
+          y1: 1.05,
+        }
+      }
+      return {
+        id: item.id,
+        x: item.x,
+        z: item.z ?? 0,
+        y0: 0.12,
+        y1: 1.05,
+      }
+    })
 
   for (const target of targets) {
     const y0 = target.y0 ?? 0.12

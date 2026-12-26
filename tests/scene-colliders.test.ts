@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolveHomeLayout } from '~/utils/scene3d/layout'
-import { createDefaultHomeState } from '~/constants/home'
+import { getDefaultPlacementsForTemplate } from '~/utils/floorplan-registry'
 import { dressSet } from '~/utils/scene3d/details.mjs'
 import { buildDevice } from '~/utils/scene3d/devices'
 import { buildFurniture } from '~/utils/scene3d/furniture'
@@ -87,9 +87,9 @@ afterAll(() => {
     (globalThis as { document?: unknown }).document = origDocument
 })
 
-function buildMockSceneForTemplate(templateId: 'my-home' | 'cloud-apartment' | 'studio') {
+function buildMockSceneForTemplate(templateId: import('~/types').HomeTemplateId) {
   const home = resolveHomeLayout(templateId)
-  const placements = createDefaultHomeState(templateId).placements
+  const placements = getDefaultPlacementsForTemplate(templateId)
   const kit = new Kit()
   const deviceKit = new Kit()
   const furnitureRoot = new THREE.Group()
@@ -97,6 +97,7 @@ function buildMockSceneForTemplate(templateId: 'my-home' | 'cloud-apartment' | '
   const furnitureObjects = new Map<string, THREE.Object3D>()
   const doors = new Map<string, DoorColliderHandle>()
   const devices = new Map<import('~/types').DeviceKind, DeviceColliderEntry>()
+  const deviceModels = new Map<import('~/types').DeviceKind, import('~/utils/scene3d/devices').DeviceModel>()
   const phaseTargets = {
     sky: kit.track(new THREE.MeshBasicMaterial({ color: '#9fcbf3' })),
     cloud: kit.track(new THREE.MeshBasicMaterial({ color: '#ffffff' })),
@@ -125,7 +126,7 @@ function buildMockSceneForTemplate(templateId: 'my-home' | 'cloud-apartment' | '
     lamps: [],
     officeDoorsOpen: false,
     setOfficeDoors: undefined as ((fraction: number) => void) | undefined,
-    masterDuvetSim: undefined as { setFoldTarget: (target: number, immediate?: boolean) => void, step: (args: { dt: number, smartBedFraction: number, tuckAmount: number, residentBody: null, reducedMotion: boolean }) => boolean } | undefined,
+    masterDuvetSim: undefined as { readonly asleep: boolean, readonly settledVersion: number, setFoldTarget: (target: number, immediate?: boolean) => void, step: (args: { dt: number, smartBedFraction: number, tuckAmount: number, residentBody: null, reducedMotion: boolean }) => boolean } | undefined,
     renderer: { extensions: { has: () => false } },
     nearestPlanWall: () => undefined,
   }
@@ -144,6 +145,7 @@ function buildMockSceneForTemplate(templateId: 'my-home' | 'cloud-apartment' | '
       : -THREE.MathUtils.degToRad(placement.rotation)
     holder.add(model.object)
     devices.set(placement.deviceId, { holder, scale: 1, lift: 0 })
+    deviceModels.set(placement.deviceId, model)
   }
 
   const dispose = () => {
@@ -151,7 +153,7 @@ function buildMockSceneForTemplate(templateId: 'my-home' | 'cloud-apartment' | '
     deviceKit.dispose()
   }
 
-  return { home, placements, furnitureRoot, furnitureObjects, devices, doors, mockView, dispose }
+  return { home, placements, furnitureRoot, furnitureObjects, devices, deviceModels, doors, mockView, dispose }
 }
 
 describe('automatic 3D scene collider extraction & audit', () => {
@@ -862,6 +864,148 @@ describe('3D game-engine capsule character controller', () => {
     }
     finally {
       myScene.dispose()
+    }
+  })
+
+  it('passes Round 4 regressions (wall recovery, multi-exit bed path, step-up overhang, duvet version, lintels, swept fan, bundled audits)', () => {
+    // 1. Collision recovery must not push through solid walls (R4 P1)
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+      const vacX = planX(612, w)
+      const vacZ = planZ(265, h)
+      mySpace.dynamicColliders = [buildRobotDynamicCollider(vacX, vacZ, true)!]
+      let charState = { x: planX(623, w), y: 0.25, z: planZ(265, h), vy: -1.2, grounded: false }
+      for (let i = 0; i < 40; i++) {
+        charState = stepCharacter3D(mySpace, charState, { dx: 0, dz: 0, dt: 1 / 60 }).state
+      }
+      expect(charState.x).toBeLessThan(planX(640, w))
+      expect(isWalkable(mySpace, charState.x, charState.z, RESIDENT_RADIUS - 0.005, charState.y, true, charState.grounded)).toBe(true)
+
+      // 2. Elevated pathfinding picks an exit that actually reaches the goal (R4 P2)
+      mySpace.dynamicColliders = []
+      const bedStart = { x: planX(790, w), z: planZ(490, h) }
+      const bedY = findSupportHeight(mySpace, bedStart.x, bedStart.z, 0, 1.0)
+      expect(bedY).toBeGreaterThan(0.2)
+      const dest = { x: planX(440, w), z: planZ(220, h) }
+      const bedPath = findWalkPath(mySpace, bedStart, dest, bedY)
+      expect(bedPath).not.toBeNull()
+      const lastPt = bedPath![bedPath!.length - 1]!
+      expect(Math.hypot(lastPt.x - dest.x, lastPt.z - dest.z)).toBeLessThan(0.2)
+
+      // 3. Step-up under overhang validates upward clearance and caps horizontal displacement (R4 P2)
+      const aptHome = resolveHomeLayout('cloud-apartment')
+      const overhang: ColliderBox3D = { id: 'overhang', kind: 'prop', x0: -1.0, x1: 0, y0: 1.1, y1: 1.5, z0: 1.5, z1: 2.5, standable: false }
+      const lowStep: ColliderBox3D = { id: 'low-step', kind: 'prop', x0: 0.05, x1: 0.8, y0: 0, y1: 0.08, z0: 1.5, z1: 2.5, standable: true }
+      const stepSpace = buildWalkSpace(aptHome, null, { sceneColliders: [overhang, lowStep] })
+      const stepRes = stepCharacter3D(
+        stepSpace,
+        { x: -0.092, y: 0, z: 2.0, vy: 0, grounded: true },
+        { dx: 0.024, dz: 0, dt: 1 / 60 },
+      )
+      expect(stepRes.state.x).toBeLessThanOrEqual(-0.092 + 0.024 + 0.005)
+      expect(stepRes.state.y).toBe(0)
+
+      // 4. Reduced-motion duvet fold increments settledVersion even while asleep remains true (R4 P2)
+      const sim = myScene.mockView.masterDuvetSim!
+      expect(sim.asleep).toBe(true)
+      const beforeVer = sim.settledVersion
+      sim.setFoldTarget(1, true)
+      sim.step({ dt: 1 / 60, smartBedFraction: 0, tuckAmount: 0, residentBody: null, reducedMotion: true })
+      expect(sim.asleep).toBe(true)
+      expect(sim.settledVersion).toBeGreaterThan(beforeVer)
+
+      // 5. Doorway lintels block elevated jumps (R4 P2)
+      let dockState = { x: planX(600, w), y: 0, z: planZ(355, h), vy: 0, grounded: true }
+      let maxHeadInDoor = 0
+      const doorX = planX(647, w)
+      for (let i = 0; i < 60; i++) {
+        dockState = stepCharacter3D(mySpace, dockState, { dx: 0.03, dz: 0, dt: 1 / 60, jump: i === 0 }).state
+        if (Math.abs(dockState.x - doorX) < 0.1) {
+          maxHeadInDoor = Math.max(maxHeadInDoor, dockState.y + RESIDENT_HEIGHT)
+        }
+      }
+      expect(findCeilingHeight(mySpace, doorX, planZ(355, h), 1.0)).toBeLessThanOrEqual(2.1 + 1e-4)
+      expect(maxHeadInDoor).toBeLessThanOrEqual(2.1 + 1e-4)
+    }
+    finally {
+      myScene.dispose()
+    }
+
+    // 6. Oscillating fan uses a stable swept cylinder collider across head angles (R4 P3)
+    const studio = buildMockSceneForTemplate('studio')
+    try {
+      const fanModel = studio.deviceModels.get('fan')!
+      const fanHolder = studio.devices.get('fan')!.holder
+      const initialFan = extractSceneColliders({
+        home: studio.home,
+        furnitureRoot: studio.furnitureRoot,
+        furnitureObjects: studio.furnitureObjects,
+        devices: studio.devices,
+        doors: studio.doors,
+      }).find(c => c.id === 'device:fan')!
+      expect(initialFan.shape).toBe('cylinder')
+      fanModel.setVisual({ active: true, tone: 'cool', speed: 2, oscillating: true })
+      for (let i = 0; i < 23; i++) {
+        fanModel.update(0.1, i * 0.1, false)
+      }
+      const rotatedFan = extractSceneColliders({
+        home: studio.home,
+        furnitureRoot: studio.furnitureRoot,
+        furnitureObjects: studio.furnitureObjects,
+        devices: studio.devices,
+        doors: studio.doors,
+      }).find(c => c.id === 'device:fan')!
+      expect(rotatedFan.x0).toBeCloseTo(initialFan.x0, 4)
+      expect(rotatedFan.x1).toBeCloseTo(initialFan.x1, 4)
+      expect(rotatedFan.z0).toBeCloseTo(initialFan.z0, 4)
+      expect(rotatedFan.z1).toBeCloseTo(initialFan.z1, 4)
+      const studioSpace = buildWalkSpace(studio.home, null, {
+        sceneColliders: extractSceneColliders({
+          home: studio.home,
+          furnitureRoot: studio.furnitureRoot,
+          furnitureObjects: studio.furnitureObjects,
+          devices: studio.devices,
+          doors: studio.doors,
+        }),
+        placements: studio.placements,
+      })
+      const probeX = fanHolder.position.x - 0.25
+      const probeZ = fanHolder.position.z + 0.4
+      expect(isWalkable(studioSpace, probeX, probeZ)).toBe(false)
+    }
+    finally {
+      studio.dispose()
+    }
+
+    // 7. Bundled memory floorplans (including handheld showers) pass automated collision audit (R4 P3)
+    for (const id of ['video-home-01', 'video-home-02', 'video-home-03', 'video-home-04'] as const) {
+      const memScene = buildMockSceneForTemplate(id)
+      try {
+        const memColliders = extractSceneColliders({
+          home: memScene.home,
+          furnitureRoot: memScene.furnitureRoot,
+          furnitureObjects: memScene.furnitureObjects,
+          devices: memScene.devices,
+          doors: memScene.doors,
+        })
+        const memSpace = buildWalkSpace(memScene.home, null, { sceneColliders: memColliders, placements: memScene.placements })
+        const report = auditSceneColliders(memSpace, undefined, (s, x, z) => isWalkable(s, x, z))
+        const errors = report.issues.filter(issue => issue.severity === 'error')
+        expect(errors, `${id}: ${JSON.stringify(errors, null, 2)}`).toEqual([])
+      }
+      finally {
+        memScene.dispose()
+      }
     }
   })
 })

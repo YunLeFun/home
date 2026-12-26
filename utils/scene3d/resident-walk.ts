@@ -26,6 +26,8 @@ export const INTERACT_RANGE = 1.25
 
 const SUBSTEP_DISTANCE = 0.04
 const WALKABLE_EPSILON = 0.004
+const PLAN_DOOR_LINTEL_HEIGHT = 2.1
+const ELEVATION_HALL_LINTEL_HEIGHT = 2.12
 
 export interface WalkPoint {
   x: number
@@ -151,6 +153,7 @@ function pointToPolygonEdgeDistSq(px: number, pz: number, poly: HomePoint[]): nu
 function slicePlanWallGeometry(wall: PlanWall, width: number, height: number, wallRadius: number): { segments: WallSegment[], boxes: ColliderWallOBB[] } {
   const segments: WallSegment[] = []
   const boxes: ColliderWallOBB[] = []
+  const isRail = (wall.height ?? 'full') === 'rail'
   const openings = (wall.openings ?? []).map(opening => [opening.at / 100, (opening.at + opening.width) / 100] as const)
   const points = wall.points.map(p => ({ x: planX(p.x, width), z: planZ(p.y, height) }))
   let travelled = 0
@@ -175,6 +178,19 @@ function slicePlanWallGeometry(wall: PlanWall, width: number, height: number, wa
     for (const [a, b] of gaps) {
       if (a > cursor)
         solids.push([cursor, a])
+      if (!isRail) {
+        const lintelFrom = Math.max(0, a)
+        const lintelTo = Math.min(length, b)
+        if (lintelTo - lintelFrom >= 0.01) {
+          const lx0 = start.x + ux * lintelFrom
+          const lz0 = start.z + uz * lintelFrom
+          const lx1 = start.x + ux * lintelTo
+          const lz1 = start.z + uz * lintelTo
+          const lintelObb = segmentToWallOBB(lx0, lz0, lx1, lz1, WALL_HALF_THICKNESS, PLAN_DOOR_LINTEL_HEIGHT, PLAN3D.height)
+          if (lintelObb)
+            boxes.push(lintelObb)
+        }
+      }
       cursor = Math.max(cursor, b)
     }
     if (cursor < last)
@@ -378,6 +394,11 @@ export function buildWalkSpace(home: ResolvedHome, restrictRoomId: string | null
         const z = room.hallDoor.depth / 100
         if (start > rx0 + 0.01)
           addElevationWall(rx0, z, start, z)
+        if (end - start >= 0.01) {
+          const lintelObb = segmentToWallOBB(start, z, end, z, WALL_HALF_THICKNESS, ELEVATION_HALL_LINTEL_HEIGHT, SCENE3D.height)
+          if (lintelObb)
+            wallBoxes.push(lintelObb)
+        }
         if (rx1 > end + 0.01)
           addElevationWall(end, z, rx1, z)
       }
@@ -506,6 +527,13 @@ export function findCeilingHeight(space: WalkSpace, x: number, z: number, curren
     if (colliderHorizontalOverlap(c, x, z, headRadius))
       ceiling = c.y0
   })
+  const headRadiusSq = headRadius * headRadius
+  for (const wall of space.wallBoxes) {
+    if (wall.y0 >= ceiling || wall.y0 < minCeiling)
+      continue
+    if (closestPointOnWallOBB(x, z, wall).distSq < headRadiusSq)
+      ceiling = wall.y0
+  }
   return ceiling
 }
 
@@ -569,6 +597,127 @@ function pushOut(space: WalkSpace, x: number, z: number, y = 0, radius = RESIDEN
   return { x, z }
 }
 
+function segmentIntersectsWallSolid(ax: number, az: number, bx: number, bz: number, wall: ColliderWallOBB): boolean {
+  const nx = -wall.tz
+  const nz = wall.tx
+  const dax = ax - wall.cx
+  const daz = az - wall.cz
+  const dbx = bx - wall.cx
+  const dbz = bz - wall.cz
+  const u0 = dax * wall.tx + daz * wall.tz
+  const v0 = dax * nx + daz * nz
+  const u1 = dbx * wall.tx + dbz * wall.tz
+  const v1 = dbx * nx + dbz * nz
+  const du = u1 - u0
+  const dv = v1 - v0
+
+  if (Math.abs(u0) <= wall.halfLen && Math.abs(v0) <= wall.halfThick) {
+    if ((v0 > 0 && v1 < 0) || (v0 < 0 && v1 > 0)) {
+      const t = -v0 / dv
+      return Math.abs(u0 + t * du) <= wall.halfLen + 1e-4
+    }
+    return false
+  }
+
+  let tMin = 0
+  let tMax = 1
+  const clip = (p: number, q: number): boolean => {
+    if (Math.abs(p) < 1e-12)
+      return q >= 0
+    const r = q / p
+    if (p < 0) {
+      if (r > tMax) return false
+      if (r > tMin) tMin = r
+    }
+    else {
+      if (r < tMin) return false
+      if (r < tMax) tMax = r
+    }
+    return true
+  }
+
+  if (!clip(-du, u0 + wall.halfLen)) return false
+  if (!clip(du, wall.halfLen - u0)) return false
+  if (!clip(-dv, v0 + wall.halfThick)) return false
+  if (!clip(dv, wall.halfThick - v0)) return false
+  return tMin <= tMax
+}
+
+function canTransitionWithoutWallCrossing(
+  space: WalkSpace,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  y: number,
+): boolean {
+  const dist = Math.hypot(bx - ax, bz - az)
+  if (dist < 1e-7)
+    return true
+  const bodyTop = y + RESIDENT_HEIGHT
+  const maxAllowedSq = (RESIDENT_RADIUS - WALKABLE_EPSILON) ** 2
+  const activeWalls: Array<{ wall: ColliderWallOBB, minAllowedSq: number }> = []
+  for (const wall of space.wallBoxes) {
+    if (!verticalOverlaps(wall.y0, wall.y1, y, bodyTop))
+      continue
+    if (segmentIntersectsWallSolid(ax, az, bx, bz, wall))
+      return false
+    const startDistSq = closestPointOnWallOBB(ax, az, wall).distSq
+    activeWalls.push({ wall, minAllowedSq: Math.min(startDistSq, maxAllowedSq) - 1e-4 })
+  }
+
+  const steps = Math.max(1, Math.ceil(dist / SUBSTEP_DISTANCE))
+  const edgeMargin = space.plan ? 0 : RESIDENT_RADIUS
+  const startInside = isInsideFloor(space, ax, az, edgeMargin)
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    const px = ax + (bx - ax) * t
+    const pz = az + (bz - az) * t
+    if (startInside && !isInsideFloor(space, px, pz, edgeMargin))
+      return false
+    for (const entry of activeWalls) {
+      if (entry.minAllowedSq > 0 && closestPointOnWallOBB(px, pz, entry.wall).distSq < entry.minAllowedSq)
+        return false
+    }
+  }
+  return true
+}
+
+function nearestReachableWalkable(
+  space: WalkSpace,
+  from: WalkPoint,
+  maxRadius = 0.9,
+  y = 0,
+  grounded = true,
+  includeDynamic = true,
+): WalkPoint | null {
+  if (isWalkable(space, from.x, from.z, RESIDENT_RADIUS, y, includeDynamic, grounded))
+    return { x: from.x, z: from.z }
+  const step = 0.06
+  const angles = 24
+  for (let r = step; r <= maxRadius + 1e-6; r += step) {
+    let best: WalkPoint | null = null
+    let bestDist = Infinity
+    for (let i = 0; i < angles; i++) {
+      const a = (i / angles) * Math.PI * 2
+      const x = from.x + Math.cos(a) * r
+      const z = from.z + Math.sin(a) * r
+      if (!isWalkable(space, x, z, RESIDENT_RADIUS, y, includeDynamic, grounded))
+        continue
+      if (!canTransitionWithoutWallCrossing(space, from.x, from.z, x, z, y))
+        continue
+      const d = Math.hypot(x - from.x, z - from.z)
+      if (d < bestDist) {
+        bestDist = d
+        best = { x, z }
+      }
+    }
+    if (best)
+      return best
+  }
+  return null
+}
+
 export function resolveWalkMove(space: WalkSpace, from: WalkPoint, dx: number, dz: number, y = 0, grounded = true): WalkPoint {
   const total = Math.hypot(dx, dz)
   if (total < 1e-7)
@@ -580,17 +729,20 @@ export function resolveWalkMove(space: WalkSpace, from: WalkPoint, dx: number, d
   let cur = { x: from.x, z: from.z }
   for (let i = 0; i < steps; i++) {
     const candidate = pushOut(space, cur.x + sx, cur.z + sz, y, RESIDENT_RADIUS, grounded)
-    if (isWalkable(space, candidate.x, candidate.z, validateRadius, y, true, grounded)) {
+    if (isWalkable(space, candidate.x, candidate.z, validateRadius, y, true, grounded)
+      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, candidate.x, candidate.z, y)) {
       cur = candidate
       continue
     }
     const slideX = pushOut(space, cur.x + sx, cur.z, y, RESIDENT_RADIUS, grounded)
-    if (isWalkable(space, slideX.x, slideX.z, validateRadius, y, true, grounded)) {
+    if (isWalkable(space, slideX.x, slideX.z, validateRadius, y, true, grounded)
+      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, slideX.x, slideX.z, y)) {
       cur = slideX
       continue
     }
     const slideZ = pushOut(space, cur.x, cur.z + sz, y, RESIDENT_RADIUS, grounded)
-    if (isWalkable(space, slideZ.x, slideZ.z, validateRadius, y, true, grounded)) {
+    if (isWalkable(space, slideZ.x, slideZ.z, validateRadius, y, true, grounded)
+      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, slideZ.x, slideZ.z, y)) {
       cur = slideZ
       continue
     }
@@ -601,9 +753,10 @@ export function resolveWalkMove(space: WalkSpace, from: WalkPoint, dx: number, d
 
 function recoverValidPosition(space: WalkSpace, x: number, z: number, y: number, grounded: boolean): WalkPoint | null {
   const pushed = pushOut(space, x, z, y, RESIDENT_RADIUS, grounded)
-  if (isWalkable(space, pushed.x, pushed.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded))
+  if (isWalkable(space, pushed.x, pushed.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded)
+    && canTransitionWithoutWallCrossing(space, x, z, pushed.x, pushed.z, y))
     return pushed
-  return nearestWalkable(space, { x, z }, 0.85, y, grounded)
+  return nearestReachableWalkable(space, { x, z }, 0.9, y, grounded)
 }
 
 export function stepCharacter3D(
@@ -636,7 +789,9 @@ export function stepCharacter3D(
     // Automatic step-up onto low standable obstacles when horizontal movement was impeded.
     if (grounded && moved < total * 0.8) {
       const stepSupport = findSupportHeight(space, x + input.dx, z + input.dz, y, STEP_HEIGHT)
-      if (stepSupport > y + 0.005 && stepSupport - y <= STEP_HEIGHT) {
+      if (stepSupport > y + 0.005
+        && stepSupport - y <= STEP_HEIGHT
+        && checkClearanceAt(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, stepSupport, true, true)) {
         const stepNext = resolveWalkMove(space, { x, z }, input.dx, input.dz, stepSupport, true)
         const dStepX = stepNext.x - x
         const dStepZ = stepNext.z - z
@@ -644,6 +799,7 @@ export function stepCharacter3D(
         const forwardProgress = dStepX * input.dx + dStepZ * input.dz
         if (forwardProgress > 1e-6
           && stepMoved > moved + 1e-4
+          && stepMoved <= total + WALKABLE_EPSILON + 1e-3
           && findSupportHeight(space, stepNext.x, stepNext.z, y, STEP_HEIGHT) > y + 0.005
           && isWalkable(space, stepNext.x, stepNext.z, RESIDENT_RADIUS - WALKABLE_EPSILON, stepSupport, true, true)) {
           chosenX = stepNext.x
@@ -764,51 +920,32 @@ export function nearestWalkable(
   return null
 }
 
-function hasElevatedLineOfSight(space: WalkSpace, a: WalkPoint, b: WalkPoint, startY: number, includeDynamic = false): boolean {
-  const dist = Math.hypot(b.x - a.x, b.z - a.z)
-  if (dist < 1e-6)
-    return true
-  const steps = Math.max(1, Math.ceil(dist / 0.06))
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps
-    const x = a.x + (b.x - a.x) * t
-    const z = a.z + (b.z - a.z) * t
-    if (!checkClearanceAt(space, x, z, RESIDENT_RADIUS, startY, includeDynamic, true))
-      return false
-  }
-  return true
-}
-
-function nearestElevatedExit(
+function collectElevatedExits(
   space: WalkSpace,
   from: WalkPoint,
   startY: number,
-  maxRadius = 1.8,
+  maxRadius = 2.6,
   includeDynamic = false,
-): WalkPoint | null {
-  const step = 0.08
-  const angles = 16
-  for (let r = step; r <= maxRadius + 1e-6; r += step) {
-    let best: WalkPoint | null = null
-    let bestDist = Infinity
-    for (let i = 0; i < angles; i++) {
-      const a = (i / angles) * Math.PI * 2
-      const x = from.x + Math.cos(a) * r
-      const z = from.z + Math.sin(a) * r
-      if (!isWalkable(space, x, z, RESIDENT_RADIUS, 0, includeDynamic, true))
-        continue
-      if (!hasElevatedLineOfSight(space, from, { x, z }, startY, includeDynamic))
-        continue
-      const d = Math.hypot(x - from.x, z - from.z)
-      if (d < bestDist) {
-        bestDist = d
-        best = { x, z }
+): Array<{ point: WalkPoint, dist: number }> {
+  const exits: Array<{ point: WalkPoint, dist: number }> = []
+  const angles = 32
+  const step = 0.06
+  for (let i = 0; i < angles; i++) {
+    const a = (i / angles) * Math.PI * 2
+    const dx = Math.cos(a)
+    const dz = Math.sin(a)
+    for (let r = step; r <= maxRadius + 1e-6; r += step) {
+      const x = from.x + dx * r
+      const z = from.z + dz * r
+      if (!checkClearanceAt(space, x, z, RESIDENT_RADIUS, startY, includeDynamic, true))
+        break
+      if (isWalkable(space, x, z, RESIDENT_RADIUS, 0, includeDynamic, true)) {
+        exits.push({ point: { x, z }, dist: r })
+        break
       }
     }
-    if (best)
-      return best
   }
-  return null
+  return exits
 }
 
 function hasLineOfSight(space: WalkSpace, a: WalkPoint, b: WalkPoint, includeDynamic = false): boolean {
@@ -1146,42 +1283,44 @@ export function findWalkPath(
   startY = 0,
   includeDynamic = false,
 ): WalkPoint[] | null {
-  let start: WalkPoint | null
-  let elevatedExit: WalkPoint | null = null
-  if (startY > 0.02 && !isWalkable(space, from.x, from.z, RESIDENT_RADIUS, 0, includeDynamic, true)) {
-    elevatedExit = nearestElevatedExit(space, from, startY, 1.8, includeDynamic)
-    if (!elevatedExit)
+  const goal = nearestWalkable(space, to, 0.85, 0, true, includeDynamic)
+  if (!goal)
+    return null
+
+  const isElevatedStart = startY > 0.02 && !isWalkable(space, from.x, from.z, RESIDENT_RADIUS, 0, includeDynamic, true)
+  const finishWithExit = (path: WalkPoint[], exit: WalkPoint | null): WalkPoint[] => {
+    if (!exit)
+      return path
+    const first = path[0]
+    if (first && Math.hypot(first.x - exit.x, first.z - exit.z) > 0.05)
+      return [exit, ...path]
+    return path
+  }
+
+  let start: WalkPoint | null = null
+  let elevatedExits: Array<{ point: WalkPoint, dist: number }> | null = null
+  if (isElevatedStart) {
+    elevatedExits = collectElevatedExits(space, from, startY, 2.6, includeDynamic)
+    if (elevatedExits.length === 0)
       return null
-    start = elevatedExit
   }
   else {
     start = nearestWalkable(space, from, 0.6, 0, true, includeDynamic)
+    if (!start)
+      return null
+    if (Math.hypot(goal.x - start.x, goal.z - start.z) < 0.04)
+      return [goal]
+    if (hasLineOfSight(space, start, goal, includeDynamic))
+      return [goal]
   }
-  const goal = nearestWalkable(space, to, 0.85, 0, true, includeDynamic)
-  if (!start || !goal)
-    return null
-  const finishWithExit = (path: WalkPoint[]): WalkPoint[] => {
-    if (!elevatedExit)
-      return path
-    const first = path[0]
-    if (first && Math.hypot(first.x - elevatedExit.x, first.z - elevatedExit.z) > 0.05)
-      return [elevatedExit, ...path]
-    return path
-  }
-  if (Math.hypot(goal.x - start.x, goal.z - start.z) < 0.04)
-    return finishWithExit([goal])
-  if (hasLineOfSight(space, start, goal, includeDynamic))
-    return finishWithExit([goal])
 
   const grid = ensureGrid(space)
-  const sCell = nearestWalkableCell(space, grid, start, includeDynamic)
   const gCell = nearestWalkableCell(space, grid, goal, includeDynamic)
-  if (!sCell || !gCell)
+  if (!gCell)
     return null
 
   const { cols, rows, walkable } = grid
   const total = cols * rows
-  const startIdx = sCell.r * cols + sCell.c
   const goalIdx = gCell.r * cols + gCell.c
   const gScore = new Float32Array(total).fill(Infinity)
   const fScore = new Float32Array(total).fill(Infinity)
@@ -1228,9 +1367,38 @@ export function findWalkPath(
     return top
   }
 
-  gScore[startIdx] = 0
-  fScore[startIdx] = Math.hypot(gCell.c - sCell.c, gCell.r - sCell.r)
-  heapPush(startIdx)
+  const seedExitByIdx = new Map<number, WalkPoint>()
+  let singleStartIdx = -1
+  if (elevatedExits) {
+    for (const exit of elevatedExits) {
+      const direct = cellFor(grid, exit.point)
+      const directOk = Boolean(walkable[direct.r * cols + direct.c])
+        && (!includeDynamic || !isCellBlockedByDynamic(space, grid, direct.c, direct.r))
+      const eCell = directOk ? direct : nearestWalkableCell(space, grid, exit.point, includeDynamic)
+      if (!eCell)
+        continue
+      const eIdx = eCell.r * cols + eCell.c
+      const seedG = exit.dist / grid.cellSize
+      if (seedG < gScore[eIdx]!) {
+        gScore[eIdx] = seedG
+        fScore[eIdx] = seedG + Math.hypot(gCell.c - eCell.c, gCell.r - eCell.r)
+        cameFrom[eIdx] = -1
+        seedExitByIdx.set(eIdx, exit.point)
+        heapPush(eIdx)
+      }
+    }
+    if (heap.length === 0)
+      return null
+  }
+  else {
+    const sCell = nearestWalkableCell(space, grid, start!, includeDynamic)
+    if (!sCell)
+      return null
+    singleStartIdx = sCell.r * cols + sCell.c
+    gScore[singleStartIdx] = 0
+    fScore[singleStartIdx] = Math.hypot(gCell.c - sCell.c, gCell.r - sCell.r)
+    heapPush(singleStartIdx)
+  }
 
   let found = false
   while (heap.length > 0) {
@@ -1272,8 +1440,14 @@ export function findWalkPath(
   if (!found)
     return null
 
+  let rootIdx = goalIdx
   const raw: WalkPoint[] = []
-  for (let idx = goalIdx; idx !== -1 && idx !== startIdx; idx = cameFrom[idx]!) {
+  for (let idx = goalIdx; idx !== -1; idx = cameFrom[idx]!) {
+    rootIdx = idx
+    if (idx === singleStartIdx)
+      break
+    if (elevatedExits && cameFrom[idx] === -1)
+      break
     const r = Math.floor(idx / cols)
     const c = idx - r * cols
     raw.push({ x: grid.x0 + c * grid.cellSize, z: grid.z0 + r * grid.cellSize })
@@ -1284,9 +1458,12 @@ export function findWalkPath(
   else
     raw.push(goal)
 
+  const chosenExit = elevatedExits ? (seedExitByIdx.get(rootIdx) ?? null) : null
+  const anchorStart = chosenExit ?? start!
+
   // Greedy line-of-sight string-pulling
   const smoothed: WalkPoint[] = []
-  let anchor: WalkPoint = start
+  let anchor: WalkPoint = anchorStart
   let i = 0
   while (i < raw.length) {
     let farthest = i
@@ -1301,7 +1478,7 @@ export function findWalkPath(
     anchor = next
     i = farthest + 1
   }
-  return finishWithExit(smoothed)
+  return finishWithExit(smoothed, chosenExit)
 }
 
 export type InteractableKind = 'seat' | 'bed' | 'door' | 'cabinet' | 'curtain' | 'washer' | 'device'

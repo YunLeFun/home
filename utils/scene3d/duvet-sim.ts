@@ -63,6 +63,7 @@ export interface MasterDuvetSim {
   readonly foldTarget: number
   readonly isFolded: boolean
   readonly asleep: boolean
+  readonly settledVersion: number
   readonly canFold: boolean
   readonly ownsMesh: boolean
   setFoldTarget: (target: number, immediate?: boolean) => void
@@ -456,6 +457,7 @@ export function createMasterDuvetSim(options: MasterDuvetSimOptions): MasterDuve
   let foldProgress = initiallyFolded ? 1 : 0
   let foldTarget = initiallyFolded ? 1 : 0
   let asleep = true
+  let settledVersion = 0
   let dirty = false
   let pendingImpulse = false
   let calmTimer = 0
@@ -474,6 +476,7 @@ export function createMasterDuvetSim(options: MasterDuvetSimOptions): MasterDuve
       settledDeltaY[i] = posY[i]! - targetY[i]!
       settledDeltaZ[i] = posZ[i]! - targetZ[i]!
     }
+    settledVersion++
   }
   let meshOwned = false
 
@@ -1007,6 +1010,7 @@ export function createMasterDuvetSim(options: MasterDuvetSimOptions): MasterDuve
     get foldTarget() { return foldTarget },
     get isFolded() { return foldTarget >= 0.5 },
     get asleep() { return asleep },
+    get settledVersion() { return settledVersion },
     get canFold() { return canFold },
     get ownsMesh() { return meshOwned },
     setFoldTarget,
