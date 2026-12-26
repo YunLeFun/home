@@ -17,6 +17,7 @@ import {
   computeSeatPose,
   findBestRoomSpawn,
   findNearestInteractable,
+  findSupportHeight,
   findWalkPath,
   isWalkable,
   JOG_SPEED,
@@ -419,6 +420,7 @@ export class HomeScene3D {
   private walkSeatY = 0
   private walkAnchor: FurnitureSpec | null = null
   private walkReturnPos: WalkPoint | null = null
+  private walkReturnY = 0
   private nearbyInteractable: ResidentInteractable | null = null
   private lastInteractableKey = ''
   private deviceActive = new Map<DeviceKind, boolean>()
@@ -1875,6 +1877,7 @@ export class HomeScene3D {
     this.walkSeatY = 0
     this.walkAnchor = null
     this.walkReturnPos = null
+    this.walkReturnY = 0
     this.notifyInteractable(null)
   }
 
@@ -1940,24 +1943,42 @@ export class HomeScene3D {
     this.resetOrdinaryDuvets()
     const space = this.ensureWalkSpace()
     const desired = this.walkReturnPos ?? this.walkPos
+    const actualRoom = this.walkAnchor?.roomId
+      ?? (this.home ? roomAt(this.home.template, { x: desired.x, y: 0, z: desired.z }) : null)
+      ?? this.currentResidentRoom()
+    let targetY = 0
     if (space) {
       this.syncDynamicColliders(space)
-      const snapped = recoverValidPosition(space, desired.x, desired.z, 0, true)
-        ?? findBestRoomSpawn(space, desired, this.currentResidentRoom())
-        ?? nearestWalkable(space, desired, 1.2)
-      if (snapped)
-        this.walkPos = snapped
+      if (this.walkReturnY > 0.02) {
+        const elevatedSupport = findSupportHeight(space, desired.x, desired.z, this.walkReturnY, 0.05)
+        const elevatedSnapped = elevatedSupport > 0.02
+          ? recoverValidPosition(space, desired.x, desired.z, elevatedSupport, true)
+          : null
+        if (elevatedSnapped) {
+          this.walkPos = elevatedSnapped
+          targetY = elevatedSupport
+        }
+      }
+      if (targetY === 0) {
+        const snapped = recoverValidPosition(space, desired.x, desired.z, 0, true)
+          ?? findBestRoomSpawn(space, desired, actualRoom)
+          ?? (this.walkAnchor ? findBestRoomSpawn(space, { x: this.walkAnchor.x, z: this.walkAnchor.z ?? 0 }, actualRoom) : null)
+          ?? nearestWalkable(space, desired, 1.2)
+        if (snapped)
+          this.walkPos = snapped
+      }
     }
     else {
       this.walkPos = { ...desired }
     }
     this.walkPosture = 'stand'
     this.walkSeatY = 0
-    this.walkY = 0
+    this.walkY = targetY
     this.walkVy = 0
     this.walkGrounded = true
     this.walkAnchor = null
     this.walkReturnPos = null
+    this.walkReturnY = 0
     this.refreshNearbyInteractable()
     this.invalidate()
   }
@@ -2005,6 +2026,7 @@ export class HomeScene3D {
         return null
       const pose = computeSeatPose(spec)
       this.walkReturnPos = { ...this.walkPos }
+      this.walkReturnY = this.walkY
       this.walkPos = { x: pose.x, z: pose.z }
       this.walkSeatY = pose.y
       this.walkYaw = pose.yaw
@@ -2023,6 +2045,7 @@ export class HomeScene3D {
       if (!spec)
         return null
       this.walkReturnPos = { ...this.walkPos }
+      this.walkReturnY = this.walkY
       this.walkPosture = 'lie'
       this.walkAnchor = spec
       this.walkPath = []
@@ -2209,6 +2232,12 @@ export class HomeScene3D {
         const dz = wp.z - this.walkPos.z
         const dist = Math.hypot(dx, dz)
         if (dist < 0.08) {
+          if (this.walkPath.length > 1 && !this.walkGrounded && this.walkY > 0.02) {
+            dirX = 0
+            dirZ = 0
+            targetSpeed = 0
+            break
+          }
           this.walkPath.shift()
           continue
         }
@@ -2261,7 +2290,7 @@ export class HomeScene3D {
         delta = Math.atan2(Math.sin(delta), Math.cos(delta))
         this.walkYaw += this.options.reducedMotion ? delta : delta * (1 - Math.exp(-dt * 12))
       }
-      else if (this.walkPath.length > 0 && inputMag <= 0.01) {
+      else if (this.walkPath.length > 0 && inputMag <= 0.01 && this.walkGrounded) {
         const goal = this.walkPath.at(-1)!
         const replanned = space.dynamicColliders.length > 0
           ? findWalkPath(space, this.walkPos, goal, this.walkY, true)

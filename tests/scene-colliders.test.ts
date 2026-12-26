@@ -945,8 +945,9 @@ describe('3D game-engine capsule character controller', () => {
     finally {
       myScene.dispose()
     }
+  })
 
-    // 6. Oscillating fan uses a stable swept cylinder collider across head angles (R4 P3)
+  it('uses a stable swept cylinder collider for oscillating fans across head angles', () => {
     const studio = buildMockSceneForTemplate('studio')
     try {
       const fanModel = studio.deviceModels.get('fan')!
@@ -991,26 +992,25 @@ describe('3D game-engine capsule character controller', () => {
     finally {
       studio.dispose()
     }
+  })
 
-    // 7. Bundled memory floorplans (including handheld showers) pass automated collision audit (R4 P3)
-    for (const id of ['video-home-01', 'video-home-02', 'video-home-03', 'video-home-04'] as const) {
-      const memScene = buildMockSceneForTemplate(id)
-      try {
-        const memColliders = extractSceneColliders({
-          home: memScene.home,
-          furnitureRoot: memScene.furnitureRoot,
-          furnitureObjects: memScene.furnitureObjects,
-          devices: memScene.devices,
-          doors: memScene.doors,
-        })
-        const memSpace = buildWalkSpace(memScene.home, null, { sceneColliders: memColliders, placements: memScene.placements })
-        const report = auditSceneColliders(memSpace, undefined, (s, x, z) => isWalkable(s, x, z))
-        const errors = report.issues.filter(issue => issue.severity === 'error')
-        expect(errors, `${id}: ${JSON.stringify(errors, null, 2)}`).toEqual([])
-      }
-      finally {
-        memScene.dispose()
-      }
+  it.each(['video-home-01', 'video-home-02', 'video-home-03', 'video-home-04'] as const)('passes automated collision audit on bundled floorplan %s', (id) => {
+    const memScene = buildMockSceneForTemplate(id)
+    try {
+      const memColliders = extractSceneColliders({
+        home: memScene.home,
+        furnitureRoot: memScene.furnitureRoot,
+        furnitureObjects: memScene.furnitureObjects,
+        devices: memScene.devices,
+        doors: memScene.doors,
+      })
+      const memSpace = buildWalkSpace(memScene.home, null, { sceneColliders: memColliders, placements: memScene.placements })
+      const report = auditSceneColliders(memSpace, undefined, (s, x, z) => isWalkable(s, x, z))
+      const errors = report.issues.filter(issue => issue.severity === 'error')
+      expect(errors, `${id}: ${JSON.stringify(errors, null, 2)}`).toEqual([])
+    }
+    finally {
+      memScene.dispose()
     }
   })
 
@@ -1193,6 +1193,114 @@ describe('3D game-engine capsule character controller', () => {
     }
     finally {
       kit.dispose()
+    }
+  })
+
+  it('passes Round 6 regressions (furniture anti-tunneling, consistent ceiling radius, descent wait, bedroom-b spawn)', () => {
+    const aptHome = resolveHomeLayout('cloud-apartment')
+
+    // 1. Collision recovery must not tunnel through furniture (R6 P1)
+    const radiator: ColliderBox3D = { id: 'rad', kind: 'furniture', x0: 0, x1: 0.12, y0: 0, y1: 0.65, z0: 1.0, z1: 3.0, standable: false }
+    const vac = buildRobotDynamicCollider(-0.32, 2.0, true)!
+    vac.z0 = 1.73
+    vac.z1 = 2.27
+    const radSpace = buildWalkSpace(aptHome, null, { sceneColliders: [radiator] })
+    radSpace.dynamicColliders = [vac]
+    let radState = { x: -0.45, y: 0, z: 2.0, vy: 0, grounded: true }
+    const dt = 1 / 60
+    for (let i = 0; i < 60; i++) {
+      radState = stepCharacter3D(radSpace, radState, { dx: WALK_SPEED * dt, dz: 0, dt, jump: i === 0 }).state
+      expect(radState.x).toBeLessThan(0)
+    }
+
+    // 3. Elevated descent waits before following floor route under shelf (R6 P2)
+    const table: ColliderBox3D = { id: 'tbl', kind: 'furniture', x0: -0.6, x1: 0.6, y0: 0, y1: 0.42, z0: 1.2, z1: 2.8, standable: true }
+    const shelf: ColliderBox3D = { id: 'shf', kind: 'furniture', x0: 1.0, x1: 2.6, y0: 1.25, y1: 1.5, z0: 1.2, z1: 2.8, standable: false }
+    const descSpace = buildWalkSpace(aptHome, null, { sceneColliders: [table, shelf] })
+    const descPath = findWalkPath(descSpace, { x: 0.2, z: 2.0 }, { x: 2.0, z: 2.0 }, 0.42)
+    expect(descPath).not.toBeNull()
+    let descState = { x: 0.2, y: 0.42, z: 2.0, vy: 0, grounded: true }
+    const route = [...descPath!]
+    for (let i = 0; i < 360 && route.length > 0; i++) {
+      const wp = route[0]!
+      const dx = wp.x - descState.x
+      const dz = wp.z - descState.z
+      const dist = Math.hypot(dx, dz)
+      if (dist < 0.08) {
+        if (route.length > 1 && !descState.grounded && descState.y > 0.02) {
+          descState = stepCharacter3D(descSpace, descState, { dx: 0, dz: 0, dt }).state
+          continue
+        }
+        route.shift()
+        continue
+      }
+      const stepLen = Math.min(dist, WALK_SPEED * dt)
+      descState = stepCharacter3D(descSpace, descState, { dx: (dx / dist) * stepLen, dz: (dz / dist) * stepLen, dt }).state
+    }
+    expect(Math.hypot(descState.x - 2.0, descState.z - 2.0)).toBeLessThan(0.2)
+
+    // 5. Ceiling collision uses full RESIDENT_RADIUS so stationary jumps never enter invalid overlap (R6 P3)
+    const ceilSpace = buildWalkSpace(aptHome, null, { sceneColliders: [shelf] })
+    let ceilState = { x: 0.84, y: 0, z: 2.0, vy: 0, grounded: true }
+    let ceilHit = false
+    for (let i = 0; i < 60; i++) {
+      const res = stepCharacter3D(ceilSpace, ceilState, { dx: 0, dz: 0, dt, jump: i === 0 })
+      ceilState = res.state
+      if (res.hitCeiling)
+        ceilHit = true
+      expect(isWalkable(ceilSpace, ceilState.x, ceilState.z, RESIDENT_RADIUS - 0.004, ceilState.y, true, ceilState.grounded)).toBe(true)
+      expect(Math.abs(ceilState.x - 0.84)).toBeLessThan(1e-6)
+    }
+    expect(ceilHit).toBe(true)
+  })
+
+  it('passes Round 6 my-home regressions (bedroom-b spawn preservation and coffee table sliding exit)', () => {
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+
+      // 2. Bedroom-B fallback spawn remains inside bedroom-b instead of overview's default living room (R6 P2)
+      const bSpawn = findBestRoomSpawn(mySpace, { x: 3.63, z: -3.28 }, 'home-bedroom-b')
+      expect(bSpawn).not.toBeNull()
+      expect(bSpawn!.x).toBeGreaterThan(planX(647, w))
+
+      // 4. Controller-sliding elevated exit finds a traversable route from coffee table (406, 440) to (440, 220) (R6 P2)
+      const start = { x: planX(406, w), z: planZ(440, h) }
+      const goal = { x: planX(440, w), z: planZ(220, h) }
+      const path = findWalkPath(mySpace, start, goal, 0.4905)
+      expect(path).not.toBeNull()
+      let sim = { x: start.x, y: 0.4905, z: start.z, vy: 0, grounded: true }
+      const route = [...path!]
+      const dt = 1 / 60
+      for (let i = 0; i < 600 && route.length > 0; i++) {
+        const wp = route[0]!
+        const dx = wp.x - sim.x
+        const dz = wp.z - sim.z
+        const dist = Math.hypot(dx, dz)
+        if (dist < 0.08) {
+          if (route.length > 1 && !sim.grounded && sim.y > 0.02) {
+            sim = stepCharacter3D(mySpace, sim, { dx: 0, dz: 0, dt }).state
+            continue
+          }
+          route.shift()
+          continue
+        }
+        const stepLen = Math.min(dist, WALK_SPEED * dt)
+        sim = stepCharacter3D(mySpace, sim, { dx: (dx / dist) * stepLen, dz: (dz / dist) * stepLen, dt }).state
+      }
+      expect(Math.hypot(sim.x - goal.x, sim.z - goal.z)).toBeLessThan(0.25)
+    }
+    finally {
+      myScene.dispose()
     }
   })
 })

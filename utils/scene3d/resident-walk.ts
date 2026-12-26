@@ -85,6 +85,7 @@ export interface CharacterStepInput {
   dz: number
   dt: number
   jump?: boolean
+  includeDynamic?: boolean
 }
 
 export interface CharacterStepResult {
@@ -502,6 +503,7 @@ export function findSupportHeight(
   z: number,
   currentY: number,
   maxStepUp = STEP_HEIGHT,
+  includeDynamic = true,
 ): number {
   let support = 0
   const footRadius = RESIDENT_RADIUS * 0.72
@@ -513,20 +515,26 @@ export function findSupportHeight(
       return
     if (colliderHorizontalOverlap(c, x, z, footRadius))
       support = c.y1
-  })
+  }, includeDynamic)
   return support
 }
 
-export function findCeilingHeight(space: WalkSpace, x: number, z: number, currentY: number): number {
+export function findCeilingHeight(
+  space: WalkSpace,
+  x: number,
+  z: number,
+  currentY: number,
+  includeDynamic = true,
+): number {
   let ceiling = Infinity
-  const headRadius = RESIDENT_RADIUS * 0.85
+  const headRadius = RESIDENT_RADIUS
   const minCeiling = currentY + RESIDENT_HEIGHT - 0.05
   forEachActiveCollider(space, (c) => {
     if (c.y0 >= ceiling || c.y0 < minCeiling)
       return
     if (colliderHorizontalOverlap(c, x, z, headRadius))
       ceiling = c.y0
-  })
+  }, includeDynamic)
   const headRadiusSq = headRadius * headRadius
   for (const wall of space.wallBoxes) {
     if (wall.y0 >= ceiling || wall.y0 < minCeiling)
@@ -559,7 +567,15 @@ function pushOutWallOBB(x: number, z: number, wall: ColliderWallOBB, radius: num
   return { x, z, pushed: 0 }
 }
 
-function pushOut(space: WalkSpace, x: number, z: number, y = 0, radius = RESIDENT_RADIUS, grounded = true): WalkPoint {
+function pushOut(
+  space: WalkSpace,
+  x: number,
+  z: number,
+  y = 0,
+  radius = RESIDENT_RADIUS,
+  grounded = true,
+  includeDynamic = true,
+): WalkPoint {
   const bodyTop = y + RESIDENT_HEIGHT
   const margin = space.plan ? 0 : radius
 
@@ -574,7 +590,7 @@ function pushOut(space: WalkSpace, x: number, z: number, y = 0, radius = RESIDEN
       z = res.z
       if (res.pushed > maxPush)
         maxPush = res.pushed
-    })
+    }, includeDynamic)
     for (const wall of space.wallBoxes) {
       if (!verticalOverlaps(wall.y0, wall.y1, y, bodyTop))
         continue
@@ -653,6 +669,27 @@ function doorBoxToOBB(c: ColliderBox3D): ColliderWallOBB {
   return { cx, cz, tx: 0, tz: 1, halfLen: hz, halfThick: hx, y0: c.y0, y1: c.y1 }
 }
 
+function segmentIntersectsSolidDisk(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  radius: number,
+): boolean {
+  const rSq = radius * radius
+  if ((ax - cx) ** 2 + (az - cz) ** 2 <= rSq)
+    return false
+  const dx = bx - ax
+  const dz = bz - az
+  const lenSq = dx * dx + dz * dz
+  const t = lenSq > 1e-12 ? clamp(((cx - ax) * dx + (cz - az) * dz) / lenSq, 0, 1) : 0
+  const px = ax + t * dx
+  const pz = az + t * dz
+  return (px - cx) ** 2 + (pz - cz) ** 2 <= rSq
+}
+
 function canTransitionWithoutWallCrossing(
   space: WalkSpace,
   ax: number,
@@ -660,12 +697,15 @@ function canTransitionWithoutWallCrossing(
   bx: number,
   bz: number,
   y: number,
+  grounded = true,
+  includeDynamic = true,
 ): boolean {
   const dist = Math.hypot(bx - ax, bz - az)
   if (dist < 1e-7)
     return true
   const bodyTop = y + RESIDENT_HEIGHT
-  const maxAllowedSq = (RESIDENT_RADIUS - WALKABLE_EPSILON) ** 2
+  const validateRadius = RESIDENT_RADIUS - WALKABLE_EPSILON
+  const maxAllowedSq = validateRadius * validateRadius
   const activeWalls: Array<{ wall: ColliderWallOBB, minAllowedSq: number }> = []
   for (const wall of space.wallBoxes) {
     if (!verticalOverlaps(wall.y0, wall.y1, y, bodyTop))
@@ -675,17 +715,38 @@ function canTransitionWithoutWallCrossing(
     const startDistSq = closestPointOnWallOBB(ax, az, wall).distSq
     activeWalls.push({ wall, minAllowedSq: Math.min(startDistSq, maxAllowedSq) - 1e-4 })
   }
-  for (const c of space.colliders) {
-    if (c.kind !== 'door')
-      continue
-    if (!verticalOverlaps(c.y0, c.y1, y + 0.01, bodyTop))
-      continue
-    const obb = doorBoxToOBB(c)
-    if (segmentIntersectsWallSolid(ax, az, bx, bz, obb))
+
+  const interveningColliders: ColliderBox3D[] = []
+  const blockedByCollider = forEachActiveCollider(space, (c) => {
+    const bodyBottom = grounded && c.standable ? y + STEP_HEIGHT : y + 0.01
+    if (!verticalOverlaps(c.y0, c.y1, bodyBottom, bodyTop))
       return false
-    const startDistSq = closestPointOnWallOBB(ax, az, obb).distSq
-    activeWalls.push({ wall: obb, minAllowedSq: Math.min(startDistSq, maxAllowedSq) - 1e-4 })
-  }
+    if (c.kind === 'door') {
+      const obb = doorBoxToOBB(c)
+      if (segmentIntersectsWallSolid(ax, az, bx, bz, obb))
+        return true
+      const startDistSq = closestPointOnWallOBB(ax, az, obb).distSq
+      activeWalls.push({ wall: obb, minAllowedSq: Math.min(startDistSq, maxAllowedSq) - 1e-4 })
+      return false
+    }
+    if (c.shape === 'cylinder') {
+      const cx = (c.x0 + c.x1) / 2
+      const cz = (c.z0 + c.z1) / 2
+      const cr = Math.max(c.x1 - c.x0, c.z1 - c.z0) / 2
+      if (segmentIntersectsSolidDisk(ax, az, bx, bz, cx, cz, cr))
+        return true
+    }
+    else {
+      const obb = doorBoxToOBB(c)
+      if (segmentIntersectsWallSolid(ax, az, bx, bz, obb))
+        return true
+    }
+    if (!colliderHorizontalOverlap(c, ax, az, validateRadius))
+      interveningColliders.push(c)
+    return false
+  }, includeDynamic)
+  if (blockedByCollider)
+    return false
 
   const steps = Math.max(1, Math.ceil(dist / SUBSTEP_DISTANCE))
   const edgeMargin = space.plan ? 0 : RESIDENT_RADIUS
@@ -698,6 +759,10 @@ function canTransitionWithoutWallCrossing(
       return false
     for (const entry of activeWalls) {
       if (entry.minAllowedSq > 0 && closestPointOnWallOBB(px, pz, entry.wall).distSq < entry.minAllowedSq)
+        return false
+    }
+    for (const c of interveningColliders) {
+      if (colliderHorizontalOverlap(c, px, pz, validateRadius))
         return false
     }
   }
@@ -725,7 +790,7 @@ function nearestReachableWalkable(
       const z = from.z + Math.sin(a) * r
       if (!isWalkable(space, x, z, RESIDENT_RADIUS, y, includeDynamic, grounded))
         continue
-      if (!canTransitionWithoutWallCrossing(space, from.x, from.z, x, z, y))
+      if (!canTransitionWithoutWallCrossing(space, from.x, from.z, x, z, y, grounded, includeDynamic))
         continue
       const d = Math.hypot(x - from.x, z - from.z)
       if (d < bestDist) {
@@ -739,7 +804,15 @@ function nearestReachableWalkable(
   return null
 }
 
-export function resolveWalkMove(space: WalkSpace, from: WalkPoint, dx: number, dz: number, y = 0, grounded = true): WalkPoint {
+export function resolveWalkMove(
+  space: WalkSpace,
+  from: WalkPoint,
+  dx: number,
+  dz: number,
+  y = 0,
+  grounded = true,
+  includeDynamic = true,
+): WalkPoint {
   const total = Math.hypot(dx, dz)
   if (total < 1e-7)
     return { x: from.x, z: from.z }
@@ -749,21 +822,21 @@ export function resolveWalkMove(space: WalkSpace, from: WalkPoint, dx: number, d
   const validateRadius = RESIDENT_RADIUS - WALKABLE_EPSILON
   let cur = { x: from.x, z: from.z }
   for (let i = 0; i < steps; i++) {
-    const candidate = pushOut(space, cur.x + sx, cur.z + sz, y, RESIDENT_RADIUS, grounded)
-    if (isWalkable(space, candidate.x, candidate.z, validateRadius, y, true, grounded)
-      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, candidate.x, candidate.z, y)) {
+    const candidate = pushOut(space, cur.x + sx, cur.z + sz, y, RESIDENT_RADIUS, grounded, includeDynamic)
+    if (isWalkable(space, candidate.x, candidate.z, validateRadius, y, includeDynamic, grounded)
+      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, candidate.x, candidate.z, y, grounded, includeDynamic)) {
       cur = candidate
       continue
     }
-    const slideX = pushOut(space, cur.x + sx, cur.z, y, RESIDENT_RADIUS, grounded)
-    if (isWalkable(space, slideX.x, slideX.z, validateRadius, y, true, grounded)
-      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, slideX.x, slideX.z, y)) {
+    const slideX = pushOut(space, cur.x + sx, cur.z, y, RESIDENT_RADIUS, grounded, includeDynamic)
+    if (isWalkable(space, slideX.x, slideX.z, validateRadius, y, includeDynamic, grounded)
+      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, slideX.x, slideX.z, y, grounded, includeDynamic)) {
       cur = slideX
       continue
     }
-    const slideZ = pushOut(space, cur.x, cur.z + sz, y, RESIDENT_RADIUS, grounded)
-    if (isWalkable(space, slideZ.x, slideZ.z, validateRadius, y, true, grounded)
-      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, slideZ.x, slideZ.z, y)) {
+    const slideZ = pushOut(space, cur.x, cur.z + sz, y, RESIDENT_RADIUS, grounded, includeDynamic)
+    if (isWalkable(space, slideZ.x, slideZ.z, validateRadius, y, includeDynamic, grounded)
+      && canTransitionWithoutWallCrossing(space, cur.x, cur.z, slideZ.x, slideZ.z, y, grounded, includeDynamic)) {
       cur = slideZ
       continue
     }
@@ -772,14 +845,21 @@ export function resolveWalkMove(space: WalkSpace, from: WalkPoint, dx: number, d
   return cur
 }
 
-export function recoverValidPosition(space: WalkSpace, x: number, z: number, y = 0, grounded = true): WalkPoint | null {
-  if (isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded))
+export function recoverValidPosition(
+  space: WalkSpace,
+  x: number,
+  z: number,
+  y = 0,
+  grounded = true,
+  includeDynamic = true,
+): WalkPoint | null {
+  if (isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, grounded))
     return { x, z }
-  const pushed = pushOut(space, x, z, y, RESIDENT_RADIUS, grounded)
-  if (isWalkable(space, pushed.x, pushed.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded)
-    && canTransitionWithoutWallCrossing(space, x, z, pushed.x, pushed.z, y))
+  const pushed = pushOut(space, x, z, y, RESIDENT_RADIUS, grounded, includeDynamic)
+  if (isWalkable(space, pushed.x, pushed.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, grounded)
+    && canTransitionWithoutWallCrossing(space, x, z, pushed.x, pushed.z, y, grounded, includeDynamic))
     return pushed
-  return nearestReachableWalkable(space, { x, z }, 0.9, y, grounded)
+  return nearestReachableWalkable(space, { x, z }, 0.9, y, grounded, includeDynamic)
 }
 
 export function stepCharacter3D(
@@ -787,6 +867,7 @@ export function stepCharacter3D(
   state: CharacterState3D,
   input: CharacterStepInput,
 ): CharacterStepResult {
+  const includeDynamic = input.includeDynamic ?? true
   let x = state.x
   let y = state.y
   let z = state.z
@@ -803,7 +884,7 @@ export function stepCharacter3D(
   const total = Math.hypot(input.dx, input.dz)
   let moved = 0
   if (total >= 1e-7) {
-    const next = resolveWalkMove(space, { x, z }, input.dx, input.dz, y, grounded)
+    const next = resolveWalkMove(space, { x, z }, input.dx, input.dz, y, grounded, includeDynamic)
     moved = Math.hypot(next.x - x, next.z - z)
     let chosenX = next.x
     let chosenZ = next.z
@@ -811,11 +892,11 @@ export function stepCharacter3D(
 
     // Automatic step-up onto low standable obstacles when horizontal movement was impeded.
     if (grounded && moved < total * 0.8) {
-      const stepSupport = findSupportHeight(space, x + input.dx, z + input.dz, y, STEP_HEIGHT)
+      const stepSupport = findSupportHeight(space, x + input.dx, z + input.dz, y, STEP_HEIGHT, includeDynamic)
       if (stepSupport > y + 0.005
         && stepSupport - y <= STEP_HEIGHT
-        && checkClearanceAt(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, stepSupport, true, true)) {
-        const stepNext = resolveWalkMove(space, { x, z }, input.dx, input.dz, stepSupport, true)
+        && checkClearanceAt(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, stepSupport, includeDynamic, true)) {
+        const stepNext = resolveWalkMove(space, { x, z }, input.dx, input.dz, stepSupport, true, includeDynamic)
         const dStepX = stepNext.x - x
         const dStepZ = stepNext.z - z
         const stepMoved = Math.hypot(dStepX, dStepZ)
@@ -823,8 +904,8 @@ export function stepCharacter3D(
         if (forwardProgress > 1e-6
           && stepMoved > moved + 1e-4
           && stepMoved <= total + WALKABLE_EPSILON + 1e-3
-          && findSupportHeight(space, stepNext.x, stepNext.z, y, STEP_HEIGHT) > y + 0.005
-          && isWalkable(space, stepNext.x, stepNext.z, RESIDENT_RADIUS - WALKABLE_EPSILON, stepSupport, true, true)) {
+          && findSupportHeight(space, stepNext.x, stepNext.z, y, STEP_HEIGHT, includeDynamic) > y + 0.005
+          && isWalkable(space, stepNext.x, stepNext.z, RESIDENT_RADIUS - WALKABLE_EPSILON, stepSupport, includeDynamic, true)) {
           chosenX = stepNext.x
           chosenZ = stepNext.z
           chosenY = stepSupport
@@ -839,8 +920,8 @@ export function stepCharacter3D(
   }
 
   // Always validate and recover overlapping characters, even while movement input is held.
-  if (!isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded)) {
-    const safe = recoverValidPosition(space, x, z, y, grounded)
+  if (!isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, grounded)) {
+    const safe = recoverValidPosition(space, x, z, y, grounded, includeDynamic)
     if (safe) {
       moved = Math.max(moved, Math.hypot(safe.x - x, safe.z - z))
       x = safe.x
@@ -850,7 +931,7 @@ export function stepCharacter3D(
 
   const prevY = y
   if (grounded) {
-    const groundSupport = findSupportHeight(space, x, z, y, STEP_HEIGHT)
+    const groundSupport = findSupportHeight(space, x, z, y, STEP_HEIGHT, includeDynamic)
     if (y > groundSupport + 0.005)
       grounded = false
   }
@@ -861,15 +942,15 @@ export function stepCharacter3D(
     const nextVy = vy - JUMP_GRAVITY * input.dt
     y = nextY
     vy = nextVy
-    const ceilingY = findCeilingHeight(space, x, z, prevY)
+    const ceilingY = findCeilingHeight(space, x, z, prevY, includeDynamic)
     if (y + RESIDENT_HEIGHT > ceilingY) {
-      y = Math.max(0, ceilingY - RESIDENT_HEIGHT)
+      y = Math.max(0, ceilingY - RESIDENT_HEIGHT - 1e-5)
       hitCeiling = true
       if (vy > 0)
         vy = 0
     }
     if (vy <= 0) {
-      const airSupport = findSupportHeight(space, x, z, prevY, 0.02)
+      const airSupport = findSupportHeight(space, x, z, prevY, 0.02, includeDynamic)
       if (y <= airSupport) {
         y = airSupport
         vy = 0
@@ -879,8 +960,8 @@ export function stepCharacter3D(
     }
   }
   else {
-    const groundSupport = findSupportHeight(space, x, z, y, STEP_HEIGHT)
-    if (groundSupport > y + 0.005 && !isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, groundSupport, true, true)) {
+    const groundSupport = findSupportHeight(space, x, z, y, STEP_HEIGHT, includeDynamic)
+    if (groundSupport > y + 0.005 && !isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, groundSupport, includeDynamic, true)) {
       // Reject stepping up when there is insufficient headroom above the elevated surface.
       x = state.x
       z = state.z
@@ -894,8 +975,8 @@ export function stepCharacter3D(
   }
 
   // If dropping off a raised surface moved XiaoYun into a wider collider below, recover to a valid spot.
-  if (y < prevY - 1e-4 && !isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, true, grounded)) {
-    const safe = recoverValidPosition(space, x, z, y, grounded)
+  if (y < prevY - 1e-4 && !isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, grounded)) {
+    const safe = recoverValidPosition(space, x, z, y, grounded, includeDynamic)
     if (safe) {
       x = safe.x
       z = safe.z
@@ -960,73 +1041,77 @@ function hasVerticalDropClearance(
   return true
 }
 
+interface ElevatedExit {
+  point: WalkPoint
+  dist: number
+  prefix: WalkPoint[]
+}
+
+function buildExitPrefix(from: WalkPoint, trail: WalkPoint[], exit: WalkPoint): WalkPoint[] {
+  const dx = exit.x - from.x
+  const dz = exit.z - from.z
+  const len = Math.hypot(dx, dz)
+  if (len < 1e-4 || trail.length < 3)
+    return [exit]
+  let maxDev = 0
+  let peak: WalkPoint | null = null
+  for (let i = 1; i < trail.length - 1; i++) {
+    const p = trail[i]!
+    const dev = Math.abs((p.x - from.x) * dz - (p.z - from.z) * dx) / len
+    if (dev > maxDev) {
+      maxDev = dev
+      peak = p
+    }
+  }
+  return maxDev > 0.08 && peak ? [peak, exit] : [exit]
+}
+
 function collectElevatedExits(
   space: WalkSpace,
   from: WalkPoint,
   startY: number,
   maxRadius = 2.6,
   includeDynamic = false,
-): Array<{ point: WalkPoint, dist: number }> {
-  const exits: Array<{ point: WalkPoint, dist: number }> = []
+): ElevatedExit[] {
+  const exits: ElevatedExit[] = []
   const angles = 32
-  const dt = 1 / 60
+  const dt = 1 / 30
   const stepDist = WALK_SPEED * dt
+  const maxSteps = Math.ceil(maxRadius / stepDist) + 12
   for (let i = 0; i < angles; i++) {
     const a = (i / angles) * Math.PI * 2
     const dx = Math.cos(a)
     const dz = Math.sin(a)
-    let curX = from.x
-    let curZ = from.z
-    let curY = startY
-    let vy = 0
-    let grounded = true
+    let sim: CharacterState3D = { x: from.x, y: startY, z: from.z, vy: 0, grounded: true }
     let travelled = 0
-    while (travelled + stepDist <= maxRadius + 1e-6) {
-      const nextX = curX + dx * stepDist
-      const nextZ = curZ + dz * stepDist
-      if (!checkClearanceAt(space, nextX, nextZ, RESIDENT_RADIUS, curY, includeDynamic, grounded))
-        break
-      if (!canTransitionWithoutWallCrossing(space, curX, curZ, nextX, nextZ, curY))
-        break
-      curX = nextX
-      curZ = nextZ
-      travelled += stepDist
+    const trail: WalkPoint[] = [{ x: from.x, z: from.z }]
+    for (let step = 0; step < maxSteps; step++) {
+      const res = stepCharacter3D(space, sim, {
+        dx: dx * stepDist,
+        dz: dz * stepDist,
+        dt,
+        includeDynamic,
+      })
+      sim = res.state
+      travelled += res.moved
+      const prev = trail[trail.length - 1]!
+      if (Math.hypot(sim.x - prev.x, sim.z - prev.z) > 0.04)
+        trail.push({ x: sim.x, z: sim.z })
 
-      if (grounded) {
-        const support = findSupportHeight(space, curX, curZ, curY, STEP_HEIGHT)
-        if (curY > support + 0.005) {
-          grounded = false
-        }
-        else {
-          if (support > curY + 0.005 && !checkClearanceAt(space, curX, curZ, RESIDENT_RADIUS, support, includeDynamic, true))
-            break
-          curY = support
-        }
-      }
-      if (!grounded) {
-        const prevY = curY
-        const nextY = curY + vy * dt - 0.5 * JUMP_GRAVITY * dt * dt
-        vy -= JUMP_GRAVITY * dt
-        const airSupport = findSupportHeight(space, curX, curZ, prevY, 0.02)
-        if (nextY <= airSupport) {
-          curY = airSupport
-          vy = 0
-          grounded = true
-          if (!checkClearanceAt(space, curX, curZ, RESIDENT_RADIUS, curY, includeDynamic, true))
-            break
-        }
-        else {
-          curY = nextY
-          if (!checkClearanceAt(space, curX, curZ, RESIDENT_RADIUS, curY, includeDynamic, false))
-            break
-        }
-      }
-
-      if (isWalkable(space, curX, curZ, RESIDENT_RADIUS, 0, includeDynamic, true)
-        && (curY <= 0.02 || hasVerticalDropClearance(space, curX, curZ, curY, 0, includeDynamic))) {
-        exits.push({ point: { x: curX, z: curZ }, dist: travelled })
+      if (isWalkable(space, sim.x, sim.z, RESIDENT_RADIUS, 0, includeDynamic, true)
+        && (sim.y <= 0.02 || hasVerticalDropClearance(space, sim.x, sim.z, sim.y, 0, includeDynamic))) {
+        const exit: WalkPoint = { x: sim.x, z: sim.z }
+        exits.push({
+          point: exit,
+          dist: travelled,
+          prefix: buildExitPrefix(from, trail, exit),
+        })
         break
       }
+      if (res.moved < 1e-4 && sim.grounded)
+        break
+      if (travelled > maxRadius)
+        break
     }
   }
   return exits
@@ -1372,17 +1457,18 @@ export function findWalkPath(
     return null
 
   const isElevatedStart = startY > 0.02 && !isWalkable(space, from.x, from.z, RESIDENT_RADIUS, 0, includeDynamic, true)
-  const finishWithExit = (path: WalkPoint[], exit: WalkPoint | null): WalkPoint[] => {
-    if (!exit)
+  const finishWithExit = (path: WalkPoint[], prefix: WalkPoint[] | null): WalkPoint[] => {
+    if (!prefix || prefix.length === 0)
       return path
     const first = path[0]
-    if (first && Math.hypot(first.x - exit.x, first.z - exit.z) > 0.05)
-      return [exit, ...path]
-    return path
+    const lastPrefix = prefix[prefix.length - 1]!
+    if (first && Math.hypot(first.x - lastPrefix.x, first.z - lastPrefix.z) <= 0.05)
+      return [...prefix.slice(0, -1), ...path]
+    return [...prefix, ...path]
   }
 
   let start: WalkPoint | null = null
-  let elevatedExits: Array<{ point: WalkPoint, dist: number }> | null = null
+  let elevatedExits: ElevatedExit[] | null = null
   if (isElevatedStart) {
     elevatedExits = collectElevatedExits(space, from, startY, 2.6, includeDynamic)
     if (elevatedExits.length === 0)
@@ -1451,7 +1537,7 @@ export function findWalkPath(
     return top
   }
 
-  const seedExitByIdx = new Map<number, WalkPoint>()
+  const seedExitByIdx = new Map<number, ElevatedExit>()
   let singleStartIdx = -1
   if (elevatedExits) {
     for (const exit of elevatedExits) {
@@ -1467,7 +1553,7 @@ export function findWalkPath(
         gScore[eIdx] = seedG
         fScore[eIdx] = seedG + Math.hypot(gCell.c - eCell.c, gCell.r - eCell.r)
         cameFrom[eIdx] = -1
-        seedExitByIdx.set(eIdx, exit.point)
+        seedExitByIdx.set(eIdx, exit)
         heapPush(eIdx)
       }
     }
@@ -1542,8 +1628,8 @@ export function findWalkPath(
   else
     raw.push(goal)
 
-  const chosenExit = elevatedExits ? (seedExitByIdx.get(rootIdx) ?? null) : null
-  const anchorStart = chosenExit ?? start!
+  const chosenSeed = elevatedExits ? (seedExitByIdx.get(rootIdx) ?? null) : null
+  const anchorStart = chosenSeed?.point ?? start!
 
   // Greedy line-of-sight string-pulling
   const smoothed: WalkPoint[] = []
@@ -1562,7 +1648,7 @@ export function findWalkPath(
     anchor = next
     i = farthest + 1
   }
-  return finishWithExit(smoothed, chosenExit)
+  return finishWithExit(smoothed, chosenSeed?.prefix ?? null)
 }
 
 export type InteractableKind = 'seat' | 'bed' | 'door' | 'cabinet' | 'curtain' | 'washer' | 'device'
