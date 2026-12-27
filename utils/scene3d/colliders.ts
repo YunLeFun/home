@@ -641,7 +641,7 @@ export function buildHeadlessColliders(
     if (!fp)
       continue
     const h = item.h ?? info.size.h ?? 0.85
-    colliders.push({
+    const box: ColliderBox3D = {
       id: item.id,
       kind: 'furniture',
       x0: fp.x0,
@@ -652,7 +652,9 @@ export function buildHeadlessColliders(
       z1: fp.z1,
       standable: !NON_STANDABLE_FURNITURE_KINDS.has(item.kind),
       roomId: item.roomId,
-    })
+    }
+    finalizeStandability(box)
+    colliders.push(box)
   }
 
   if (placements) {

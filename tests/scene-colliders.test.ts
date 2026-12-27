@@ -1676,4 +1676,74 @@ describe('3D game-engine capsule character controller', () => {
       myScene.dispose()
     }
   })
+
+  it('round 12 regressions: partition landing, narrow-aisle jump, step-up exit, adjoining steps, elliptical cylinder raster, and headless standability', () => {
+    const dt = 1 / 60
+
+    // 1. Failed landing recovery in cloud-apartment must not cross the solid partition wall at x = -1.8
+    const cloudHome = resolveHomeLayout('cloud-apartment')
+    const cloudColliders = buildHeadlessColliders(cloudHome)
+    const cloudSpace = buildWalkSpace(cloudHome, null, { sceneColliders: cloudColliders })
+    // Add a low blocker on the floor right at (-1.42, 0.0) and a standable perch above it at y=0.82
+    const floorBlocker: ColliderBox3D = { id: 'r12-floor-block', kind: 'prop', x0: -1.78, x1: -0.9, y0: 0, y1: 0.45, z0: -0.45, z1: 0.45, standable: false }
+    const partitionSpace = buildWalkSpace(cloudHome, null, {
+      sceneColliders: [...cloudColliders, floorBlocker],
+    })
+    const landed = stepCharacter3D(partitionSpace, { x: -1.42, y: 0.8, z: 0.0, vy: -2.0, grounded: false }, { dx: 0, dz: 0, dt })
+    expect(landed.state.x).toBeGreaterThan(-1.8)
+    expect(cloudSpace.wallBoxes.length).toBeGreaterThan(0)
+
+    // 2. Narrow 6cm-grid-miss aisle in studio at (2.185, 0.29) must not jump to z=0.93 when stepping off
+    const studioHome = resolveHomeLayout('studio')
+    const studioSpace = buildWalkSpace(studioHome, null, { sceneColliders: buildHeadlessColliders(studioHome) })
+    const studioDrop = stepCharacter3D(studioSpace, { x: 2.185, y: 0.5, z: 0.29, vy: -4, grounded: false }, { dx: 0, dz: 0, dt: 0.2 })
+    expect(Math.abs(studioDrop.state.z - 0.29)).toBeLessThan(0.55)
+
+    // 3. Elevated exit allows grounded step-up from 0.42m to 0.50m (<= STEP_HEIGHT) toward floor exit
+    const platLow: ColliderBox3D = { id: 'r12-plat-low', kind: 'prop', x0: -0.4, x1: 0.4, y0: 0, y1: 0.42, z0: -0.4, z1: 0.4, standable: true }
+    const platHigh: ColliderBox3D = { id: 'r12-plat-high', kind: 'prop', x0: 0.4, x1: 1.0, y0: 0, y1: 0.5, z0: -0.4, z1: 0.4, standable: true }
+    const wallLeft: ColliderBox3D = { id: 'r12-wl', kind: 'prop', x0: -1.0, x1: -0.4, y0: 0, y1: 1.8, z0: -0.8, z1: 0.8, standable: false }
+    const wallTop: ColliderBox3D = { id: 'r12-wt', kind: 'prop', x0: -0.4, x1: 0.4, y0: 0, y1: 1.8, z0: -1.0, z1: -0.4, standable: false }
+    const wallBot: ColliderBox3D = { id: 'r12-wb', kind: 'prop', x0: -0.4, x1: 0.4, y0: 0, y1: 1.8, z0: 0.4, z1: 1.0, standable: false }
+    const stepExitSpace = buildWalkSpace(studioHome, null, { sceneColliders: [platLow, platHigh, wallLeft, wallTop, wallBot] })
+    const exitPath = findWalkPath(stepExitSpace, { x: 0, z: 0 }, { x: 1.6, z: 0 }, 0.42)
+    expect(exitPath).not.toBeNull()
+    expect(exitPath!.at(-1)!.x).toBeGreaterThan(1.3)
+
+    // 4. Adjoining standable 0.08m + 0.11m platforms do not trigger a false step-headroom trap
+    const stepA: ColliderBox3D = { id: 'r12-sa', kind: 'prop', x0: -0.5, x1: 0.5, y0: 0, y1: 0.08, z0: 1.5, z1: 2.5, standable: true }
+    const stepB: ColliderBox3D = { id: 'r12-sb', kind: 'prop', x0: 0.5, x1: 1.3, y0: 0, y1: 0.11, z0: 1.5, z1: 2.5, standable: true }
+    const stepPairSpace = buildWalkSpace(studioHome, null, { sceneColliders: [stepA, stepB] })
+    const pairPath = findWalkPath(stepPairSpace, { x: -1.0, z: 2.0 }, { x: 1.8, z: 2.0 })
+    expect(pairPath).not.toBeNull()
+    expect(pairPath!.every(wp => Math.abs(wp.z - 2.0) < 0.2)).toBe(true)
+
+    // 5. Elliptical cylinder collider (0.86m wide on X, 0.2m deep on Z) rasterizes with max radius cr = 0.43 on both axes
+    const ellipseCyl: ColliderBox3D = {
+      id: 'r12-cyl',
+      kind: 'prop',
+      shape: 'cylinder',
+      x0: -0.43,
+      x1: 0.43,
+      y0: 0,
+      y1: 0.9,
+      z0: 1.9,
+      z1: 2.1,
+      standable: false,
+    }
+    const cylSpace = buildWalkSpace(studioHome, null, { sceneColliders: [ellipseCyl] })
+    expect(isWalkable(cylSpace, 0, 2.0 + 0.43 + RESIDENT_RADIUS - 0.05, RESIDENT_RADIUS, 0, false)).toBe(false)
+    const cylSpawn = findBestRoomSpawn(cylSpace, { x: 0, z: 2.0 + 0.43 + RESIDENT_RADIUS - 0.05 }, null)
+    expect(cylSpawn).not.toBeNull()
+    expect(Math.hypot(cylSpawn!.x, cylSpawn!.z - 2.0)).toBeGreaterThanOrEqual(0.43 + RESIDENT_RADIUS - 0.06)
+
+    // 6. buildHeadlessColliders runs finalizeStandability so tall fridge/wardrobe are not standable
+    const tallFurniture = cloudColliders.filter(c => c.kind === 'furniture' && c.y1 > 1.2)
+    expect(tallFurniture.length).toBeGreaterThan(0)
+    expect(tallFurniture.every(c => !c.standable)).toBe(true)
+    const myHeadless = buildHeadlessColliders(resolveHomeLayout('my-home'))
+    const myFridgeOrWardrobe = myHeadless.filter(c => c.kind === 'furniture' && c.y1 > 1.2)
+    expect(myFridgeOrWardrobe.length).toBeGreaterThan(0)
+    expect(myFridgeOrWardrobe.every(c => !c.standable)).toBe(true)
+  })
 })

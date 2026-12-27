@@ -957,13 +957,13 @@ function isEscapableFloorPoint(space: WalkSpace, x: number, z: number): boolean 
   if (cid === -1) {
     const near = nearestWalkableCell(space, grid, { x, z }, false)
     if (!near || Math.abs(near.c - base.c) > 2 || Math.abs(near.r - base.r) > 2)
-      return false
+      return isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, 0, false, true)
     c = near.c
     r = near.r
     cid = comps.ids[r * grid.cols + c]!
   }
   if (cid === -1)
-    return false
+    return isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, 0, false, true)
   if (cid === comps.mainCompId)
     return true
   if ((comps.sizes[cid] ?? 0) * grid.cellSize * grid.cellSize >= 0.8)
@@ -1264,7 +1264,7 @@ export function stepCharacter3D(
       z = safe.z
     }
     else {
-      const sup = recoverToNearbySupport(space, x, z, prevY, includeDynamic)
+      const sup = recoverToNearbySupport(space, x, z, Math.max(prevY, 0.85), includeDynamic)
       if (sup) {
         x = sup.x
         z = sup.z
@@ -1273,16 +1273,24 @@ export function stepCharacter3D(
         grounded = true
       }
       else {
-        const floorSpawn = findBestRoomSpawn(space, { x, z }, null)
-        if (floorSpawn) {
+        const room = space.restrictRoomId ?? roomAt(space.home.template, { x, y: 0, z })
+        const floorSpawn = findBestRoomSpawn(space, { x, z }, room)
+        const hitsWall = floorSpawn
+          ? space.wallBoxes.some(w =>
+            verticalOverlaps(w.y0, w.y1, 0, RESIDENT_HEIGHT)
+            && segmentIntersectsWallSolid(x, z, floorSpawn.x, floorSpawn.z, w),
+          )
+          : true
+        if (floorSpawn && !hitsWall) {
           x = floorSpawn.x
           z = floorSpawn.z
+          y = 0
         }
         else {
           x = state.x
           z = state.z
+          y = state.y
         }
-        y = 0
         vy = 0
         grounded = true
       }
@@ -1468,7 +1476,7 @@ function collectElevatedExits(
       })
       sim = res.state
       travelled += res.moved
-      if (sim.y > prevSimY + 0.02 && !res.landed)
+      if (!res.landed && (sim.y > prevSimY + STEP_HEIGHT + 0.005 || (!sim.grounded && sim.y > prevSimY + 0.02)))
         break
       const netDist = Math.hypot(sim.x - from.x, sim.z - from.z)
       if (netDist > maxNetDist + 0.015) {
@@ -1545,6 +1553,16 @@ function segmentIntersectsAABB(ax: number, az: number, bx: number, bz: number, b
   return tMin <= tMax
 }
 
+function colliderBoundsXZ(c: ColliderBox3D): FloorBounds {
+  if (c.shape === 'cylinder') {
+    const cx = (c.x0 + c.x1) / 2
+    const cz = (c.z0 + c.z1) / 2
+    const cr = Math.max(c.x1 - c.x0, c.z1 - c.z0) / 2
+    return { x0: cx - cr, x1: cx + cr, z0: cz - cr, z1: cz + cr }
+  }
+  return { x0: c.x0, x1: c.x1, z0: c.z0, z1: c.z1 }
+}
+
 function computeStepHeadroomTraps(space: WalkSpace, includeDynamic: boolean): FloorBounds[] {
   const traps: FloorBounds[] = []
   const footRadius = RESIDENT_RADIUS * 0.72
@@ -1554,19 +1572,22 @@ function computeStepHeadroomTraps(space: WalkSpace, includeDynamic: boolean): Fl
       steps.push(c)
   }, includeDynamic)
   for (const s of steps) {
-    const sx0 = s.x0 - footRadius
-    const sx1 = s.x1 + footRadius
-    const sz0 = s.z0 - footRadius
-    const sz1 = s.z1 + footRadius
+    const sb = colliderBoundsXZ(s)
+    const sx0 = sb.x0 - footRadius
+    const sx1 = sb.x1 + footRadius
+    const sz0 = sb.z0 - footRadius
+    const sz1 = sb.z1 + footRadius
     forEachActiveCollider(space, (o) => {
       if (o === s)
         return
-      if (o.y1 <= s.y1 + 0.01 || o.y0 >= s.y1 + RESIDENT_HEIGHT)
+      const bodyBottom = o.standable ? s.y1 + STEP_HEIGHT : s.y1 + 0.01
+      if (o.y1 <= bodyBottom || o.y0 >= s.y1 + RESIDENT_HEIGHT)
         return
-      const ix0 = Math.max(sx0, o.x0 - RESIDENT_RADIUS)
-      const ix1 = Math.min(sx1, o.x1 + RESIDENT_RADIUS)
-      const iz0 = Math.max(sz0, o.z0 - RESIDENT_RADIUS)
-      const iz1 = Math.min(sz1, o.z1 + RESIDENT_RADIUS)
+      const ob = colliderBoundsXZ(o)
+      const ix0 = Math.max(sx0, ob.x0 - RESIDENT_RADIUS)
+      const ix1 = Math.min(sx1, ob.x1 + RESIDENT_RADIUS)
+      const iz0 = Math.max(sz0, ob.z0 - RESIDENT_RADIUS)
+      const iz1 = Math.min(sz1, ob.z1 + RESIDENT_RADIUS)
       if (ix0 < ix1 && iz0 < iz1)
         traps.push({ x0: ix0, x1: ix1, z0: iz0, z1: iz1 })
     }, includeDynamic)
@@ -1653,8 +1674,9 @@ function ensureGrid(space: WalkSpace): NavGrid {
     const minTop = col.standable ? STEP_HEIGHT : 0.01
     if (col.y0 >= RESIDENT_HEIGHT || col.y1 <= minTop)
       continue
-    const [c0, c1] = cellRange(col.x0 - RESIDENT_RADIUS, col.x1 + RESIDENT_RADIUS, x0, cellSize, cols - 1)
-    const [r0, r1] = cellRange(col.z0 - RESIDENT_RADIUS, col.z1 + RESIDENT_RADIUS, z0, cellSize, rows - 1)
+    const cb = colliderBoundsXZ(col)
+    const [c0, c1] = cellRange(cb.x0 - RESIDENT_RADIUS, cb.x1 + RESIDENT_RADIUS, x0, cellSize, cols - 1)
+    const [r0, r1] = cellRange(cb.z0 - RESIDENT_RADIUS, cb.z1 + RESIDENT_RADIUS, z0, cellSize, rows - 1)
     for (let r = r0; r <= r1; r++) {
       const z = z0 + r * cellSize
       const rowOffset = r * cols
