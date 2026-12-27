@@ -11,7 +11,7 @@ import {
 import type { ResolvedHome } from './layout'
 import { furnitureFootprint } from './layout'
 import type { FloorBounds } from './projection'
-import { isPlan, PLAN3D, planX, planZ, roomBounds, SCENE3D, worldX } from './projection'
+import { isPlan, PLAN3D, planX, planZ, roomAt, roomBounds, SCENE3D, worldX } from './projection'
 
 export const RESIDENT_RADIUS = 0.175
 export const RESIDENT_HEIGHT = 1.05
@@ -42,6 +42,12 @@ export interface WallSegment {
   radius: number
 }
 
+interface GridComponents {
+  ids: Int32Array
+  mainCompId: number
+  roomMainComp: Map<string, number>
+}
+
 interface NavGrid {
   cellSize: number
   cols: number
@@ -49,6 +55,7 @@ interface NavGrid {
   x0: number
   z0: number
   walkable: Uint8Array
+  components?: GridComponents
 }
 
 export interface BuildWalkSpaceOptions {
@@ -853,6 +860,115 @@ export function resolveWalkMove(
   return cur
 }
 
+function ensureGridComponents(grid: NavGrid): GridComponents {
+  if (grid.components)
+    return grid.components
+  const { cols, rows, walkable } = grid
+  const total = cols * rows
+  const ids = new Int32Array(total).fill(-1)
+  const queue = new Int32Array(total)
+  let nextId = 0
+  let mainCompId = -1
+  let mainCompSize = 0
+
+  for (let idx = 0; idx < total; idx++) {
+    if (!walkable[idx] || ids[idx] !== -1)
+      continue
+    const cid = nextId++
+    let head = 0
+    let tail = 0
+    ids[idx] = cid
+    queue[tail++] = idx
+    while (head < tail) {
+      const cur = queue[head++]!
+      const cr = Math.floor(cur / cols)
+      const cc = cur - cr * cols
+      for (const [dc, dr] of NEIGHBORS) {
+        const nc = cc + dc
+        const nr = cr + dr
+        if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
+          continue
+        const nIdx = nr * cols + nc
+        if (!walkable[nIdx] || ids[nIdx] !== -1)
+          continue
+        if (dc !== 0 && dr !== 0) {
+          if (!walkable[cr * cols + nc] || !walkable[nr * cols + cc])
+            continue
+        }
+        ids[nIdx] = cid
+        queue[tail++] = nIdx
+      }
+    }
+    if (tail > mainCompSize) {
+      mainCompSize = tail
+      mainCompId = cid
+    }
+  }
+
+  grid.components = { ids, mainCompId, roomMainComp: new Map() }
+  return grid.components
+}
+
+function getRoomMainCompId(space: WalkSpace, grid: NavGrid, comps: GridComponents, roomId: string): number {
+  const cached = comps.roomMainComp.get(roomId)
+  if (cached !== undefined)
+    return cached
+  const poly = roomPolygonFor(space, roomId)
+  let bestComp = -1
+  if (poly) {
+    const counts = new Map<number, number>()
+    let bestCount = 0
+    const { cols, rows, x0, z0, cellSize } = grid
+    for (let r = 0; r < rows; r++) {
+      const z = z0 + r * cellSize
+      const rowOffset = r * cols
+      for (let c = 0; c < cols; c++) {
+        const cid = comps.ids[rowOffset + c]!
+        if (cid === -1)
+          continue
+        const x = x0 + c * cellSize
+        if (!pointInPolygon({ x, y: z }, poly))
+          continue
+        const next = (counts.get(cid) ?? 0) + 1
+        counts.set(cid, next)
+        if (next > bestCount) {
+          bestCount = next
+          bestComp = cid
+        }
+      }
+    }
+  }
+  comps.roomMainComp.set(roomId, bestComp)
+  return bestComp
+}
+
+function isEscapableFloorPoint(space: WalkSpace, x: number, z: number): boolean {
+  const grid = ensureGrid(space)
+  const comps = ensureGridComponents(grid)
+  if (comps.mainCompId === -1)
+    return false
+  const base = cellFor(grid, { x, z })
+  let c = base.c
+  let r = base.r
+  let cid = comps.ids[r * grid.cols + c]!
+  if (cid === -1) {
+    const near = nearestWalkableCell(space, grid, { x, z }, false)
+    if (!near || Math.abs(near.c - base.c) > 2 || Math.abs(near.r - base.r) > 2)
+      return false
+    c = near.c
+    r = near.r
+    cid = comps.ids[r * grid.cols + c]!
+  }
+  if (cid === -1)
+    return false
+  if (cid === comps.mainCompId)
+    return true
+  const roomId = space.restrictRoomId ?? roomAt(space.home.template, { x, y: 0, z })
+  if (roomId)
+    return cid === getRoomMainCompId(space, grid, comps, roomId)
+  return false
+}
+
 export function recoverValidPosition(
   space: WalkSpace,
   x: number,
@@ -867,7 +983,45 @@ export function recoverValidPosition(
   if (isWalkable(space, pushed.x, pushed.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, grounded)
     && canTransitionWithoutWallCrossing(space, x, z, pushed.x, pushed.z, y, grounded, includeDynamic))
     return pushed
-  return nearestReachableWalkable(space, { x, z }, 0.9, y, grounded, includeDynamic)
+  const reachable = nearestReachableWalkable(space, { x, z }, 0.9, y, grounded, includeDynamic)
+  if (reachable)
+    return reachable
+  // When trapped inside a closed door at a restricted room edge (e.g. focused kitchen view),
+  // allow recovering onto the focused room's valid floor without crossing solid walls.
+  const bodyTop = y + RESIDENT_HEIGHT
+  const inClosedDoor = space.colliders.some(c =>
+    c.kind === 'door'
+    && verticalOverlaps(c.y0, c.y1, y + 0.01, bodyTop)
+    && colliderHorizontalOverlap(c, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON),
+  )
+  if (inClosedDoor) {
+    const step = 0.06
+    const angles = 24
+    for (let rad = step; rad <= 0.9 + 1e-6; rad += step) {
+      let best: WalkPoint | null = null
+      let bestDist = Infinity
+      for (let i = 0; i < angles; i++) {
+        const a = (i / angles) * Math.PI * 2
+        const cx = x + Math.cos(a) * rad
+        const cz = z + Math.sin(a) * rad
+        if (!isWalkable(space, cx, cz, RESIDENT_RADIUS, y, includeDynamic, grounded))
+          continue
+        const hitsWall = space.wallBoxes.some(w =>
+          verticalOverlaps(w.y0, w.y1, y, bodyTop) && segmentIntersectsWallSolid(x, z, cx, cz, w),
+        )
+        if (hitsWall)
+          continue
+        const d = Math.hypot(cx - x, cz - z)
+        if (d < bestDist) {
+          bestDist = d
+          best = { x: cx, z: cz }
+        }
+      }
+      if (best)
+        return best
+    }
+  }
+  return null
 }
 
 export function canPlaceDynamicCollider(
@@ -891,8 +1045,11 @@ function canDescendSafelyAt(
   includeDynamic: boolean,
 ): boolean {
   if (isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, targetY, includeDynamic, true))
-    return true
-  return recoverValidPosition(space, x, z, targetY, true, includeDynamic) !== null
+    return targetY > 0.02 || isEscapableFloorPoint(space, x, z)
+  const rec = recoverValidPosition(space, x, z, targetY, true, includeDynamic)
+  if (!rec)
+    return false
+  return targetY > 0.02 || isEscapableFloorPoint(space, rec.x, rec.z)
 }
 
 function recoverToNearbySupport(
@@ -913,6 +1070,8 @@ function recoverToNearbySupport(
       const cz = z + Math.sin(a) * r
       const sy = findSupportHeight(space, cx, cz, prevY, 0.05, includeDynamic)
       if (!isWalkable(space, cx, cz, RESIDENT_RADIUS - WALKABLE_EPSILON, sy, includeDynamic, true))
+        continue
+      if (sy <= 0.02 && !isEscapableFloorPoint(space, cx, cz))
         continue
       if (!canTransitionWithoutWallCrossing(space, x, z, cx, cz, prevY, false, includeDynamic))
         continue
@@ -1057,6 +1216,23 @@ export function stepCharacter3D(
         vy = 0
         grounded = true
         landed = true
+        if (airSupport <= 0.02 && !isEscapableFloorPoint(space, x, z)) {
+          const sup = recoverToNearbySupport(space, x, z, prevY, includeDynamic)
+          if (sup) {
+            x = sup.x
+            z = sup.z
+            y = sup.y
+          }
+          else {
+            const room = space.restrictRoomId ?? roomAt(space.home.template, { x, y: 0, z })
+            const fallback = findBestRoomSpawn(space, { x, z }, room)
+            if (fallback) {
+              x = fallback.x
+              z = fallback.z
+              y = 0
+            }
+          }
+        }
       }
     }
   }
@@ -1171,6 +1347,7 @@ interface ElevatedExit {
   dist: number
   prefix: WalkPoint[]
   rayDir: { dx: number, dz: number }
+  extended?: boolean
 }
 
 function buildLocalWalkSpace(space: WalkSpace, center: WalkPoint, radius: number): WalkSpace {
@@ -1881,30 +2058,42 @@ export function findWalkPath(
     return result ? result.smoothed : null
   }
 
-  // Lazily validate only the winning exit prefix (with extension fallback if rejected near an edge).
+  // Lazily validate untried exits first; extend each rejected original ray at most once.
   const remaining = [...elevatedExits]
-  for (let attempt = 0; attempt < 6 && remaining.length > 0; attempt++) {
-    const result = runSearch(remaining)
-    if (!result || !result.chosenSeed)
+  const extendedQueue: ElevatedExit[] = []
+  let attempts = 0
+  while (attempts < 12 && (remaining.length > 0 || extendedQueue.length > 0)) {
+    attempts++
+    const activePool = remaining.length > 0 ? remaining : extendedQueue
+    const result = runSearch(activePool)
+    if (!result || !result.chosenSeed) {
+      if (activePool === remaining && extendedQueue.length > 0) {
+        remaining.length = 0
+        continue
+      }
       return null
+    }
     const seed = result.chosenSeed
     if (validateElevatedExitPrefix(localSpace, from, startY, seed.prefix, includeDynamic))
       return finishWithExit(result.smoothed, seed.prefix)
-    const idx = remaining.indexOf(seed)
+    const idx = activePool.indexOf(seed)
     if (idx !== -1)
-      remaining.splice(idx, 1)
-    const extended: WalkPoint = {
-      x: seed.point.x + seed.rayDir.dx * 0.16,
-      z: seed.point.z + seed.rayDir.dz * 0.16,
-    }
-    if (isWalkable(localSpace, extended.x, extended.z, RESIDENT_RADIUS, 0, includeDynamic, true)
-      && hasLineOfSight(localSpace, seed.point, extended, includeDynamic)) {
-      remaining.push({
-        point: extended,
-        dist: seed.dist + 0.16,
-        prefix: [...seed.prefix.slice(0, -1), extended],
-        rayDir: seed.rayDir,
-      })
+      activePool.splice(idx, 1)
+    if (!seed.extended) {
+      const extended: WalkPoint = {
+        x: seed.point.x + seed.rayDir.dx * 0.16,
+        z: seed.point.z + seed.rayDir.dz * 0.16,
+      }
+      if (isWalkable(localSpace, extended.x, extended.z, RESIDENT_RADIUS, 0, includeDynamic, true)
+        && hasLineOfSight(localSpace, seed.point, extended, includeDynamic)) {
+        extendedQueue.push({
+          point: extended,
+          dist: seed.dist + 0.16,
+          prefix: [...seed.prefix.slice(0, -1), extended],
+          rayDir: seed.rayDir,
+          extended: true,
+        })
+      }
     }
   }
   return null

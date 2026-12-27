@@ -25,6 +25,7 @@ import {
   JUMP_VELOCITY,
   nearestWalkable,
   recoverValidPosition,
+  RESIDENT_RADIUS,
   stepCharacter3D,
   STRIDE_LENGTH,
   WALK_SPEED,
@@ -423,6 +424,9 @@ export class HomeScene3D {
   private walkAnchor: FurnitureSpec | null = null
   private walkReturnPos: WalkPoint | null = null
   private walkReturnY = 0
+  private walkStallTime = 0
+  private walkStallDist = Infinity
+  private walkReplanned = false
   private nearbyInteractable: ResidentInteractable | null = null
   private lastInteractableKey = ''
   private deviceActive = new Map<DeviceKind, boolean>()
@@ -1809,12 +1813,51 @@ export class HomeScene3D {
     space.dynamicColliders = robotCollider ? [robotCollider] : []
   }
 
+  private reconcileResidentSupport(space: WalkSpace) {
+    if (!this.walkActive || this.walkPosture !== 'stand' || !this.walkGrounded || !this.home)
+      return
+    const validateR = RESIDENT_RADIUS - 0.004
+    if (isWalkable(space, this.walkPos.x, this.walkPos.z, validateR, this.walkY, true, true))
+      return
+    const liftedY = findSupportHeight(space, this.walkPos.x, this.walkPos.z, this.walkY, 0.6)
+    if (liftedY > this.walkY + 0.005 && isWalkable(space, this.walkPos.x, this.walkPos.z, validateR, liftedY, true, true)) {
+      this.walkY = liftedY
+      this.walkVy = 0
+      this.walkGrounded = true
+      return
+    }
+    const rec = recoverValidPosition(space, this.walkPos.x, this.walkPos.z, this.walkY, true)
+    if (rec) {
+      this.walkPos = rec
+      return
+    }
+    if (liftedY > 0.02) {
+      const liftedRec = recoverValidPosition(space, this.walkPos.x, this.walkPos.z, liftedY, true)
+      if (liftedRec) {
+        this.walkPos = liftedRec
+        this.walkY = liftedY
+        this.walkVy = 0
+        this.walkGrounded = true
+        return
+      }
+    }
+    const room = roomAt(this.home.template, { x: this.walkPos.x, y: 0, z: this.walkPos.z }) ?? this.currentResidentRoom()
+    const fallback = findBestRoomSpawn(space, this.walkPos, room)
+    if (fallback) {
+      this.walkPos = fallback
+      this.walkY = 0
+      this.walkVy = 0
+      this.walkGrounded = true
+    }
+  }
+
   private ensureWalkSpace(): WalkSpace | null {
     if (!this.home)
       return null
     const restrictRoomId = this.roomView ? this.focusRoomId : null
     const baseKey = this.baseColliderKey()
     const bedKey = this.bedColliderKey()
+    let refreshed = false
     if (
       !this.walkSpace
       || this.walkSpace.home !== this.home
@@ -1838,6 +1881,7 @@ export class HomeScene3D {
       })
       this.lastBaseColliderKey = baseKey
       this.lastBedColliderKey = bedKey
+      refreshed = true
     }
     else if (bedKey !== this.lastBedColliderKey) {
       const bedSpec = this.home.furniture.find(item => item.id === SMART_BED_SPEC.bedId)
@@ -1854,7 +1898,10 @@ export class HomeScene3D {
         })
       }
       this.lastBedColliderKey = bedKey
+      refreshed = true
     }
+    if (refreshed && this.walkSpace)
+      this.reconcileResidentSupport(this.walkSpace)
     return this.walkSpace
   }
 
@@ -1905,6 +1952,9 @@ export class HomeScene3D {
     this.walkAnchor = null
     this.walkReturnPos = null
     this.walkReturnY = 0
+    this.walkStallTime = 0
+    this.walkStallDist = Infinity
+    this.walkReplanned = false
     this.notifyInteractable(null)
   }
 
@@ -2171,6 +2221,9 @@ export class HomeScene3D {
       return false
     this.walkActive = true
     this.walkPath = path
+    this.walkStallTime = 0
+    this.walkStallDist = Infinity
+    this.walkReplanned = false
     const goal = path[path.length - 1]!
     this.walkMarker.position.set(goal.x, 0.028, goal.z)
     this.walkMarker.visible = true
@@ -2265,6 +2318,9 @@ export class HomeScene3D {
             break
           }
           this.walkPath.shift()
+          this.walkStallTime = 0
+          this.walkStallDist = Infinity
+          this.walkReplanned = false
           continue
         }
         dirX = dx / dist
@@ -2317,18 +2373,61 @@ export class HomeScene3D {
         this.walkYaw += this.options.reducedMotion ? delta : delta * (1 - Math.exp(-dt * 12))
       }
       else if (this.walkPath.length > 0 && inputMag <= 0.01 && this.walkGrounded) {
-        const goal = this.walkPath.at(-1)!
-        const replanned = space.dynamicColliders.length > 0
-          ? findWalkPath(space, this.walkPos, goal, this.walkY, true)
-          : null
-        const nextWp = replanned?.[0]
-        if (replanned && nextWp && Math.hypot(nextWp.x - this.walkPos.x, nextWp.z - this.walkPos.z) > 0.06) {
-          this.walkPath = replanned
+        this.walkStallTime += dt
+        if (!this.walkReplanned) {
+          const goal = this.walkPath.at(-1)!
+          const replanned = findWalkPath(space, this.walkPos, goal, this.walkY, space.dynamicColliders.length > 0)
+          const nextWp = replanned?.[0]
+          if (replanned && nextWp && Math.hypot(nextWp.x - this.walkPos.x, nextWp.z - this.walkPos.z) > 0.06) {
+            this.walkPath = replanned
+            this.walkReplanned = true
+            this.walkStallTime = 0
+            this.walkStallDist = Infinity
+          }
+          else {
+            this.walkPath = []
+            this.walkMarker.visible = false
+            this.walkStallTime = 0
+            this.walkStallDist = Infinity
+            this.walkReplanned = false
+          }
         }
         else {
-          // Blocked while following a waypoint — stop cleanly so we don't spin in place.
           this.walkPath = []
           this.walkMarker.visible = false
+          this.walkStallTime = 0
+          this.walkStallDist = Infinity
+          this.walkReplanned = false
+        }
+      }
+    }
+    if (this.walkPath.length > 0 && inputMag <= 0.01 && this.walkGrounded) {
+      const wp = this.walkPath[0]!
+      const wpDist = Math.hypot(wp.x - this.walkPos.x, wp.z - this.walkPos.z)
+      if (wpDist < this.walkStallDist - 0.01) {
+        this.walkStallDist = wpDist
+        this.walkStallTime = 0
+        this.walkReplanned = false
+      }
+      else {
+        this.walkStallTime += dt
+        if (this.walkStallTime >= 0.55) {
+          const goal = this.walkPath.at(-1)!
+          const replanned = !this.walkReplanned
+            ? findWalkPath(space, this.walkPos, goal, this.walkY, space.dynamicColliders.length > 0)
+            : null
+          const nextWp = replanned?.[0]
+          if (replanned && nextWp && Math.hypot(nextWp.x - this.walkPos.x, nextWp.z - this.walkPos.z) > 0.06) {
+            this.walkPath = replanned
+            this.walkReplanned = true
+          }
+          else {
+            this.walkPath = []
+            this.walkMarker.visible = false
+            this.walkReplanned = false
+          }
+          this.walkStallTime = 0
+          this.walkStallDist = Infinity
         }
       }
     }
@@ -2515,6 +2614,7 @@ export class HomeScene3D {
     this.robot = { cleaning, progress, at: performance.now() }
     if (changed) {
       this.updateRoute()
+      this.syncRobotToRoute(0)
       this.walkSpace = null
     }
     this.invalidate()
@@ -2580,9 +2680,10 @@ export class HomeScene3D {
       return false
     const point = projectFloorPoint(template, current)
     const ahead = projectFloorPoint(template, next)
-    if (dt > 0 && this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15 && this.walkSpace) {
+    if (dt > 0 && this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15) {
+      const space = this.walkSpace ?? this.ensureWalkSpace()
       const candidate = buildRobotDynamicCollider(point.x, point.z, true)
-      if (candidate && !canPlaceDynamicCollider(this.walkSpace, candidate, {
+      if (space && candidate && !canPlaceDynamicCollider(space, candidate, {
         x: this.walkPos.x,
         y: this.walkY,
         z: this.walkPos.z,

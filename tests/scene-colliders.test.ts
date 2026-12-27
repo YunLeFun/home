@@ -1533,4 +1533,78 @@ describe('3D game-engine capsule character controller', () => {
       myScene.dispose()
     }
   })
+
+  it('passes Round 10 regressions (pocket trap guard, focused kitchen door recovery, bed unfold lift, sofa exit retries)', () => {
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+      const dt = 1 / 60
+
+      // 1. Master bed south walk cannot trap resident in inescapable floor pocket near (830, 534) (R10 P1)
+      const bedPt = { x: planX(830, w), z: planZ(480, h) }
+      const bedY = findSupportHeight(mySpace, bedPt.x, bedPt.z, 0, 1.0)
+      let pState = { x: bedPt.x, y: bedY, z: bedPt.z, vy: 0, grounded: true }
+      for (let i = 0; i < 60; i++) {
+        pState = stepCharacter3D(mySpace, pState, { dx: 0, dz: WALK_SPEED * dt, dt }).state
+      }
+      if (pState.y <= 0.02) {
+        expect(findWalkPath(mySpace, { x: pState.x, z: pState.z }, { x: planX(737, w), z: planZ(401, h) })).not.toBeNull()
+      }
+      else {
+        expect(isWalkable(mySpace, pState.x, pState.z, RESIDENT_RADIUS - 0.004, pState.y, true, pState.grounded)).toBe(true)
+      }
+
+      // 2. Focused home-kitchen view recovers resident trapped inside closed kitchen door at (196, 328) (R10 P1)
+      const kitchenColliders = extractSceneColliders({
+        home: myScene.home,
+        restrictRoomId: 'home-kitchen',
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const kitchenSpace = buildWalkSpace(myScene.home, 'home-kitchen', { sceneColliders: kitchenColliders, placements: myScene.placements })
+      const kRec = recoverValidPosition(kitchenSpace, planX(196, w), planZ(328, h), 0, true)
+      expect(kRec).not.toBeNull()
+      expect(kRec!.z).toBeGreaterThan(planZ(334, h))
+      expect(isWalkable(kitchenSpace, kRec!.x, kRec!.z)).toBe(true)
+
+      // 3. Unfolding master bed quilt raises support height at (860, 440) cleanly within lift check (R10 P1)
+      const bedSpec = myScene.home.furniture.find(f => f.id === 'home-bedroom-a-bed')!
+      const bedObj = myScene.furnitureObjects.get(bedSpec.id)!
+      myScene.mockView.masterDuvetSim?.setFoldTarget(1, true)
+      myScene.mockView.masterDuvetSim?.step({ dt, smartBedFraction: 0, tuckAmount: 0, residentBody: null, reducedMotion: true })
+      const foldedSpace = buildWalkSpace(myScene.home, null, {
+        sceneColliders: colliders.filter(c => c.id !== bedSpec.id).concat(extractSingleFurnitureColliders(bedSpec, bedObj)),
+      })
+      const quiltPt = { x: planX(860, w), z: planZ(440, h) }
+      const foldedY = findSupportHeight(foldedSpace, quiltPt.x, quiltPt.z, 0, 1.0)
+      myScene.mockView.masterDuvetSim?.setFoldTarget(0, true)
+      myScene.mockView.masterDuvetSim?.step({ dt, smartBedFraction: 0, tuckAmount: 0, residentBody: null, reducedMotion: true })
+      const unfoldedSpace = buildWalkSpace(myScene.home, null, {
+        sceneColliders: colliders.filter(c => c.id !== bedSpec.id).concat(extractSingleFurnitureColliders(bedSpec, bedObj)),
+      })
+      const liftedY = findSupportHeight(unfoldedSpace, quiltPt.x, quiltPt.z, foldedY, 0.6)
+      expect(liftedY).toBeGreaterThan(foldedY + 0.1)
+      expect(isWalkable(unfoldedSpace, quiltPt.x, quiltPt.z, RESIDENT_RADIUS - 0.004, liftedY, true, true)).toBe(true)
+
+      // 4. Sofa elevated pathfinding from (340, 480) to (440, 220) does not exhaust retries on one ray (R10 P2)
+      const sofaStart = { x: planX(340, w), z: planZ(480, h) }
+      const sofaY = findSupportHeight(mySpace, sofaStart.x, sofaStart.z, 0, 1.0)
+      const sofaPath = findWalkPath(mySpace, sofaStart, { x: planX(440, w), z: planZ(220, h) }, sofaY)
+      expect(sofaPath).not.toBeNull()
+    }
+    finally {
+      myScene.dispose()
+    }
+  })
 })
