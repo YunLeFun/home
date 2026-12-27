@@ -1851,7 +1851,7 @@ export class HomeScene3D {
     }
   }
 
-  private ensureWalkSpace(): WalkSpace | null {
+  private ensureWalkSpace(reconcile = true): WalkSpace | null {
     if (!this.home)
       return null
     const restrictRoomId = this.roomView ? this.focusRoomId : null
@@ -1900,7 +1900,7 @@ export class HomeScene3D {
       this.lastBedColliderKey = bedKey
       refreshed = true
     }
-    if (refreshed && this.walkSpace) {
+    if (refreshed && this.walkSpace && reconcile) {
       this.syncDynamicColliders(this.walkSpace)
       this.reconcileResidentSupport(this.walkSpace)
     }
@@ -2694,8 +2694,11 @@ export class HomeScene3D {
       return false
     const point = projectFloorPoint(template, current)
     const ahead = projectFloorPoint(template, next)
+    let builtSpace = false
     if (this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15) {
-      const space = this.walkSpace ?? this.ensureWalkSpace()
+      const prevSpace = this.walkSpace
+      const space = this.walkSpace ?? this.ensureWalkSpace(false)
+      builtSpace = !prevSpace && Boolean(space)
       const candidate = buildRobotDynamicCollider(point.x, point.z, true)
       if (space && candidate && !canPlaceDynamicCollider(space, candidate, {
         x: this.walkPos.x,
@@ -2707,6 +2710,10 @@ export class HomeScene3D {
         if (dt <= 0) {
           entry.holder.position.set(base.x, base.y, base.z)
           entry.holder.rotation.y = entry.heading
+          if (builtSpace && this.walkSpace) {
+            this.syncDynamicColliders(this.walkSpace)
+            this.reconcileResidentSupport(this.walkSpace)
+          }
           return false
         }
         this.robot.at = now
@@ -2718,6 +2725,10 @@ export class HomeScene3D {
       this.robot.at = now
     }
     entry.holder.position.set(point.x, 0, point.z)
+    if (builtSpace && this.walkSpace) {
+      this.syncDynamicColliders(this.walkSpace)
+      this.reconcileResidentSupport(this.walkSpace)
+    }
     const heading = Math.atan2(ahead.x - point.x, ahead.z - point.z)
     if (dt > 0) {
       let delta = heading - entry.holder.rotation.y

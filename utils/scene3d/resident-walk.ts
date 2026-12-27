@@ -1279,14 +1279,25 @@ export function stepCharacter3D(
           x = floorSpawn.x
           z = floorSpawn.z
           y = 0
+          vy = 0
+          grounded = true
         }
         else {
-          x = state.x
-          z = state.z
-          y = state.y
+          const fallbackSupport = findSupportHeight(space, x, z, prevY, 0.02, includeDynamic)
+          if (state.y > fallbackSupport + 0.005) {
+            x = state.x
+            z = state.z
+            y = Math.max(y, fallbackSupport)
+            grounded = false
+          }
+          else {
+            x = state.x
+            z = state.z
+            y = state.y
+            vy = 0
+            grounded = true
+          }
         }
-        vy = 0
-        grounded = true
       }
     }
   }
@@ -1573,6 +1584,10 @@ function computeStepHeadroomTraps(space: WalkSpace, includeDynamic: boolean): Fl
     const sz1 = sb.z1 + footRadius
     forEachActiveCollider(space, (o) => {
       if (o === s)
+        return
+      // Floor-level blockers are already rasterized with exact clearance in Pass 2.
+      const floorBodyBottom = o.standable ? STEP_HEIGHT : 0.01
+      if (o.y0 <= floorBodyBottom && o.y1 > floorBodyBottom && o.y0 < RESIDENT_HEIGHT)
         return
       const bodyBottom = o.standable ? s.y1 + STEP_HEIGHT : s.y1 + 0.01
       if (o.y1 <= bodyBottom || o.y0 >= s.y1 + RESIDENT_HEIGHT)
@@ -1978,7 +1993,7 @@ export function findWalkPath(
   }
 
   const grid = ensureGrid(space)
-  const gCell = nearestWalkableCell(space, grid, goal, includeDynamic)
+  const gCell = nearestWalkableCell(space, grid, goal, includeDynamic, true)
   if (!gCell)
     return null
 
@@ -2061,7 +2076,7 @@ export function findWalkPath(
         return null
     }
     else {
-      const sCell = nearestWalkableCell(space, grid, start!, includeDynamic)
+      const sCell = nearestWalkableCell(space, grid, start!, includeDynamic, true)
       if (!sCell)
         return null
       singleStartIdx = sCell.r * cols + sCell.c

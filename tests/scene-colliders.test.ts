@@ -1841,4 +1841,47 @@ describe('3D game-engine capsule character controller', () => {
     const diagPath = findWalkPath(diagSpace, { x: -0.5, z: 3.0 }, { x: 1.0, z: 3.0 })
     expect(diagPath).not.toBeNull()
   })
+
+  it('round 14 regressions: no midair false grounding, clear floor endpoint seeds, and no extra padding on floor blockers', () => {
+    const studioHome = resolveHomeLayout('studio')
+
+    // 1. Falling resident on real my-home meshes must not become permanently grounded midair
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+      const start = { x: -3.44, y: 1.166, z: -1.92, vy: -2.96, grounded: false }
+      const first = stepCharacter3D(mySpace, start, { dx: 0, dz: 0, dt: 1 / 30 })
+      const sup = findSupportHeight(mySpace, start.x, start.z, start.y, 0.02, true)
+      if (first.state.y > sup + 0.005)
+        expect(first.state.grounded).toBe(false)
+      let cur = first.state
+      for (let i = 0; i < 40 && !cur.grounded; i++)
+        cur = stepCharacter3D(mySpace, cur, { dx: 0, dz: 0, dt: 1 / 30 }).state
+      expect(cur.y).toBeLessThan(1.166)
+    }
+    finally {
+      myScene.dispose()
+    }
+
+    // 2. Floor endpoint selection must not cross a solid divider into a narrow aisle
+    const divider: ColliderBox3D = { id: 'r14-div', kind: 'prop', x0: 0.015, x1: 0.115, y0: 0, y1: 2.2, z0: 0.0, z1: 4.0, standable: false }
+    const ward: ColliderBox3D = { id: 'r14-ward', kind: 'prop', x0: 0.485, x1: 1.1, y0: 0, y1: 2.2, z0: 0.0, z1: 4.0, standable: false }
+    const aisleSpace = buildWalkSpace(studioHome, null, { sceneColliders: [divider, ward] })
+    expect(findWalkPath(aisleSpace, { x: -1.0, z: 2.0 }, { x: 0.3, z: 2.0 })).toBeNull()
+
+    // 3. Floor-level cabinets flanking a 40cm gap with a 10cm step must not close the gap with extra headroom padding
+    const cabA: ColliderBox3D = { id: 'r14-ca', kind: 'prop', x0: 0.0, x1: 0.6, y0: 0, y1: 2.0, z0: 1.2, z1: 1.8, standable: false }
+    const cabB: ColliderBox3D = { id: 'r14-cb', kind: 'prop', x0: 0.0, x1: 0.6, y0: 0, y1: 2.0, z0: 2.2, z1: 2.8, standable: false }
+    const gapStep: ColliderBox3D = { id: 'r14-step', kind: 'prop', x0: 0.0, x1: 0.6, y0: 0, y1: 0.1, z0: 1.8, z1: 2.2, standable: true }
+    const gapSpace = buildWalkSpace(studioHome, null, { sceneColliders: [cabA, cabB, gapStep] })
+    const gapPath = findWalkPath(gapSpace, { x: -0.6, z: 1.4 }, { x: 1.2, z: 2.0 })
+    expect(gapPath).not.toBeNull()
+  })
 })
