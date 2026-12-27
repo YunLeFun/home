@@ -1842,6 +1842,46 @@ export class HomeScene3D {
         return
       }
     }
+    const overlapsVacuum = space.colliders.some((c) => {
+      if (c.id !== 'device:robot-vacuum')
+        return false
+      const cx = (c.x0 + c.x1) / 2
+      const cz = (c.z0 + c.z1) / 2
+      const cr = Math.max(c.x1 - c.x0, c.z1 - c.z0) / 2
+      const limit = cr + validateR
+      return (this.walkPos.x - cx) ** 2 + (this.walkPos.z - cz) ** 2 < limit * limit
+    })
+    if (overlapsVacuum) {
+      const vacuumExemptSpace: WalkSpace = {
+        ...space,
+        grid: null,
+        colliders: space.colliders.filter(c => c.id !== 'device:robot-vacuum'),
+      }
+      const step = 0.06
+      const angles = 24
+      for (let rad = step; rad <= 0.9 + 1e-6; rad += step) {
+        let best: WalkPoint | null = null
+        let bestDist = Infinity
+        for (let i = 0; i < angles; i++) {
+          const a = (i / angles) * Math.PI * 2
+          const cx = this.walkPos.x + Math.cos(a) * rad
+          const cz = this.walkPos.z + Math.sin(a) * rad
+          if (!isWalkable(space, cx, cz, validateR, this.walkY, true, true))
+            continue
+          if (!canTransitionWithoutWallCrossing(vacuumExemptSpace, this.walkPos.x, this.walkPos.z, cx, cz, this.walkY, true, true))
+            continue
+          const d = Math.hypot(cx - this.walkPos.x, cz - this.walkPos.z)
+          if (d < bestDist) {
+            bestDist = d
+            best = { x: cx, z: cz }
+          }
+        }
+        if (best) {
+          this.walkPos = best
+          return
+        }
+      }
+    }
     const room = roomAt(this.home.template, { x: this.walkPos.x, y: 0, z: this.walkPos.z }) ?? this.currentResidentRoom()
     const fallback = findBestRoomSpawn(space, this.walkPos, room)
     if (fallback && canTransitionWithoutWallCrossing(space, this.walkPos.x, this.walkPos.z, fallback.x, fallback.z, 0, false, true)) {
@@ -2624,8 +2664,10 @@ export class HomeScene3D {
     if (changed) {
       this.updateRoute()
       if (!cleaning) {
-        this.syncRobotToRoute(0)
+        this.syncRobotToRoute(0, false)
         this.walkSpace = null
+        if (this.walkActive && this.walkPosture === 'stand' && this.home)
+          this.ensureWalkSpace()
       }
       else {
         this.walkSpace = null
@@ -3101,8 +3143,18 @@ export class HomeScene3D {
     busy = this.stepPhase(now) || busy
     busy = this.stepDevices(dt, time) || busy
     busy = this.stepWalk(dt, time) || busy
-    for (const door of this.doors.values())
+    for (const [doorId, door] of this.doors) {
+      const wasOpen = (door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD
       busy = door.step(dt, this.options.reducedMotion) || busy
+      if (wasOpen
+        && (door.getOpenFraction?.() ?? 0) < DOOR_OPEN_THRESHOLD
+        && this.walkActive
+        && this.walkPosture === 'stand'
+        && !this.canSafelyCloseDoor(doorId)) {
+        door.toggle()
+        busy = true
+      }
+    }
     if (this.walkSpace && this.baseColliderKey() !== this.lastBaseColliderKey) {
       this.walkSpace = null
       if (this.walkActive && this.walkPosture === 'stand')
@@ -3201,33 +3253,34 @@ export class HomeScene3D {
     callback(anchors)
   }
 
+  private canSafelyCloseDoor(id: string): boolean {
+    if (!this.home)
+      return true
+    const space = this.ensureWalkSpace()
+    if (!space)
+      return true
+    this.syncDynamicColliders(space)
+    const syntheticDoors = new Map<string, { getOpenFraction: () => number }>()
+    for (const [doorId, door] of this.doors)
+      syntheticDoors.set(doorId, { getOpenFraction: () => (doorId === id ? 0 : (door.getOpenFraction?.() ?? 0)) })
+    const closedSpace: WalkSpace = {
+      ...space,
+      grid: null,
+      colliders: space.colliders
+        .filter(c => c.kind !== 'door')
+        .concat(buildDoorColliders(this.home, syntheticDoors, space.restrictRoomId)),
+      dynamicColliders: space.dynamicColliders,
+    }
+    return isWalkable(closedSpace, this.walkPos.x, this.walkPos.z, RESIDENT_RADIUS - 0.004, this.walkY, true, this.walkGrounded)
+      || recoverValidPosition(closedSpace, this.walkPos.x, this.walkPos.z, this.walkY, this.walkGrounded, true) !== null
+  }
+
   toggleDoor(id: string) {
     const handle = this.doors.get(id)
     if (!handle)
       return
-    if ((handle.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD && this.walkActive && this.walkPosture === 'stand' && this.home) {
-      const space = this.ensureWalkSpace()
-      if (space) {
-        this.syncDynamicColliders(space)
-        const openWithoutThisDoor = new Set<string>()
-        for (const [doorId, door] of this.doors) {
-          if (doorId !== id && (door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD)
-            openWithoutThisDoor.add(doorId)
-        }
-        const closedSpace: WalkSpace = {
-          ...space,
-          grid: null,
-          colliders: space.colliders
-            .filter(c => c.kind !== 'door')
-            .concat(buildDoorColliders(this.home, undefined, space.restrictRoomId, openWithoutThisDoor)),
-          dynamicColliders: space.dynamicColliders,
-        }
-        if (!isWalkable(closedSpace, this.walkPos.x, this.walkPos.z, RESIDENT_RADIUS - 0.004, this.walkY, true, this.walkGrounded)
-          && recoverValidPosition(closedSpace, this.walkPos.x, this.walkPos.z, this.walkY, this.walkGrounded, true) === null) {
-          return
-        }
-      }
-    }
+    if ((handle.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD && this.walkActive && this.walkPosture === 'stand' && !this.canSafelyCloseDoor(id))
+      return
     handle.toggle()
     this.invalidate()
   }

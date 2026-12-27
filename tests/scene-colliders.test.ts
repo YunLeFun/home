@@ -2018,4 +2018,50 @@ describe('3D game-engine capsule character controller', () => {
     const headSpace = buildWalkSpace(studioHome, null, { sceneColliders: [step, overhang, cab] })
     expect(findWalkPath(headSpace, { x: -1.0, z: 2.0 }, { x: 0.64, z: 2.0 })).toBeNull()
   })
+
+  it('round 17 regressions: narrow-pocket BFS, off-grid aisle click navigation, and exact circular step-headroom overlap', () => {
+    const dt = 1 / 60
+    const studioHome = resolveHomeLayout('studio')
+
+    // 1. 0.70m platform ending at x=0.15 with enclosed 0.36m gap to its right: resident must not walk off into the trap
+    const plat: ColliderBox3D = { id: 'r17-plat', kind: 'prop', x0: -0.6, x1: 0.15, y0: 0, y1: 0.7, z0: 1.5, z1: 2.5, standable: true }
+    const rightWard: ColliderBox3D = { id: 'r17-rw', kind: 'prop', x0: 0.51, x1: 1.2, y0: 0, y1: 2.1, z0: 1.2, z1: 2.8, standable: false }
+    const northWard: ColliderBox3D = { id: 'r17-nw', kind: 'prop', x0: 0.15, x1: 0.51, y0: 0, y1: 2.1, z0: 1.2, z1: 1.5, standable: false }
+    const southWard: ColliderBox3D = { id: 'r17-sw', kind: 'prop', x0: 0.15, x1: 0.51, y0: 0, y1: 2.1, z0: 2.5, z1: 2.8, standable: false }
+    const pocketSpace = buildWalkSpace(studioHome, null, { sceneColliders: [plat, rightWard, northWard, southWard] })
+    let st = { x: 0.0, y: 0.7, z: 2.0, vy: 0, grounded: true }
+    for (let i = 0; i < 60; i++)
+      st = stepCharacter3D(pocketSpace, st, { dx: WALK_SPEED * dt, dz: 0, dt }).state
+    expect(st.y).toBeGreaterThan(0.5)
+
+    // 2. Real my-home balcony narrow aisle between washer and wall supports click-to-walk back out
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+      const backGoal = { x: planX(280, w), z: planZ(596, h) }
+      let cur = { ...backGoal, y: 0, vy: 0, grounded: true }
+      for (let i = 0; i < 40; i++)
+        cur = stepCharacter3D(mySpace, cur, { dx: i < 5 ? 0 : -WALK_SPEED * dt, dz: i < 5 ? -WALK_SPEED * dt : 0, dt }).state
+      expect(findWalkPath(mySpace, { x: cur.x, z: cur.z }, backGoal)).not.toBeNull()
+    }
+    finally {
+      myScene.dispose()
+    }
+
+    // 3. Exact circular step-headroom overlap allows walking past the unblocked corner at (0.61, 2.61)
+    const stepBox: ColliderBox3D = { id: 'r17-step', kind: 'prop', x0: -0.5, x1: 0.5, y0: 0, y1: 0.1, z0: 1.5, z1: 2.5, standable: true }
+    const overBox: ColliderBox3D = { id: 'r17-over', kind: 'prop', x0: -0.5, x1: 0.5, y0: 1.1, y1: 1.3, z0: 1.5, z1: 2.5, standable: false }
+    const cornerSpace = buildWalkSpace(studioHome, null, { sceneColliders: [stepBox, overBox] })
+    expect(findWalkPath(cornerSpace, { x: 0.61, z: 2.61 }, { x: 1.4, z: 3.4 })).not.toBeNull()
+    expect(findWalkPath(cornerSpace, { x: 1.4, z: 3.4 }, { x: 0.61, z: 2.61 })).not.toBeNull()
+  })
 })
