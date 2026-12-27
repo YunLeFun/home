@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { FURNITURE_KINDS } from '~/constants/furniture'
+import { BALCONY_DOOR, FURNITURE_KINDS } from '~/constants/furniture'
 import type { FurnitureSpec, PlanWall } from '~/constants/scene3d'
 import type { DeviceKind, DevicePlacement, FurnitureKind } from '~/types'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
@@ -449,12 +449,14 @@ export function buildDoorColliders(
     // Doors without an interactive open controller must remain passable.
     if (doors !== undefined && !doors.has(spec.id))
       continue
-    if (doors === undefined && spec.variant !== 'fitted')
+    const balcony = spec.id === BALCONY_DOOR.id
+    if (doors === undefined && spec.variant !== 'fitted' && !balcony)
       continue
     const openFrac = openDoors?.has(spec.id)
       ? 1
-      : (doors?.get(spec.id)?.getOpenFraction?.() ?? 0)
-    if (openFrac >= DOOR_OPEN_THRESHOLD)
+      : (doors?.get(spec.id)?.getOpenFraction?.() ?? (balcony ? 1 : 0))
+    const open = openFrac >= DOOR_OPEN_THRESHOLD
+    if (open && !balcony)
       continue
     const w = spec.w ?? (spec.variant === 'fitted'
       ? FITTED_SLIDING_DOOR_DEFAULT_WIDTH
@@ -469,7 +471,7 @@ export function buildDoorColliders(
     const hz = (across ? d : w) / 2
     const z = spec.z ?? 0
     const y0 = spec.y ?? 0
-    result.push({
+    const box: ColliderBox3D = {
       id: spec.id,
       kind: 'door',
       x0: spec.x - hx,
@@ -480,7 +482,15 @@ export function buildDoorColliders(
       z1: z + hz,
       standable: false,
       roomId: spec.roomId,
-    })
+    }
+    if (balcony && open) {
+      // Only the centre opens. The two stacks still span the outer thirds.
+      const stack = BALCONY_DOOR.jamb + BALCONY_DOOR.leafWidth
+      result.push({ ...box, x1: box.x0 + stack }, { ...box, x0: box.x1 - stack })
+    }
+    else {
+      result.push(box)
+    }
   }
   return result
 }

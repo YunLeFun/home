@@ -2,7 +2,7 @@ import { dressSet } from './details.mjs'
 import * as THREE from 'three'
 import { eyeCamera } from './master-views.mjs'
 import { partitionLights } from './room-lamps.mjs'
-import { ambientLamp, defaultLighting, intensity, type RoomLighting } from './home-lights'
+import { ambientLamp, defaultLighting, intensity, type RoomLighting, type Zone } from './home-lights'
 import type { HomeThemeId } from '~/composables/home-theme'
 import type { SceneWeather } from '~/composables/scene-weather'
 import { createRainfield, createSnowfield, type ParticleField } from './props/particles'
@@ -42,7 +42,7 @@ import type { FloorBounds, Ray3, TabletopSpec, Vec3 } from './projection'
 import { HOME_DEVICES } from '~/constants/home'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
 import { createPlacementAtPoint, getPointAlongRoute, getRobotRoute, pointInPolygon } from '~/utils/home'
-import { apartmentWallKeys, followsWall, insideSide, nearFacade, panelDistance, placedDeviceIsVisible, planPanel, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
+import { apartmentWallKeys, followsWall, insideSide, nearFacade, panelDistance, placedDeviceIsVisible, planPanel, planWallPieces, surfaceIsVisible, wallBlocksView, wallIsVisible } from './apartment-walls'
 import type { BeddingController } from './bedding'
 import { pillowDepth, pillowOffset } from './bedding'
 import { buildResidentDuvetColliders, type DuvetResidentBodyCollider, type MasterDuvetSim } from './duvet-sim'
@@ -1179,8 +1179,12 @@ export class HomeScene3D {
       back.castShadow = false
       back.userData.roomId = room.id
       backGroup.add(back)
+      const capLeft = index === 0 ? x0 - 0.01 : x0
+      const capRight = index === template.rooms.length - 1 ? x1 + 0.01 : x1
+      const capWidth = capRight - capLeft
+      const capCenterX = (capLeft + capRight) / 2
       backGroup.add(kit.mesh(kit.roundedBox(width, 0.1, 0.03, 0.012), trim, (x0 + x1) / 2, 0.05, 0.015, false))
-      backGroup.add(kit.mesh(kit.roundedBox(width + 0.02, 0.06, wall + 0.04, 0.02), trim, (x0 + x1) / 2, height + 0.03, -wall / 2, false))
+      backGroup.add(kit.mesh(kit.roundedBox(capWidth, 0.06, wall + 0.04, 0.02), trim, capCenterX, height + 0.03, -wall / 2, false))
       if (keys) {
         const frontGroup = this.wallGroup(keys.front, { axis: 'z', inside: -1, position: depth, start: x0, end: x1, height })
         if (room.hallDoor)
@@ -1202,15 +1206,17 @@ export class HomeScene3D {
         else {
           frontGroup.add(kit.mesh(panel, paint, (x0 + x1) / 2, height / 2, z))
         }
-        frontGroup.add(kit.mesh(kit.roundedBox(width + 0.02, 0.06, wall + 0.04, 0.02), trim, (x0 + x1) / 2, height + 0.03, z, false))
+        frontGroup.add(kit.mesh(kit.roundedBox(capWidth, 0.06, wall + 0.04, 0.02), trim, capCenterX, height + 0.03, z, false))
       }
       if (index > 0) {
         const length = Math.min(roomDepth, roomBounds(template, template.rooms[index - 1]!.id).z1)
         const partition = this.wallGroup(keys?.left, { axis: 'x', position: x0, start: 0, end: length, height })
-        const divider = kit.mesh(kit.custom(`divider:${length}`, () => new THREE.BoxGeometry(0.12, height, length)), kit.material(PALETTE.wallWarm, { roughness: 0.92 }), x0, height / 2, length / 2)
+        const dividerHeight = height + 0.001
+        const dividerLength = Math.max(0.01, length - 0.004)
+        const divider = kit.mesh(kit.custom(`divider:${dividerLength.toFixed(4)}`, () => new THREE.BoxGeometry(0.118, dividerHeight, dividerLength)), kit.material(PALETTE.wallWarm, { roughness: 0.92 }), x0, 0.001 + dividerHeight / 2, length / 2)
         partition.userData.partition = true
         divider.castShadow = false
-        partition.add(divider, kit.mesh(kit.roundedBox(0.16, 0.06, length + 0.02, 0.02), trim, x0, height + 0.03, length / 2, false))
+        partition.add(divider, kit.mesh(kit.roundedBox(0.156, 0.056, length + 0.016, 0.02), trim, x0, height + 0.03, length / 2, false))
       }
     })
     const leftKey = apartmentWallKeys(template, template.rooms[0]?.id ?? null)?.left
@@ -1218,8 +1224,10 @@ export class HomeScene3D {
     for (const [edge, offset, key] of [[left, -wall / 2, leftKey], [right, wall / 2, rightKey]] as const) {
       const x = edge + offset
       const group = this.wallGroup(key, { axis: 'x', inside: edge === left ? 1 : -1, position: edge, start: 0, end: depth, height })
-      const side = kit.mesh(kit.custom(`side:${depth}`, () => new THREE.BoxGeometry(wall, height, depth + wall)), kit.material(PALETTE.wallWarm, { roughness: 0.92 }), x, height / 2, depth / 2 - wall / 2)
-      group.add(side, kit.mesh(kit.roundedBox(wall + 0.04, 0.06, depth + wall + 0.02, 0.02), trim, x, height + 0.03, depth / 2 - wall / 2, false))
+      const sideHeight = height + 0.001
+      const sideLength = depth + wall - 0.004
+      const side = kit.mesh(kit.custom(`side:${sideLength.toFixed(4)}`, () => new THREE.BoxGeometry(wall - 0.002, sideHeight, sideLength)), kit.material(PALETTE.wallWarm, { roughness: 0.92 }), x, 0.001 + sideHeight / 2, depth / 2 - wall / 2)
+      group.add(side, kit.mesh(kit.roundedBox(wall + 0.036, 0.056, depth + wall + 0.016, 0.02), trim, x, height + 0.03, depth / 2 - wall / 2, false))
     }
   }
 
@@ -1291,8 +1299,7 @@ export class HomeScene3D {
       addFloor(room.id, outline, material, room.id)
     }
 
-    for (const wall of plan.walls)
-      this.buildPlanWall(wall, toWorld)
+    plan.walls.forEach((wall, wallIndex) => this.buildPlanWall(wall, toWorld, { wallIndex, allWalls: plan.walls }))
     for (const surface of template.surfaces) {
       if (surface.kind !== 'wall' || !surface.run)
         continue
@@ -1303,7 +1310,11 @@ export class HomeScene3D {
     }
   }
 
-  private buildPlanWall(wall: PlanWall, toWorld: (point: HomePoint) => THREE.Vector2) {
+  private buildPlanWall(
+    wall: PlanWall,
+    toWorld: (point: HomePoint) => THREE.Vector2,
+    context?: { wallIndex: number, allWalls: readonly PlanWall[] },
+  ) {
     const kit = this.templateKit
     const kind = wall.height ?? 'full'
     const thickness: number = PLAN3D.wall
@@ -1313,60 +1324,36 @@ export class HomeScene3D {
     // Cut walls show their section, like a drawing.
     const cap = kind === 'cut' ? kit.material(PALETTE.plinthEdge, { roughness: 0.7 }) : kit.material(PALETTE.trim, { roughness: 0.6 })
     const glass = kit.material('#cfe6f7', { roughness: 0.1, transparent: true, opacity: 0.32 })
-    const openings = (wall.openings ?? []).map(opening => [opening.at / 100, (opening.at + opening.width) / 100] as const)
-    const doorHeight = 2.1
-    const points = wall.points.map(toWorld)
-    let travelled = 0
-    points.slice(1).forEach((end, index) => {
-      const start = points[index]!
-      const length = start.distanceTo(end)
-      if (length < 1e-6)
-        return
+    const railTop = kit.material(PALETTE.trim, { roughness: 0.6 })
+    for (const segment of planWallPieces(wall, toWorld, thickness, height, 2.1, context)) {
+      const start = new THREE.Vector2(segment.start.x, segment.start.y)
+      const end = new THREE.Vector2(segment.end.x, segment.end.y)
       const group = kind === 'rail'
         ? this.templateRoot
         : this.wallGroup(`plan-${this.wallObjects.size}`, planPanel(start, end, height))
-      const angle = Math.atan2(end.y - start.y, end.x - start.x)
-      const piece = (from: number, to: number, y0: number, y1: number, material: THREE.Material, depth = thickness) => {
-        const along = (from + to) / 2
-        const mesh = kit.mesh(kit.custom(`plan-wall:${(to - from).toFixed(3)}:${(y1 - y0).toFixed(3)}:${depth}`, () => new THREE.BoxGeometry(to - from, y1 - y0, depth)), material)
-        mesh.position.set(start.x + Math.cos(angle) * along, (y0 + y1) / 2, start.y + Math.sin(angle) * along)
-        mesh.rotation.y = -angle
-        if (kind === 'rail' && this.template?.id === 'my-home') mesh.userData.balconyRail = true
+      for (const spec of segment.pieces) {
+        const material = spec.kind === 'cap' || spec.kind === 'rail-base'
+          ? cap
+          : spec.kind === 'rail-glass'
+            ? glass
+            : spec.kind === 'rail-top'
+              ? railTop
+              : paint
+        const along = (spec.from + spec.to) / 2
+        const mesh = kit.mesh(kit.custom(`plan-wall:${(spec.to - spec.from).toFixed(3)}:${(spec.y1 - spec.y0).toFixed(3)}:${spec.depth.toFixed(4)}`, () => new THREE.BoxGeometry(spec.to - spec.from, spec.y1 - spec.y0, spec.depth)), material)
+        mesh.position.set(segment.start.x + Math.cos(segment.angle) * along, (spec.y0 + spec.y1) / 2, segment.start.y + Math.sin(segment.angle) * along)
+        mesh.rotation.y = -segment.angle
+        if (kind === 'rail' && this.template?.id === 'my-home')
+          mesh.userData.balconyRail = true
+        if (spec.kind === 'lintel')
+          mesh.userData.lintel = true
+        else if (spec.kind === 'body')
+          mesh.castShadow = kind === 'full'
+        else if (spec.kind === 'cap' || spec.kind === 'rail-glass')
+          mesh.castShadow = false
         group.add(mesh)
-        return mesh
       }
-      // Solid stretches between the door gaps; the outer ends reach over the corners.
-      const gaps = openings
-        .map(([a, b]) => [a - travelled, b - travelled] as const)
-        .filter(([a, b]) => b > 0 && a < length)
-      const first = index === 0 ? -thickness / 2 : 0
-      const last = index === points.length - 2 ? length + thickness / 2 : length
-      let cursor = first
-      const solids: Array<[number, number]> = []
-      for (const [a, b] of gaps) {
-        if (a > cursor)
-          solids.push([cursor, a])
-        if (kind !== 'rail')
-          piece(Math.max(0, a), Math.min(length, b), doorHeight, height, paint).userData.lintel = true
-        cursor = Math.max(cursor, b)
-      }
-      if (cursor < last)
-        solids.push([cursor, last])
-      for (const [from, to] of solids) {
-        if (to - from < 0.01)
-          continue
-        if (kind === 'rail') {
-          piece(from, to, 0, 0.08, cap, 0.1)
-          piece(from, to, 0.08, 0.92, glass, 0.03).castShadow = false
-          piece(from, to, 0.92, 0.97, kit.material(PALETTE.trim, { roughness: 0.6 }), 0.07)
-          continue
-        }
-        const body = piece(from, to, 0, height, paint)
-        body.castShadow = kind === 'full'
-        piece(from - 0.01, to + 0.01, height, height + 0.04, cap, thickness + 0.03).castShadow = false
-      }
-      travelled += length
-    })
+    }
   }
 
   // Devices ------------------------------------------------------------------
@@ -3324,7 +3311,7 @@ export class HomeScene3D {
    * @param y - Canvas y in CSS pixels
    * @returns The device, door or movable piece of furniture under the point, and the room it falls in
    */
-  pick(x: number, y: number): { doorId?: string, deviceId: DeviceKind | null, furnitureId: string | null, roomId: string | null, resident?: boolean } {
+  pick(x: number, y: number): { doorId?: string, lightZone?: Zone, deviceId: DeviceKind | null, furnitureId: string | null, roomId: string | null, resident?: boolean } {
     const pointer = new THREE.Vector2(x / this.width * 2 - 1, -(y / this.height) * 2 + 1)
     this.raycaster.setFromCamera(pointer, this.camera)
     const residentRoot = !this.editing && this.showResident && this.resident?.root.visible ? this.resident.root : null
@@ -3346,7 +3333,7 @@ export class HomeScene3D {
     }
     const owner = (object: THREE.Object3D) => {
       let node: THREE.Object3D | null = object
-      while (node && !node.userData.deviceId && !node.userData.furnitureId && !node.userData.doorId)
+      while (node && !node.userData.deviceId && !node.userData.furnitureId && !node.userData.doorId && !node.userData.lightZone)
         node = node.parent
       return node
     }
@@ -3366,6 +3353,7 @@ export class HomeScene3D {
       return {deviceId:null,furnitureId:'home-tv-cart',roomId:roomAt(this.template,first.point)}
     return {
       doorId: picked?.userData.doorId,
+      lightZone: picked?.userData.lightZone as Zone | undefined,
       deviceId: (picked?.userData.deviceId as DeviceKind | undefined) ?? null,
       furnitureId: (picked?.userData.furnitureId as string | undefined) ?? null,
       roomId: roomAt(this.template, first.point),

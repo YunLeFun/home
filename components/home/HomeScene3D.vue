@@ -19,7 +19,7 @@ import { apartmentWallKeys, placedDeviceIsVisible, wallIsVisible } from '~/utils
 import { FURNITURE_SNAP } from '~/utils/scene3d/layout'
 import HomeSceneWalls from './HomeSceneWalls.vue'
 import RoomLights from './RoomLights.vue'
-import { defaultLighting, normaliseLighting, type RoomLighting } from '~/utils/scene3d/home-lights'
+import { ambientLamp, defaultLighting, intensity, normaliseLighting, type RoomLighting, type Zone } from '~/utils/scene3d/home-lights'
 
 const props = defineProps<{
   /** The home as the user furnished it. */
@@ -111,6 +111,14 @@ watch(roomSettings, (settings) => {
     /* Session only. */
   }
 })
+function toggleLightZone(zone: Zone) {
+  const lit = intensity(zone, roomSettings.value, ambientLamp(phase.value, props.weather ?? 'clear')) > 0
+  roomSettings.value = {
+    ...roomSettings.value,
+    modes: { ...roomSettings.value.modes, [zone]: lit ? 'off' : 'on' },
+  }
+  haptic('light')
+}
 function switchHub(tab: string) {
   const next = tab === 'lights' ? 'lights' : 'devices'
   remoteOpen.value = false
@@ -962,7 +970,7 @@ function handlePointerMove(event: PointerEvent) {
     hovered.value = hit.deviceId
     scene.setSelection(props.selectedDeviceId, hit.deviceId)
   }
-  overDoor.value = !props.editMode && !!hit.doorId
+  overDoor.value = !props.editMode && !!(hit.doorId || hit.lightZone)
   hoveredFurniture.value = props.editMode && !hit.deviceId ? hit.furnitureId : null
 }
 
@@ -1007,6 +1015,10 @@ function handlePointerUp(event: PointerEvent) {
   const hit = scene.pick(point.x, point.y)
   if (!props.editMode && hit.doorId) {
     scene.toggleDoor(hit.doorId)
+    return
+  }
+  if (!props.editMode && hit.lightZone) {
+    toggleLightZone(hit.lightZone)
     return
   }
   if (!props.editMode && resident.value && walkMode.value && !hit.deviceId) {

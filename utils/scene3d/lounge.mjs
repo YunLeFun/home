@@ -100,6 +100,33 @@ export function lounge(T, view, kit, root, box, disk) {
     panels[1].scale.x = 0.16 + 0.84 * right
   }
   view.setCurtainFraction(view.curtainFraction || 0)
+  // Dark single-gang 86-type wall switch on the living-room face of the south
+  // wall that toggles the balcony simulated light (`balcony` zone).
+  const wallSwitch = put(3.08, 5.59)
+  wallSwitch.name = 'living-wall-switch'
+  wallSwitch.userData.roomId = 'home-living'
+  wallSwitch.userData.noCollision = true
+  wallSwitch.userData.lightZone = 'balcony'
+  wallSwitch.userData.wallKey = view.nearestPlanWall?.(wallSwitch.position.x, wallSwitch.position.z)
+  view.furnitureObjects.set('photo-living-wall-switch', wallSwitch)
+  const switchBezel = kit.material('#23272e', { roughness: 0.46, metalness: 0.12 })
+  const switchKey = kit.material('#2c313a', { roughness: 0.38, metalness: 0.14 })
+  const switchLed = kit.ownMaterial('#4c5460', { emissive: '#ffb84d', emissiveIntensity: 0, roughness: 0.35 })
+  const switchHitMat = kit.ownMaterial('#000000', { transparent: true, opacity: 0 })
+  switchHitMat.depthWrite = false
+  const addSwitchPart = (mesh) => {
+    mesh.castShadow = false
+    return mesh
+  }
+  const bezel = addSwitchPart(box(wallSwitch, 0, 1.3, -0.0045, 0.086, 0.086, 0.009, switchBezel, 0.002))
+  bezel.name = 'living-wall-switch-bezel'
+  addSwitchPart(box(wallSwitch, 0, 1.3, -0.01, 0.076, 0.076, 0.004, switchKey, 0.0015))
+  const led = kit.mesh(kit.plane(0.016, 0.0024), switchLed, 0, 1.274, -0.0123, false)
+  led.rotation.y = Math.PI
+  wallSwitch.add(led)
+  const hitPad = kit.mesh(kit.roundedBox(0.14, 0.14, 0.018, 0.002), switchHitMat, 0, 1.3, -0.009, false)
+  hitPad.name = 'living-wall-switch-hit'
+  wallSwitch.add(hitPad)
   const bulbs = []
   const lamp = obj('dining-pendant')
   if (lamp) {
@@ -117,4 +144,6 @@ export function lounge(T, view, kit, root, box, disk) {
   }
   furnishMaster(T, view, kit, root)
   installLamps(T, view, kit, root, bulbs)
+  const balconyLamp = view.lamps.find((lamp) => lamp.zone === 'balcony')
+  if (balconyLamp) balconyLamp.shade = switchLed
 }

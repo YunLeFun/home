@@ -95,6 +95,13 @@ export const MASTER_WARDROBE = {
   size: { w: 2.06, d: 0.49, h: 2.41 },
 } as const
 
+export const BALCONY_DOOR = {
+  id: 'home-balcony-door',
+  size: { w: 2.85, d: 0.074, h: 2.1 },
+  jamb: 0.038,
+  leafWidth: 0.933, // 12.5 mm overlap at each meeting stile
+} as const
+
 export const PHOTO_LABELS: Partial<Record<string, string>> = {
   "home-bedroom-a-coat": "衣帽架",
   [MASTER_WARDROBE.id]: MASTER_WARDROBE.label,
@@ -106,6 +113,7 @@ export const PHOTO_LABELS: Partial<Record<string, string>> = {
   "home-printer": "打印机边桌",
   "home-office": "双屏办公桌",
   'home-kitchen-door': '厨房推拉门',
+  [BALCONY_DOOR.id]: '阳台推拉门',
   'home-bathroom-door': '卫生间门',
   'home-bedroom-a-door': '主卧门',
   'home-bedroom-b-door': '次卧门',

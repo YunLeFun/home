@@ -1,5 +1,5 @@
 import type { FurnitureVariant } from '~/constants/furniture'
-import { MASTER_WARDROBE } from '~/constants/furniture'
+import { BALCONY_DOOR, MASTER_WARDROBE } from '~/constants/furniture'
 import type { BeddingFormId, BeddingSkinId, BuiltInHomeTemplateId, FurnitureKind, HomePoint } from '~/types'
 import type { TabletopSpec } from '~/utils/scene3d/projection'
 import { floorDepth, planX, planZ, wallHeight, worldX } from '~/utils/scene3d/projection'
@@ -210,6 +210,7 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
       { id: 'home-kitchen-rack', kind: 'kitchen-rack', variant: 'tall', roomId: 'home-kitchen', x: myX(128), z: myZ(534), w: 0.66, d: 0.46, h: 1.64, rotation: 180 },
       // Closed against the east wall face at 226 cm, sliding west behind the cart.
       { id: 'home-kitchen-door', kind: 'sliding-door', variant: 'fitted', roomId: 'home-kitchen', x: myX(196), z: myZ(334), w: 0.60, d: 0.04, h: 2.1 },
+      { id: BALCONY_DOOR.id, kind: 'sliding-door', roomId: 'home-balcony', x: myX(497.5), z: myZ(565), ...BALCONY_DOOR.size },
       // Interior hinged room doors, open by default so walkways stay clear.
       { id: 'home-bathroom-door', kind: 'sliding-door', variant: 'swing', roomId: 'home-bathroom', x: myX(161.5), z: myZ(270), w: 0.70, d: 0.05, h: 2.1, rotation: 90 },
       { id: 'home-bedroom-b-door', kind: 'sliding-door', variant: 'swing', roomId: 'home-bedroom-b', x: myX(647.5), z: myZ(209.5), w: 0.75, d: 0.05, h: 2.1, rotation: 90 },

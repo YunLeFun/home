@@ -1,10 +1,12 @@
 import * as THREE from 'three'
+import { BALCONY_DOOR } from '~/constants/furniture'
 import type { FurnitureSpec } from '~/constants/scene3d'
 import { SCENE3D } from './projection'
 import type { Kit } from './kit'
 import { PALETTE } from './kit'
 import { makeDuvet, pillowDepth, pillowOffset } from './bedding'
 import { fixture } from './fixtures'
+import { buildBalconyDoor } from './balcony-door'
 import { buildKitchenPiece, buildSwingDoor } from './kitchen'
 import { buildMasterWardrobe } from './master-wardrobe'
 import { buildShower } from './shower'
@@ -660,7 +662,10 @@ export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTarg
     case 'dining-table': return diningTable(kit, spec)
     case 'vanity': return vanity(kit, spec)
     case 'toilet': return toilet(kit)
-    case 'sliding-door': return spec.variant === 'swing' ? buildSwingDoor(kit, spec) : fixture(kit, spec)
+    case 'sliding-door':
+      if (spec.id === BALCONY_DOOR.id)
+        return buildBalconyDoor(kit)
+      return spec.variant === 'swing' ? buildSwingDoor(kit, spec) : fixture(kit, spec)
     case 'bathtub':
     case 'washer':
     case 'moving-box':
