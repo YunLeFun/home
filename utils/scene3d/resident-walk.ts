@@ -1000,6 +1000,14 @@ export function recoverValidPosition(
     && colliderHorizontalOverlap(c, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON),
   )
   if (space.restrictRoomId !== null && inClosedDoor) {
+    const doorExemptSpace: WalkSpace = {
+      ...space,
+      colliders: space.colliders.filter(c =>
+        !(c.kind === 'door'
+          && verticalOverlaps(c.y0, c.y1, y + 0.01, bodyTop)
+          && colliderHorizontalOverlap(c, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON)),
+      ),
+    }
     const step = 0.06
     const angles = 24
     for (let rad = step; rad <= 0.9 + 1e-6; rad += step) {
@@ -1011,10 +1019,7 @@ export function recoverValidPosition(
         const cz = z + Math.sin(a) * rad
         if (!isWalkable(space, cx, cz, RESIDENT_RADIUS, y, includeDynamic, grounded))
           continue
-        const hitsWall = space.wallBoxes.some(w =>
-          verticalOverlaps(w.y0, w.y1, y, bodyTop) && segmentIntersectsWallSolid(x, z, cx, cz, w),
-        )
-        if (hitsWall)
+        if (!canTransitionWithoutWallCrossing(doorExemptSpace, x, z, cx, cz, y, grounded, includeDynamic))
           continue
         const d = Math.hypot(cx - x, cz - z)
         if (d < bestDist) {
@@ -1147,6 +1152,38 @@ export function stepCharacter3D(
     x = chosenX
     z = chosenZ
     y = chosenY
+  }
+
+  // Prevent airborne horizontal motion from carrying the resident off a safe area into an inescapable floor pocket.
+  if (!grounded && (x !== state.x || z !== state.z)) {
+    const nextSupport = findSupportHeight(space, x, z, y, 0.02, includeDynamic)
+    if (nextSupport <= 0.02 && !isEscapableFloorPoint(space, x, z)) {
+      const startSupport = findSupportHeight(space, state.x, state.z, state.y, 0.02, includeDynamic)
+      if (startSupport > 0.02 || isEscapableFloorPoint(space, state.x, state.z)) {
+        const slides: WalkPoint[] = [
+          { x, z: state.z },
+          { x: state.x, z },
+        ]
+        let kept = false
+        for (const cand of slides) {
+          if (!isWalkable(space, cand.x, cand.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, false))
+            continue
+          const cSup = findSupportHeight(space, cand.x, cand.z, y, 0.02, includeDynamic)
+          if (cSup > 0.02 || isEscapableFloorPoint(space, cand.x, cand.z)) {
+            x = cand.x
+            z = cand.z
+            moved = Math.hypot(x - state.x, z - state.z)
+            kept = true
+            break
+          }
+        }
+        if (!kept) {
+          x = state.x
+          z = state.z
+          moved = 0
+        }
+      }
+    }
   }
 
   // Always validate and recover overlapping characters, even while movement input is held.
@@ -1586,8 +1623,8 @@ function computeStepHeadroomTraps(space: WalkSpace, includeDynamic: boolean): Fl
       if (o === s)
         return
       // Floor-level blockers are already rasterized with exact clearance in Pass 2.
-      const floorBodyBottom = o.standable ? STEP_HEIGHT : 0.01
-      if (o.y0 <= floorBodyBottom && o.y1 > floorBodyBottom && o.y0 < RESIDENT_HEIGHT)
+      const minTop = o.standable ? STEP_HEIGHT : 0.01
+      if (o.y0 < RESIDENT_HEIGHT && o.y1 > minTop)
         return
       const bodyBottom = o.standable ? s.y1 + STEP_HEIGHT : s.y1 + 0.01
       if (o.y1 <= bodyBottom || o.y0 >= s.y1 + RESIDENT_HEIGHT)

@@ -1373,7 +1373,7 @@ export class HomeScene3D {
     if (!this.template)
       return
     this.layoutDevices()
-    this.syncRobotToRoute(0)
+    this.syncRobotToRoute(0, false)
     partitionLights(THREE, this.deviceRoot, this.template.id === 'my-home')
     this.updateRoute()
     this.walkSpace = null
@@ -1756,7 +1756,7 @@ export class HomeScene3D {
     this.poseFurniture(drag.id, null)
     this.showFootprint()
     this.layoutDevices()
-    this.syncRobotToRoute(0)
+    this.syncRobotToRoute(0, false)
     this.invalidate()
   }
 
@@ -2670,7 +2670,7 @@ export class HomeScene3D {
     this.deviceRoot.add(line)
   }
 
-  private syncRobotToRoute(dt: number): boolean {
+  private syncRobotToRoute(dt: number, guardResident = true): boolean {
     const entry = this.devices.get('robot-vacuum')
     const template = this.template
     if (!entry || !template || !entry.holder.visible)
@@ -2695,7 +2695,13 @@ export class HomeScene3D {
     const point = projectFloorPoint(template, current)
     const ahead = projectFloorPoint(template, next)
     let builtSpace = false
-    if (this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15) {
+    const finalizeBuiltSpace = () => {
+      if (builtSpace && this.walkSpace) {
+        this.syncDynamicColliders(this.walkSpace)
+        this.reconcileResidentSupport(this.walkSpace)
+      }
+    }
+    if (guardResident && this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15) {
       const prevSpace = this.walkSpace
       const space = this.walkSpace ?? this.ensureWalkSpace(false)
       builtSpace = !prevSpace && Boolean(space)
@@ -2710,12 +2716,10 @@ export class HomeScene3D {
         if (dt <= 0) {
           entry.holder.position.set(base.x, base.y, base.z)
           entry.holder.rotation.y = entry.heading
-          if (builtSpace && this.walkSpace) {
-            this.syncDynamicColliders(this.walkSpace)
-            this.reconcileResidentSupport(this.walkSpace)
-          }
+          finalizeBuiltSpace()
           return false
         }
+        finalizeBuiltSpace()
         this.robot.at = now
         return !this.options.reducedMotion
       }
@@ -2725,10 +2729,7 @@ export class HomeScene3D {
       this.robot.at = now
     }
     entry.holder.position.set(point.x, 0, point.z)
-    if (builtSpace && this.walkSpace) {
-      this.syncDynamicColliders(this.walkSpace)
-      this.reconcileResidentSupport(this.walkSpace)
-    }
+    finalizeBuiltSpace()
     const heading = Math.atan2(ahead.x - point.x, ahead.z - point.z)
     if (dt > 0) {
       let delta = heading - entry.holder.rotation.y
@@ -2804,7 +2805,7 @@ export class HomeScene3D {
     this.updateWallSightlines()
     this.updateWallVisibility(true)
     this.layoutDevices()
-    this.syncRobotToRoute(0)
+    this.syncRobotToRoute(0, false)
     if (this.walkActive && this.roomView && this.home && roomId) {
       this.resetWalkExtras()
       const space = this.ensureWalkSpace()

@@ -1884,4 +1884,73 @@ describe('3D game-engine capsule character controller', () => {
     const gapPath = findWalkPath(gapSpace, { x: -0.6, z: 1.4 }, { x: 1.2, z: 2.0 })
     expect(gapPath).not.toBeNull()
   })
+
+  it('round 15 regressions: master bed jump pocket guard, focused door furniture guard, and raised-bottom cabinet aisle', () => {
+    const dt = 1 / 60
+
+    // 1. Jumping south from my-home master bed at (830, 480) must never trap resident behind the bed at (830, 534)
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+      const startX = planX(830, w)
+      const startZ = planZ(480, h)
+      const bedY = findSupportHeight(mySpace, startX, startZ, 0.8, 0.05)
+      let st = { x: startX, y: bedY, z: startZ, vy: 0, grounded: true }
+      for (let i = 0; i < 120; i++) {
+        const res = stepCharacter3D(mySpace, st, {
+          dx: 0,
+          dz: i < 22 ? WALK_SPEED * dt : 0,
+          dt,
+          jump: i === 0,
+        })
+        st = res.state
+        if (i > 22 && st.grounded)
+          break
+      }
+      expect(st.grounded).toBe(true)
+      // Resident must either still be safely supported on the bed or able to walk to the bedroom aisle
+      const aislePath = findWalkPath(mySpace, { x: st.x, z: st.z }, { x: planX(760, w), z: planZ(400, h) }, st.y)
+      expect(st.y > 0.1 || aislePath !== null).toBe(true)
+
+      // 3. Focused-door recovery in home-kitchen with parked vacuum must not jump across the kitchen cart
+      const kitchenColliders = extractSceneColliders({
+        home: myScene.home,
+        restrictRoomId: 'home-kitchen',
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const kitchenSpace = buildWalkSpace(myScene.home, 'home-kitchen', {
+        sceneColliders: kitchenColliders,
+        placements: myScene.placements,
+      })
+      const fx = planX(196, w)
+      const fz = planZ(340, h)
+      const kRec = recoverValidPosition(kitchenSpace, fx, fz, 0, true, true)
+      if (kRec)
+        expect(Math.hypot(kRec.x - fx, kRec.z - fz)).toBeLessThan(0.6)
+    }
+    finally {
+      myScene.dispose()
+    }
+
+    // 5. Cabinets starting 2cm above the floor flanking a 40cm aisle with a 10cm step remain traversable
+    const studioHome = resolveHomeLayout('studio')
+    const floatA: ColliderBox3D = { id: 'r15-fa', kind: 'prop', x0: -0.3, x1: 0.3, y0: 0.02, y1: 2.0, z0: 0.0, z1: 1.8, standable: false }
+    const floatB: ColliderBox3D = { id: 'r15-fb', kind: 'prop', x0: -0.3, x1: 0.3, y0: 0.02, y1: 2.0, z0: 2.2, z1: 4.0, standable: false }
+    const aisleStep: ColliderBox3D = { id: 'r15-as', kind: 'prop', x0: -0.3, x1: 0.3, y0: 0, y1: 0.1, z0: 1.8, z1: 2.2, standable: true }
+    const floatSpace = buildWalkSpace(studioHome, null, { sceneColliders: [floatA, floatB, aisleStep] })
+    const floatPath = findWalkPath(floatSpace, { x: -0.9, z: 2.0 }, { x: 0.9, z: 2.0 })
+    expect(floatPath).not.toBeNull()
+  })
 })
