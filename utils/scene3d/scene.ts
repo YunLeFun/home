@@ -1798,7 +1798,7 @@ export class HomeScene3D {
   }
 
   private bedColliderKey(): string {
-    return `bed:${Math.round(this.smartBedFraction * 20)}|quilt:${this.quiltFolded ? 1 : 0}|duvet:${this.masterDuvetSim?.settledVersion ?? 0}`
+    return `bed:${Math.round(this.smartBedFraction * 20)}|quilt:${this.quiltFolded ? 1 : 0}|fp:${Math.round((this.masterDuvetSim?.foldProgress ?? 0) * 10)}|duvet:${this.masterDuvetSim?.settledVersion ?? 0}`
   }
 
   private syncDynamicColliders(space: WalkSpace) {
@@ -2222,7 +2222,7 @@ export class HomeScene3D {
     this.walkActive = true
     this.walkPath = path
     this.walkStallTime = 0
-    this.walkStallDist = Infinity
+    this.walkStallDist = Math.hypot(path[0]!.x - this.walkPos.x, path[0]!.z - this.walkPos.z)
     this.walkReplanned = false
     const goal = path[path.length - 1]!
     this.walkMarker.position.set(goal.x, 0.028, goal.z)
@@ -2364,6 +2364,7 @@ export class HomeScene3D {
     if (result.landed)
       this.walkLand = 1
 
+    let justReplanned = false
     if (this.walkSpeed > 0.01 && (dirX !== 0 || dirZ !== 0)) {
       if (moved > 1e-5) {
         this.walkPhase += (moved / STRIDE_LENGTH) * Math.PI * 2
@@ -2382,7 +2383,8 @@ export class HomeScene3D {
             this.walkPath = replanned
             this.walkReplanned = true
             this.walkStallTime = 0
-            this.walkStallDist = Infinity
+            this.walkStallDist = Math.hypot(nextWp.x - this.walkPos.x, nextWp.z - this.walkPos.z)
+            justReplanned = true
           }
           else {
             this.walkPath = []
@@ -2401,10 +2403,13 @@ export class HomeScene3D {
         }
       }
     }
-    if (this.walkPath.length > 0 && inputMag <= 0.01 && this.walkGrounded) {
+    if (!justReplanned && this.walkPath.length > 0 && inputMag <= 0.01 && this.walkGrounded) {
       const wp = this.walkPath[0]!
       const wpDist = Math.hypot(wp.x - this.walkPos.x, wp.z - this.walkPos.z)
-      if (wpDist < this.walkStallDist - 0.01) {
+      if (!Number.isFinite(this.walkStallDist)) {
+        this.walkStallDist = wpDist
+      }
+      else if (wpDist < this.walkStallDist - 0.02) {
         this.walkStallDist = wpDist
         this.walkStallTime = 0
         this.walkReplanned = false
@@ -2420,14 +2425,15 @@ export class HomeScene3D {
           if (replanned && nextWp && Math.hypot(nextWp.x - this.walkPos.x, nextWp.z - this.walkPos.z) > 0.06) {
             this.walkPath = replanned
             this.walkReplanned = true
+            this.walkStallDist = Math.hypot(nextWp.x - this.walkPos.x, nextWp.z - this.walkPos.z)
           }
           else {
             this.walkPath = []
             this.walkMarker.visible = false
             this.walkReplanned = false
+            this.walkStallDist = Infinity
           }
           this.walkStallTime = 0
-          this.walkStallDist = Infinity
         }
       }
     }
@@ -2614,8 +2620,14 @@ export class HomeScene3D {
     this.robot = { cleaning, progress, at: performance.now() }
     if (changed) {
       this.updateRoute()
-      this.syncRobotToRoute(0)
-      this.walkSpace = null
+      if (!cleaning) {
+        this.syncRobotToRoute(0)
+        this.walkSpace = null
+      }
+      else {
+        this.walkSpace = null
+        this.syncRobotToRoute(0)
+      }
     }
     this.invalidate()
   }
@@ -2680,7 +2692,7 @@ export class HomeScene3D {
       return false
     const point = projectFloorPoint(template, current)
     const ahead = projectFloorPoint(template, next)
-    if (dt > 0 && this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15) {
+    if (this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15) {
       const space = this.walkSpace ?? this.ensureWalkSpace()
       const candidate = buildRobotDynamicCollider(point.x, point.z, true)
       if (space && candidate && !canPlaceDynamicCollider(space, candidate, {
@@ -2690,6 +2702,11 @@ export class HomeScene3D {
         vy: this.walkVy,
         grounded: this.walkGrounded,
       })) {
+        if (dt <= 0) {
+          entry.holder.position.set(base.x, base.y, base.z)
+          entry.holder.rotation.y = entry.heading
+          return false
+        }
         this.robot.at = now
         return !this.options.reducedMotion
       }

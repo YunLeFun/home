@@ -44,6 +44,7 @@ export interface WallSegment {
 
 interface GridComponents {
   ids: Int32Array
+  sizes: number[]
   mainCompId: number
   roomMainComp: Map<string, number>
 }
@@ -866,6 +867,7 @@ function ensureGridComponents(grid: NavGrid): GridComponents {
   const { cols, rows, walkable } = grid
   const total = cols * rows
   const ids = new Int32Array(total).fill(-1)
+  const sizes: number[] = []
   const queue = new Int32Array(total)
   let nextId = 0
   let mainCompId = -1
@@ -899,13 +901,14 @@ function ensureGridComponents(grid: NavGrid): GridComponents {
         queue[tail++] = nIdx
       }
     }
+    sizes.push(tail)
     if (tail > mainCompSize) {
       mainCompSize = tail
       mainCompId = cid
     }
   }
 
-  grid.components = { ids, mainCompId, roomMainComp: new Map() }
+  grid.components = { ids, sizes, mainCompId, roomMainComp: new Map() }
   return grid.components
 }
 
@@ -963,6 +966,8 @@ function isEscapableFloorPoint(space: WalkSpace, x: number, z: number): boolean 
     return false
   if (cid === comps.mainCompId)
     return true
+  if ((comps.sizes[cid] ?? 0) * grid.cellSize * grid.cellSize >= 0.8)
+    return true
   const roomId = space.restrictRoomId ?? roomAt(space.home.template, { x, y: 0, z })
   if (roomId)
     return cid === getRoomMainCompId(space, grid, comps, roomId)
@@ -994,7 +999,7 @@ export function recoverValidPosition(
     && verticalOverlaps(c.y0, c.y1, y + 0.01, bodyTop)
     && colliderHorizontalOverlap(c, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON),
   )
-  if (inClosedDoor) {
+  if (space.restrictRoomId !== null && inClosedDoor) {
     const step = 0.06
     const angles = 24
     for (let rad = step; rad <= 0.9 + 1e-6; rad += step) {
@@ -1514,11 +1519,83 @@ function collectElevatedExits(
   return exits
 }
 
+function segmentIntersectsAABB(ax: number, az: number, bx: number, bz: number, box: FloorBounds): boolean {
+  const dx = bx - ax
+  const dz = bz - az
+  let tMin = 0
+  let tMax = 1
+  const clip = (p: number, q: number): boolean => {
+    if (Math.abs(p) < 1e-12)
+      return q >= 0
+    const r = q / p
+    if (p < 0) {
+      if (r > tMax) return false
+      if (r > tMin) tMin = r
+    }
+    else {
+      if (r < tMin) return false
+      if (r < tMax) tMax = r
+    }
+    return true
+  }
+  if (!clip(-dx, ax - box.x0)) return false
+  if (!clip(dx, box.x1 - ax)) return false
+  if (!clip(-dz, az - box.z0)) return false
+  if (!clip(dz, box.z1 - az)) return false
+  return tMin <= tMax
+}
+
+function computeStepHeadroomTraps(space: WalkSpace, includeDynamic: boolean): FloorBounds[] {
+  const traps: FloorBounds[] = []
+  const footRadius = RESIDENT_RADIUS * 0.72
+  const steps: ColliderBox3D[] = []
+  forEachActiveCollider(space, (c) => {
+    if (c.standable && c.y1 > 0.005 && c.y1 <= STEP_HEIGHT)
+      steps.push(c)
+  }, includeDynamic)
+  for (const s of steps) {
+    const sx0 = s.x0 - footRadius
+    const sx1 = s.x1 + footRadius
+    const sz0 = s.z0 - footRadius
+    const sz1 = s.z1 + footRadius
+    forEachActiveCollider(space, (o) => {
+      if (o === s)
+        return
+      if (o.y1 <= s.y1 + 0.01 || o.y0 >= s.y1 + RESIDENT_HEIGHT)
+        return
+      const ix0 = Math.max(sx0, o.x0 - RESIDENT_RADIUS)
+      const ix1 = Math.min(sx1, o.x1 + RESIDENT_RADIUS)
+      const iz0 = Math.max(sz0, o.z0 - RESIDENT_RADIUS)
+      const iz1 = Math.min(sz1, o.z1 + RESIDENT_RADIUS)
+      if (ix0 < ix1 && iz0 < iz1)
+        traps.push({ x0: ix0, x1: ix1, z0: iz0, z1: iz1 })
+    }, includeDynamic)
+    for (const wall of space.wallBoxes) {
+      if (wall.y1 <= s.y1 + 0.01 || wall.y0 >= s.y1 + RESIDENT_HEIGHT)
+        continue
+      const hx = Math.abs(wall.tx) * wall.halfLen + Math.abs(wall.tz) * wall.halfThick + RESIDENT_RADIUS
+      const hz = Math.abs(wall.tz) * wall.halfLen + Math.abs(wall.tx) * wall.halfThick + RESIDENT_RADIUS
+      const ix0 = Math.max(sx0, wall.cx - hx)
+      const ix1 = Math.min(sx1, wall.cx + hx)
+      const iz0 = Math.max(sz0, wall.cz - hz)
+      const iz1 = Math.min(sz1, wall.cz + hz)
+      if (ix0 < ix1 && iz0 < iz1)
+        traps.push({ x0: ix0, x1: ix1, z0: iz0, z1: iz1 })
+    }
+  }
+  return traps
+}
+
 function hasLineOfSight(space: WalkSpace, a: WalkPoint, b: WalkPoint, includeDynamic = false): boolean {
   const dist = Math.hypot(b.x - a.x, b.z - a.z)
   if (dist < 1e-6)
     return true
-  const steps = Math.max(1, Math.ceil(dist / 0.06))
+  const traps = computeStepHeadroomTraps(space, includeDynamic)
+  for (const trap of traps) {
+    if (segmentIntersectsAABB(a.x, a.z, b.x, b.z, trap))
+      return false
+  }
+  const steps = Math.max(1, Math.ceil(dist / 0.04))
   for (let i = 1; i < steps; i++) {
     const t = i / steps
     if (!isWalkable(space, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, RESIDENT_RADIUS, 0, includeDynamic))
@@ -1591,37 +1668,21 @@ function ensureGrid(space: WalkSpace): NavGrid {
     }
   }
 
-  // Pass 3: rasterize step-up headroom blockers so floor routes avoid low overhangs above low steps.
-  const footRadius = RESIDENT_RADIUS * 0.72
-  const steps = space.colliders.filter(c => c.standable && c.y1 > 0.005 && c.y1 <= STEP_HEIGHT)
-  for (const s of steps) {
-    const sx0 = s.x0 - footRadius
-    const sx1 = s.x1 + footRadius
-    const sz0 = s.z0 - footRadius
-    const sz1 = s.z1 + footRadius
-    for (const o of space.colliders) {
-      if (o === s)
-        continue
-      if (o.y1 <= s.y1 + 0.01 || o.y0 >= s.y1 + RESIDENT_HEIGHT)
-        continue
-      const ix0 = Math.max(sx0, o.x0 - RESIDENT_RADIUS)
-      const ix1 = Math.min(sx1, o.x1 + RESIDENT_RADIUS)
-      const iz0 = Math.max(sz0, o.z0 - RESIDENT_RADIUS)
-      const iz1 = Math.min(sz1, o.z1 + RESIDENT_RADIUS)
-      if (ix0 > ix1 || iz0 > iz1)
-        continue
-      const [c0, c1] = cellRange(ix0, ix1, x0, cellSize, cols - 1)
-      const [r0, r1] = cellRange(iz0, iz1, z0, cellSize, rows - 1)
-      for (let r = r0; r <= r1; r++) {
-        const z = z0 + r * cellSize
-        const rowOffset = r * cols
-        for (let c = c0; c <= c1; c++) {
-          if (!walkable[rowOffset + c])
-            continue
-          const x = x0 + c * cellSize
-          if (colliderHorizontalOverlap(s, x, z, footRadius) && colliderHorizontalOverlap(o, x, z, RESIDENT_RADIUS))
-            walkable[rowOffset + c] = 0
-        }
+  // Pass 3: rasterize step-up headroom blockers so floor routes avoid even narrow low overhangs above low steps.
+  const halfCell = cellSize * 0.5
+  const traps = computeStepHeadroomTraps(space, false)
+  for (const trap of traps) {
+    const [c0, c1] = cellRange(trap.x0 - halfCell, trap.x1 + halfCell, x0, cellSize, cols - 1)
+    const [r0, r1] = cellRange(trap.z0 - halfCell, trap.z1 + halfCell, z0, cellSize, rows - 1)
+    for (let r = r0; r <= r1; r++) {
+      const z = z0 + r * cellSize
+      const rowOffset = r * cols
+      for (let c = c0; c <= c1; c++) {
+        if (!walkable[rowOffset + c])
+          continue
+        const x = x0 + c * cellSize
+        if (x >= trap.x0 - halfCell && x <= trap.x1 + halfCell && z >= trap.z0 - halfCell && z <= trap.z1 + halfCell)
+          walkable[rowOffset + c] = 0
       }
     }
   }

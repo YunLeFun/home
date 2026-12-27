@@ -1607,4 +1607,73 @@ describe('3D game-engine capsule character controller', () => {
       myScene.dispose()
     }
   })
+
+  it('passes Round 11 regressions (overview door guard, large disconnected area, narrow step-overhang detour, balcony vacuum start)', () => {
+    const dt = 1 / 60
+    const studioHome = resolveHomeLayout('studio')
+
+    // 2. Large disconnected floor half in studio is NOT treated as an inescapable trap (R11 P2)
+    const divider: ColliderBox3D = { id: 'div', kind: 'furniture', x0: 1.0, x1: 1.6, y0: 0, y1: 0.42, z0: 0, z1: 6.0, standable: true }
+    const splitSpace = buildWalkSpace(studioHome, null, { sceneColliders: [divider] })
+    let jumpState = { x: 5.0, y: 0, z: 2.0, vy: 0, grounded: true }
+    for (let i = 0; i < 60; i++) {
+      jumpState = stepCharacter3D(splitSpace, jumpState, { dx: 0, dz: 0, dt, jump: i === 0 }).state
+    }
+    expect(jumpState.x).toBeGreaterThan(1.6)
+    expect(jumpState.grounded).toBe(true)
+
+    // 3. Narrow 3.1cm step+overhang headroom trap forces A* detour (R11 P2)
+    const narrowStep: ColliderBox3D = { id: 'ns', kind: 'prop', x0: -0.5, x1: 0.5, y0: 0, y1: 0.1, z0: 1.5, z1: 2.5, standable: true }
+    const narrowOver: ColliderBox3D = { id: 'no', kind: 'prop', x0: 0.77, x1: 1.8, y0: 1.1, y1: 1.3, z0: 1.5, z1: 2.5, standable: false }
+    const nsSpace = buildWalkSpace(studioHome, null, { sceneColliders: [narrowStep, narrowOver] })
+    const nsPath = findWalkPath(nsSpace, { x: -0.98, z: 2.0 }, { x: 2.02, z: 2.0 })
+    expect(nsPath).not.toBeNull()
+    expect(nsPath!.some(wp => Math.abs(wp.z - 2.0) > 0.25)).toBe(true)
+    let nsSim = { x: -0.98, y: 0, z: 2.0, vy: 0, grounded: true }
+    const nsRoute = [...nsPath!]
+    for (let i = 0; i < 400 && nsRoute.length > 0; i++) {
+      const wp = nsRoute[0]!
+      const dx = wp.x - nsSim.x
+      const dz = wp.z - nsSim.z
+      const dist = Math.hypot(dx, dz)
+      if (dist < 0.08) {
+        nsRoute.shift()
+        continue
+      }
+      const stepLen = Math.min(dist, WALK_SPEED * dt)
+      nsSim = stepCharacter3D(nsSpace, nsSim, { dx: (dx / dist) * stepLen, dz: (dz / dist) * stepLen, dt }).state
+    }
+    expect(Math.hypot(nsSim.x - 2.02, nsSim.z - 2.0)).toBeLessThan(0.2)
+
+    // 1 & 4. my-home overview closed-door guard and balcony immediate vacuum start validation
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+      const kitchenDoorZ = planZ(334, h)
+      const vacSpace = { ...mySpace, dynamicColliders: [buildRobotDynamicCollider(planX(198, w), planZ(395, h), true)!] }
+      const rec = recoverValidPosition(vacSpace, planX(196, w), planZ(340, h), 0, true)
+      if (rec)
+        expect(rec.z).toBeGreaterThan(kitchenDoorZ)
+
+      // Balcony immediate vacuum start at (283, 600) is rejected while resident stands at (257, 590)
+      const balSpace = buildWalkSpace(myScene.home, null, {
+        sceneColliders: colliders.filter(c => c.id !== 'device:robot-vacuum'),
+      })
+      const balRes = { x: planX(257, w), y: 0, z: planZ(590, h), vy: 0, grounded: true }
+      const balVac = buildRobotDynamicCollider(planX(283, w), planZ(600, h), true)!
+      expect(canPlaceDynamicCollider(balSpace, balVac, balRes)).toBe(false)
+    }
+    finally {
+      myScene.dispose()
+    }
+  })
 })
