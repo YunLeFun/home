@@ -98,9 +98,6 @@ export function furnishMaster(T, view, kit, root) {
   view.furnitureObjects.set('photo-bedroom-jamb', jamb)
   for (const s of [-1, 1]) box(jamb, s * 0.375, 1.046, 0.005, 0.049, 2.092, 0.156, '#272a32')
   box(jamb, 0, 2.095, 0.005, 0.8, 0.052, 0.156, '#272a32')
-  box(jamb, 0, 1.044, -0.046, 0.723, 2.076, 0.035, '#373942', 0.008)
-  box(jamb, -0.296, 0.98, -0.008, 0.066, 0.192, 0.039, '#2a2e36')
-  box(jamb, -0.24, 1.01, 0.026, 0.145, 0.026, 0.035, metal)
   const bed = item('bedroom-a-bed', '主卧 · 奶油智能软包床')
   if (bed) {
     box(bed, 0, 0.045, 0, 1.42, 0.09, 1.96, '#c5bcae', 0.018)
@@ -239,7 +236,7 @@ export function furnishMaster(T, view, kit, root) {
         beddingSkinCache.set(key, createBeddingMaterial(kit, skin, isFold, doubleSided))
       return beddingSkinCache.get(key)
     }
-    const beddingForm = bed.userData.beddingForm || 'draped'
+    const beddingForm = bed.userData.beddingForm || 'neat'
     const bespokeDrape = beddingForm === 'draped'
     // Deform both the resting and tucked-in meshes identically, preserving
     // the native breathing morph targets when Xiaoyun gets under the quilt.

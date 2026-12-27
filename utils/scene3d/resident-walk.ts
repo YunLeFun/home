@@ -957,12 +957,13 @@ function isEscapableGridComp(
     return false
   if (cid === comps.mainCompId)
     return true
-  if ((comps.sizes[cid] ?? 0) * grid.cellSize * grid.cellSize >= 0.8)
-    return true
-  const roomId = space.restrictRoomId ?? roomAt(space.home.template, { x, y: 0, z })
-  if (roomId)
-    return cid === getRoomMainCompId(space, grid, comps, roomId)
-  return false
+  if (space.restrictRoomId !== null)
+    return cid === getRoomMainCompId(space, grid, comps, space.restrictRoomId)
+  // In whole-home multi-room mode, a secondary disconnected pocket inside a room
+  // can outnumber the doorway aisle, so require connectivity to the main component.
+  if (space.home.template.rooms.length > 1)
+    return false
+  return (comps.sizes[cid] ?? 0) * grid.cellSize * grid.cellSize >= 2.0
 }
 
 function isEscapableFloorPoint(space: WalkSpace, x: number, z: number): boolean {
@@ -975,7 +976,7 @@ function isEscapableFloorPoint(space: WalkSpace, x: number, z: number): boolean 
   let r = base.r
   let cid = comps.ids[r * grid.cols + c]!
   if (cid === -1) {
-    const near = nearestWalkableCell(space, grid, { x, z }, false)
+    const near = nearestWalkableCell(space, grid, { x, z }, false, true)
     if (near && Math.abs(near.c - base.c) <= 2 && Math.abs(near.r - base.r) <= 2) {
       c = near.c
       r = near.r
@@ -1022,9 +1023,24 @@ function isEscapableFloorPoint(space: WalkSpace, x: number, z: number): boolean 
   return false
 }
 
-function isTrappedFloorPocket(space: WalkSpace, x: number, z: number, includeDynamic: boolean): boolean {
-  return isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, 0, includeDynamic, true)
-    && !isEscapableFloorPoint(space, x, z)
+function isEnteringTrappedFloorPocket(space: WalkSpace, x: number, z: number, includeDynamic: boolean): boolean {
+  if (isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, 0, includeDynamic, true))
+    return !isEscapableFloorPoint(space, x, z)
+  // Ignore low non-standable floor obstacles (e.g. a parked vacuum) with no taller/standable blocker at the same spot.
+  let hasLowObstacle = false
+  const hasTallBlocker = forEachActiveCollider(space, (c) => {
+    if (!colliderHorizontalOverlap(c, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON))
+      return false
+    if (!c.standable && c.y1 > 0.01 && c.y1 <= 0.2) {
+      hasLowObstacle = true
+      return false
+    }
+    return c.standable || c.y1 > 0.2
+  }, includeDynamic)
+  if (hasLowObstacle && !hasTallBlocker)
+    return false
+  const pushed = recoverValidPosition(space, x, z, 0, true, includeDynamic)
+  return !pushed || !isEscapableFloorPoint(space, pushed.x, pushed.z)
 }
 
 export function recoverValidPosition(
@@ -1209,10 +1225,12 @@ export function stepCharacter3D(
 
   // Prevent airborne horizontal motion from carrying the resident off a safe area into an inescapable floor pocket.
   if (!grounded && (x !== state.x || z !== state.z)) {
-    const nextSupport = findSupportHeight(space, x, z, y, 0.02, includeDynamic)
-    if (nextSupport <= 0.02 && isTrappedFloorPocket(space, x, z, includeDynamic)) {
-      const startSupport = findSupportHeight(space, state.x, state.z, state.y, 0.02, includeDynamic)
-      if (startSupport > 0.02 || !isTrappedFloorPocket(space, state.x, state.z, includeDynamic)) {
+    const hasSafeSupportAt = (px: number, pz: number, py: number): boolean => {
+      const sup = findSupportHeight(space, px, pz, py, 0.02, includeDynamic)
+      return sup > 0.02 && isWalkable(space, px, pz, RESIDENT_RADIUS - WALKABLE_EPSILON, sup, includeDynamic, true)
+    }
+    if (!hasSafeSupportAt(x, z, y) && isEnteringTrappedFloorPocket(space, x, z, includeDynamic)) {
+      if (hasSafeSupportAt(state.x, state.z, state.y) || !isEnteringTrappedFloorPocket(space, state.x, state.z, includeDynamic)) {
         const slides: WalkPoint[] = [
           { x, z: state.z },
           { x: state.x, z },
@@ -1221,8 +1239,7 @@ export function stepCharacter3D(
         for (const cand of slides) {
           if (!isWalkable(space, cand.x, cand.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, false))
             continue
-          const cSup = findSupportHeight(space, cand.x, cand.z, y, 0.02, includeDynamic)
-          if (cSup > 0.02 || !isTrappedFloorPocket(space, cand.x, cand.z, includeDynamic)) {
+          if (hasSafeSupportAt(cand.x, cand.z, y) || !isEnteringTrappedFloorPocket(space, cand.x, cand.z, includeDynamic)) {
             x = cand.x
             z = cand.z
             moved = Math.hypot(x - state.x, z - state.z)
@@ -1242,7 +1259,11 @@ export function stepCharacter3D(
   // Always validate and recover overlapping characters, even while movement input is held.
   if (!isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, grounded)) {
     const safe = recoverValidPosition(space, x, z, y, grounded, includeDynamic)
-    if (safe) {
+    const safeSupport = safe ? findSupportHeight(space, safe.x, safe.z, y, 0.02, includeDynamic) : 0
+    const safeTrapped = !grounded && Boolean(safe)
+      && safeSupport <= 0.02
+      && isEnteringTrappedFloorPocket(space, safe!.x, safe!.z, includeDynamic)
+    if (safe && !safeTrapped) {
       moved = Math.max(moved, Math.hypot(safe.x - x, safe.z - z))
       x = safe.x
       z = safe.z
@@ -1352,7 +1373,7 @@ export function stepCharacter3D(
     const safeSupport = safe ? findSupportHeight(space, safe.x, safe.z, y, 0.02, includeDynamic) : 0
     const safeTrapped = Boolean(safe)
       && safeSupport <= 0.02
-      && isTrappedFloorPocket(space, safe!.x, safe!.z, includeDynamic)
+      && isEnteringTrappedFloorPocket(space, safe!.x, safe!.z, includeDynamic)
     if (safe && !safeTrapped) {
       x = safe.x
       z = safe.z
@@ -2421,6 +2442,7 @@ export interface ResidentInteractable {
   x: number
   z: number
   deviceId?: DeviceKind
+  seatPose?: SeatPose
 }
 
 export interface SeatPose {
@@ -2444,6 +2466,7 @@ export interface FindInteractableOptions {
   yaw: number
   restrictRoomId?: string | null
   doors?: ReadonlySet<string>
+  openDoors?: ReadonlySet<string>
   hasOfficeDoors?: boolean
   officeDoorsOpen?: boolean
   hasCurtain?: boolean
@@ -2465,6 +2488,95 @@ export function computeSeatPose(spec: FurnitureSpec): SeatPose {
   }
 }
 
+interface ChairCandidate {
+  id: string
+  label: string
+  actionLabel: string
+  pose: SeatPose
+}
+
+function localToWorldXZ(spec: FurnitureSpec, lx: number, lz: number): WalkPoint {
+  const rad = ((spec.rotation ?? 0) * Math.PI) / 180
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+  return {
+    x: spec.x + lx * cos + lz * sin,
+    z: (spec.z ?? 0) - lx * sin + lz * cos,
+  }
+}
+
+function chairSeatCandidates(home: ResolvedHome, spec: FurnitureSpec): ChairCandidate[] {
+  const isMyHome = home.template.id === 'my-home'
+  const rad = ((spec.rotation ?? 0) * Math.PI) / 180
+  if (spec.kind === 'desk') {
+    if (isMyHome && spec.id === 'home-office') {
+      return [{
+        id: `${spec.id}:chair-0`,
+        label: '网背办公椅',
+        actionLabel: '坐办公椅',
+        pose: {
+          x: planX(438, home.template.width),
+          y: Math.max(0.05, 0.52 - 0.31),
+          z: planZ(108, home.template.height),
+          yaw: Math.PI - 0.22,
+        },
+      }]
+    }
+    const p = localToWorldXZ(spec, 0, (spec.d ?? 0.7) / 2 + 0.16)
+    return [{
+      id: `${spec.id}:chair-0`,
+      label: '书桌椅',
+      actionLabel: '坐书桌椅',
+      pose: {
+        x: p.x,
+        y: Math.max(0.05, 0.46 - 0.31),
+        z: p.z,
+        yaw: rad + Math.PI,
+      },
+    }]
+  }
+  if (spec.kind === 'dining-table') {
+    if (isMyHome && spec.id === 'home-dining-table') {
+      return ([-0.254, 0.254] as const).map((lz, i) => {
+        const p = localToWorldXZ(spec, -0.682, lz)
+        return {
+          id: `${spec.id}:chair-${i}`,
+          label: '餐椅',
+          actionLabel: '坐餐椅',
+          pose: {
+            x: p.x,
+            y: Math.max(0.05, 0.5 - 0.31),
+            z: p.z,
+            yaw: rad + Math.PI / 2,
+          },
+        }
+      })
+    }
+    const w = spec.w ?? 1.2
+    const d = spec.d ?? 0.8
+    const out: ChairCandidate[] = []
+    let idx = 0
+    for (const side of [-1, 1] as const) {
+      for (const lx of [-w / 4, w / 4]) {
+        const p = localToWorldXZ(spec, lx, side * (d / 2 + 0.2))
+        out.push({
+          id: `${spec.id}:chair-${idx++}`,
+          label: '餐椅',
+          actionLabel: '坐餐椅',
+          pose: {
+            x: p.x,
+            y: Math.max(0.05, 0.46 - 0.31),
+            z: p.z,
+            yaw: side > 0 ? rad + Math.PI : rad,
+          },
+        })
+      }
+    }
+    return out
+  }
+  return []
+}
+
 function distanceToFootprint(px: number, pz: number, fp: FloorBounds | null, cx: number, cz: number): number {
   if (!fp)
     return Math.hypot(px - cx, pz - cz)
@@ -2480,6 +2592,7 @@ export function findNearestInteractable(options: FindInteractableOptions): Resid
     yaw,
     restrictRoomId = null,
     doors,
+    openDoors,
     hasOfficeDoors = false,
     officeDoorsOpen = false,
     hasCurtain = false,
@@ -2511,6 +2624,21 @@ export function findNearestInteractable(options: FindInteractableOptions): Resid
   for (const spec of home.furniture) {
     if (restrictRoomId && spec.roomId !== restrictRoomId)
       continue
+    if (spec.kind === 'desk' || spec.kind === 'dining-table') {
+      for (const chair of chairSeatCandidates(home, spec)) {
+        const dist = Math.hypot(pos.x - chair.pose.x, pos.z - chair.pose.z)
+        consider({
+          id: chair.id,
+          kind: 'seat',
+          label: chair.label,
+          actionLabel: chair.actionLabel,
+          x: chair.pose.x,
+          z: chair.pose.z,
+          seatPose: chair.pose,
+        }, dist)
+      }
+      continue
+    }
     const fz = spec.z ?? 0
     const fp = furnitureFootprint(spec)
     const dist = distanceToFootprint(pos.x, pos.z, fp, spec.x, fz)
@@ -2518,7 +2646,8 @@ export function findNearestInteractable(options: FindInteractableOptions): Resid
       continue
     const label = PHOTO_LABELS[spec.id] ?? FURNITURE_KINDS[spec.kind].name
     if (doors?.has(spec.id)) {
-      consider({ id: spec.id, kind: 'door', label, actionLabel: '开关门', x: spec.x, z: fz }, dist)
+      const actionLabel = openDoors ? (openDoors.has(spec.id) ? '关门' : '开门') : '开关门'
+      consider({ id: spec.id, kind: 'door', label, actionLabel, x: spec.x, z: fz }, dist)
     }
     else if (spec.id === 'home-glass-cabinet' && hasOfficeDoors) {
       consider({
@@ -2546,6 +2675,25 @@ export function findNearestInteractable(options: FindInteractableOptions): Resid
     else if (spec.id === 'home-balcony-laundry' || spec.kind === 'washer') {
       consider({ id: spec.id, kind: 'washer', label, actionLabel: '看洗衣机', x: spec.x, z: fz }, dist)
     }
+  }
+
+  if (home.template.id === 'my-home' && (!restrictRoomId || restrictRoomId === 'home-living')) {
+    const stoolPose: SeatPose = {
+      x: planX(238, home.template.width),
+      y: 0.05,
+      z: planZ(202, home.template.height),
+      yaw: Math.PI / 2,
+    }
+    const stoolDist = Math.hypot(pos.x - stoolPose.x, pos.z - stoolPose.z)
+    consider({
+      id: 'home-entry-stool',
+      kind: 'seat',
+      label: '矮凳',
+      actionLabel: '坐矮凳',
+      x: stoolPose.x,
+      z: stoolPose.z,
+      seatPose: stoolPose,
+    }, stoolDist)
   }
 
   if (hasCurtain && curtainPos && (!restrictRoomId || restrictRoomId === 'home-living')) {

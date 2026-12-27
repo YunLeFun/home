@@ -209,12 +209,12 @@ describe('resident seat pose and object interaction', () => {
     expect(devTarget?.kind).toBe('device')
     expect(devTarget?.actionLabel).toBe('开循环风扇')
 
-    // Beyond INTERACT_RANGE returns null
+    // Beyond INTERACT_RANGE returns null (use an open spot away from dining chairs)
     expect(findNearestInteractable({
       home,
-      pos: { x: 0, z: 0 },
+      pos: { x: 0.4, z: -0.6 },
       yaw: 0,
-      devices: [{ deviceId: 'fan', name: '循环风扇', x: INTERACT_RANGE + 1, z: 0, active: false }],
+      devices: [{ deviceId: 'fan', name: '循环风扇', x: INTERACT_RANGE + 1.5, z: -0.6, active: false }],
     })).toBeNull()
   })
 
@@ -238,6 +238,76 @@ describe('resident seat pose and object interaction', () => {
       yaw: Math.PI / 2,
       restrictRoomId: 'home-living',
     })).toBeNull()
+  })
+
+  it('detects dining chairs, office mesh chair, generic desk chair, entry stool, and open/closed door labels', () => {
+    const myHome = resolveHomeLayout('my-home')
+    const w = myHome.template.width
+    const h = myHome.template.height
+
+    // Office mesh chair
+    const officeHit = findNearestInteractable({
+      home: myHome,
+      pos: { x: planX(438, w), z: planZ(132, h) },
+      yaw: Math.PI,
+    })
+    expect(officeHit?.kind).toBe('seat')
+    expect(officeHit?.id).toBe('home-office:chair-0')
+    expect(officeHit?.actionLabel).toBe('坐办公椅')
+    expect(officeHit?.seatPose?.y).toBeCloseTo(0.21, 2)
+
+    // Dining chair
+    const dining = myHome.furniture.find(f => f.id === 'home-dining-table')!
+    const diningHit = findNearestInteractable({
+      home: myHome,
+      pos: { x: dining.x - 0.9, z: (dining.z ?? 0) + 0.25 },
+      yaw: Math.PI / 2,
+    })
+    expect(diningHit?.kind).toBe('seat')
+    expect(diningHit?.id).toBe('home-dining-table:chair-1')
+    expect(diningHit?.actionLabel).toBe('坐餐椅')
+    expect(diningHit?.seatPose).toBeDefined()
+
+    // Entry stool
+    const stoolHit = findNearestInteractable({
+      home: myHome,
+      pos: { x: planX(260, w), z: planZ(202, h) },
+      yaw: -Math.PI / 2,
+    })
+    expect(stoolHit?.kind).toBe('seat')
+    expect(stoolHit?.id).toBe('home-entry-stool')
+    expect(stoolHit?.actionLabel).toBe('坐矮凳')
+
+    // Generic studio desk chair
+    const studio = resolveHomeLayout('studio')
+    const desk = studio.furniture.find(f => f.id === 'studio-desk')!
+    const deskHit = findNearestInteractable({
+      home: studio,
+      pos: { x: desk.x, z: (desk.z ?? 0) + (desk.d ?? 0.7) / 2 + 0.45 },
+      yaw: Math.PI,
+    })
+    expect(deskHit?.kind).toBe('seat')
+    expect(deskHit?.id).toBe('studio-desk:chair-0')
+    expect(deskHit?.actionLabel).toBe('坐书桌椅')
+
+    // Room door labels reflect open/closed state
+    const door = myHome.furniture.find(f => f.id === 'home-bedroom-a-door')!
+    const doorOpen = findNearestInteractable({
+      home: myHome,
+      pos: { x: door.x - 0.35, z: door.z ?? 0 },
+      yaw: Math.PI / 2,
+      doors: new Set(['home-bedroom-a-door']),
+      openDoors: new Set(['home-bedroom-a-door']),
+    })
+    expect(doorOpen?.actionLabel).toBe('关门')
+    const doorClosed = findNearestInteractable({
+      home: myHome,
+      pos: { x: door.x - 0.35, z: door.z ?? 0 },
+      yaw: Math.PI / 2,
+      doors: new Set(['home-bedroom-a-door']),
+      openDoors: new Set(),
+    })
+    expect(doorClosed?.actionLabel).toBe('开门')
   })
 })
 

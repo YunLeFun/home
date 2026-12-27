@@ -19,7 +19,7 @@ export const BEDDING_SKINS: readonly BeddingSkinMeta[] = [
 ]
 
 export const BEDDING_FORMS: readonly BeddingFormMeta[] = [
-  { id: 'draped', label: '自然垂坠' },
-  { id: 'neat', label: '整洁铺平' },
-  { id: 'folded', label: '叠放床尾' },
+  { id: 'neat', label: '整齐' },
+  { id: 'draped', label: '褶皱' },
+  { id: 'folded', label: '叠放' },
 ]

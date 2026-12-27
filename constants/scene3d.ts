@@ -210,6 +210,10 @@ export const SCENE3D_TEMPLATES: Record<BuiltInHomeTemplateId, Scene3DTemplate> =
       { id: 'home-kitchen-rack', kind: 'kitchen-rack', variant: 'tall', roomId: 'home-kitchen', x: myX(128), z: myZ(534), w: 0.66, d: 0.46, h: 1.64, rotation: 180 },
       // Closed against the east wall face at 226 cm, sliding west behind the cart.
       { id: 'home-kitchen-door', kind: 'sliding-door', variant: 'fitted', roomId: 'home-kitchen', x: myX(196), z: myZ(334), w: 0.60, d: 0.04, h: 2.1 },
+      // Interior hinged room doors, open by default so walkways stay clear.
+      { id: 'home-bathroom-door', kind: 'sliding-door', variant: 'swing', roomId: 'home-bathroom', x: myX(161.5), z: myZ(270), w: 0.70, d: 0.05, h: 2.1, rotation: 90 },
+      { id: 'home-bedroom-b-door', kind: 'sliding-door', variant: 'swing', roomId: 'home-bedroom-b', x: myX(647.5), z: myZ(209.5), w: 0.75, d: 0.05, h: 2.1, rotation: 90 },
+      { id: 'home-bedroom-a-door', kind: 'sliding-door', variant: 'swing', roomId: 'home-bedroom-a', x: myX(647.5), z: myZ(319), w: 0.74, d: 0.05, h: 2.1, rotation: 90 },
       { id: 'home-kitchen-stove-rack', kind: 'kitchen-rack', roomId: 'home-kitchen', x: myX(87), z: myZ(361) },
       { id: 'home-kitchen-cart', kind: 'utility-cart', roomId: 'home-kitchen', x: myX(141), z: myZ(366) },
       { id: 'home-balcony-laundry', kind: 'washer', roomId: 'home-balcony', x: myX(216), z: myZ(636), w: 0.6, d: 0.6, h: 0.85, rotation: 90 },

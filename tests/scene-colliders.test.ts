@@ -100,7 +100,7 @@ function buildMockSceneForTemplate(templateId: import('~/types').HomeTemplateId)
   const furnitureRoot = new THREE.Group()
   const templateRoot = new THREE.Group()
   const furnitureObjects = new Map<string, THREE.Object3D>()
-  const doors = new Map<string, DoorColliderHandle>()
+  const doors = new Map<string, NonNullable<import('~/utils/scene3d/furniture').BuiltFurniture['door']>>()
   const duvets = new Map<string, (amount: number) => void>()
   const devices = new Map<import('~/types').DeviceKind, DeviceColliderEntry>()
   const deviceModels = new Map<import('~/types').DeviceKind, import('~/utils/scene3d/devices').DeviceModel>()
@@ -1594,7 +1594,8 @@ describe('3D game-engine capsule character controller', () => {
         sceneColliders: colliders.filter(c => c.id !== bedSpec.id).concat(extractSingleFurnitureColliders(bedSpec, bedObj)),
       })
       const liftedY = findSupportHeight(unfoldedSpace, quiltPt.x, quiltPt.z, foldedY, 0.6)
-      expect(liftedY).toBeGreaterThan(foldedY + 0.1)
+      // Default neat rectangular duvet rises ~0.087m above the folded bundle height.
+      expect(liftedY).toBeGreaterThan(foldedY + 0.05)
       expect(isWalkable(unfoldedSpace, quiltPt.x, quiltPt.z, RESIDENT_RADIUS - 0.004, liftedY, true, true)).toBe(true)
 
       // 4. Sofa elevated pathfinding from (340, 480) to (440, 220) does not exhaust retries on one ray (R10 P2)
@@ -2063,5 +2064,62 @@ describe('3D game-engine capsule character controller', () => {
     const cornerSpace = buildWalkSpace(studioHome, null, { sceneColliders: [stepBox, overBox] })
     expect(findWalkPath(cornerSpace, { x: 0.61, z: 2.61 }, { x: 1.4, z: 3.4 })).not.toBeNull()
     expect(findWalkPath(cornerSpace, { x: 1.4, z: 3.4 }, { x: 0.61, z: 2.61 })).not.toBeNull()
+  })
+
+  it('keeps interior hinged room doors open by default and syncs colliders when toggled', () => {
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const doorIds = ['home-bathroom-door', 'home-bedroom-b-door', 'home-bedroom-a-door'] as const
+      for (const id of doorIds) {
+        const door = myScene.doors.get(id)
+        expect(door).toBeDefined()
+        expect(door!.getOpenFraction?.()).toBe(1)
+      }
+
+      // Open by default -> no door collider for any of the 3 hinged room doors
+      const openColliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      for (const id of doorIds)
+        expect(openColliders.some(c => c.id === id)).toBe(false)
+
+      // Toggle all 3 closed and advance animation to closed state -> colliders become active
+      for (const id of doorIds) {
+        const door = myScene.doors.get(id)!
+        door.toggle()
+        door.step(1, true)
+        expect(door.getOpenFraction?.()).toBe(0)
+      }
+      const closedColliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      for (const id of doorIds)
+        expect(closedColliders.some(c => c.id === id && c.kind === 'door')).toBe(true)
+
+      // Toggle master bedroom door back open -> collider disappears again
+      const masterDoor = myScene.doors.get('home-bedroom-a-door')!
+      masterDoor.toggle()
+      masterDoor.step(1, true)
+      expect(masterDoor.getOpenFraction?.()).toBe(1)
+      const reopened = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      expect(reopened.some(c => c.id === 'home-bedroom-a-door')).toBe(false)
+    }
+    finally {
+      myScene.dispose()
+    }
   })
 })

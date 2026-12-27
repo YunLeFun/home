@@ -799,11 +799,16 @@ export class HomeScene3D {
           if (!updated)
             this.standUpResident()
           else if (this.walkPosture === 'sit') {
-            const pose = computeSeatPose(updated)
-            this.walkAnchor = updated
-            this.walkPos = { x: pose.x, z: pose.z }
-            this.walkSeatY = pose.y
-            this.walkYaw = pose.yaw
+            if (updated.kind === 'sofa' || updated.kind === 'bay-seat') {
+              const pose = computeSeatPose(updated)
+              this.walkAnchor = updated
+              this.walkPos = { x: pose.x, z: pose.z }
+              this.walkSeatY = pose.y
+              this.walkYaw = pose.yaw
+            }
+            else {
+              this.standUpResident()
+            }
           }
           else {
             this.walkAnchor = updated
@@ -2042,12 +2047,18 @@ export class HomeScene3D {
     }
     const curtainObj = this.furnitureObjects.get('motorized-curtains')
     const curtainPos = curtainObj ? { x: curtainObj.position.x, z: curtainObj.position.z } : null
+    const openDoors = new Set<string>()
+    for (const [doorId, door] of this.doors) {
+      if ((door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD)
+        openDoors.add(doorId)
+    }
     const target = findNearestInteractable({
       home: this.home,
       pos: this.walkPos,
       yaw: this.walkYaw,
       restrictRoomId: this.roomView ? this.focusRoomId : null,
       doors: new Set(this.doors.keys()),
+      openDoors,
       hasOfficeDoors: Boolean(this.setOfficeDoors),
       officeDoorsOpen: this.officeDoorsOpen,
       hasCurtain: Boolean(this.setCurtainFraction),
@@ -2141,10 +2152,11 @@ export class HomeScene3D {
         this.walkYaw = Math.atan2(dx, dz)
     }
     if (target.kind === 'seat') {
-      const spec = this.home.furniture.find(item => item.id === target.id)
-      if (!spec)
+      const baseId = target.id.includes(':chair-') ? target.id.slice(0, target.id.indexOf(':chair-')) : target.id
+      const spec = this.home.furniture.find(item => item.id === baseId) ?? null
+      const pose = target.seatPose ?? (spec ? computeSeatPose(spec) : null)
+      if (!pose)
         return null
-      const pose = computeSeatPose(spec)
       this.walkReturnPos = { ...this.walkPos }
       this.walkReturnY = this.walkY
       this.walkPos = { x: pose.x, z: pose.z }

@@ -151,14 +151,13 @@ function toggleLighting() {
   scene?.wakeResident()
 }
 
-const isBespokeMasterBed = computed(() => props.home.template.id === 'my-home' && selectedFurniture.value?.id === 'home-bedroom-a-bed')
 const isSelectedBed = computed(() => selectedFurniture.value?.kind === 'bed'
   && selectedFurniture.value?.variant !== 'bare'
   && !(props.home.template.id === 'my-home' && selectedFurniture.value?.id === 'home-bedroom-b-bed'))
 const selectedBedSkin = computed<BeddingSkinId>(() => selectedFurniture.value?.skin ?? 'default')
-const selectedBedForm = computed<BeddingFormId>(() => selectedFurniture.value?.form ?? (isBespokeMasterBed.value ? 'draped' : 'neat'))
+const selectedBedForm = computed<BeddingFormId>(() => selectedFurniture.value?.form ?? 'neat')
 const bedSkinLabel = computed(() => BEDDING_SKINS.find(item => item.id === selectedBedSkin.value)?.label ?? '跟随主题')
-const bedFormLabel = computed(() => BEDDING_FORMS.find(item => item.id === selectedBedForm.value)?.label ?? '整洁铺平')
+const masterBedForm = computed<BeddingFormId>(() => props.home.furniture.find(item => item.id === 'home-bedroom-a-bed')?.form ?? (quiltState.value.folded ? 'folded' : 'neat'))
 
 function cycleBedSkin() {
   const bed = selectedFurniture.value
@@ -169,13 +168,9 @@ function cycleBedSkin() {
   emit('styleFurniture', bed.id, { skin: next.id })
 }
 
-function cycleBedForm() {
-  const bed = selectedFurniture.value
-  if (!bed)
-    return
-  const idx = BEDDING_FORMS.findIndex(item => item.id === selectedBedForm.value)
-  const next = BEDDING_FORMS[(idx + 1) % BEDDING_FORMS.length]!
-  emit('styleFurniture', bed.id, { form: next.id })
+function setBedForm(bedId: string, form: BeddingFormId) {
+  haptic('light')
+  emit('styleFurniture', bedId, { form })
 }
 const washerInfo = shallowRef<HTMLDialogElement | null>(null)
 const resident = shallowRef(false)
@@ -594,13 +589,6 @@ function triggerTidyBed() {
     return
   if (scene?.tidyMasterBed())
     haptic('light')
-}
-
-function toggleQuiltFold() {
-  if (!canToggleQuilt.value)
-    return
-  haptic('light')
-  scene?.toggleQuiltFold()
 }
 
 function syncWalkKeys() {
@@ -1477,18 +1465,20 @@ watch(
       <button v-for="[id, name] in bedroomViews" :key="id" type="button" :aria-pressed="bedroomView === id" @click="lookFrom(id)">
         {{ name }}
       </button>
-      <span v-if="quiltState.available" class="bedroom-angles__sep" aria-hidden="true" />
-      <button
-        v-if="quiltState.available"
-        type="button"
-        :disabled="!canToggleQuilt"
-        :aria-pressed="quiltState.folded"
-        :aria-label="quiltState.folded ? '铺开被子' : '自动叠被子'"
-        :title="quiltState.occupied && !quiltState.folded ? '小云正在被窝里休息' : quiltState.folded ? '铺开被子' : '自动叠被子'"
-        @click="toggleQuiltFold"
-      >
-        {{ quiltState.folded ? '铺被子' : '叠被子' }}
-      </button>
+      <span class="bedroom-angles__sep" aria-hidden="true" />
+      <span class="bedroom-angles__forms" role="group" aria-label="被子状态">
+        <button
+          v-for="form in BEDDING_FORMS"
+          :key="form.id"
+          type="button"
+          :disabled="form.id === 'folded' && quiltState.occupied && masterBedForm !== 'folded'"
+          :aria-pressed="masterBedForm === form.id"
+          :title="form.id === 'folded' && quiltState.occupied && masterBedForm !== 'folded' ? '小云正在被窝里休息' : `切换被子为${form.label}`"
+          @click="setBedForm('home-bedroom-a-bed', form.id)"
+        >
+          {{ form.label }}
+        </button>
+      </span>
     </div>
 
     <div v-if="ready" class="scene-life" role="group" aria-label="场景操作">
@@ -1647,9 +1637,18 @@ watch(
           <button type="button" title="切换床品皮肤" @click="cycleBedSkin">
             <span class="i-carbon-color-palette" />床品 · {{ bedSkinLabel }}
           </button>
-          <button type="button" title="切换被子形态" @click="cycleBedForm">
-            <span class="i-carbon-layers" />被形 · {{ bedFormLabel }}
-          </button>
+          <span class="home-scene3d__form-group" role="group" aria-label="被子状态">
+            <button
+              v-for="form in BEDDING_FORMS"
+              :key="form.id"
+              type="button"
+              :aria-pressed="selectedBedForm === form.id"
+              :title="`切换被子为${form.label}`"
+              @click="setBedForm(selectedFurniture.id, form.id)"
+            >
+              {{ form.label }}
+            </button>
+          </span>
         </template>
         <button type="button" title="旋转 (R)" @click="emit('rotateFurniture', selectedFurniture.id)">
           <span class="i-carbon-rotate-clockwise" />旋转
@@ -2383,6 +2382,19 @@ watch(
   align-self: center;
   margin: 0 2px;
   background: var(--brand-line);
+}
+.bedroom-angles__forms,
+.home-scene3d__form-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.home-scene3d__form-group button {
+  padding-inline: 10px;
+}
+.home-scene3d__form-group button[aria-pressed='true'] {
+  color: var(--ylf-c-text-on-accent);
+  background: var(--brand-primary);
 }
 .bedroom-angles ~ .home-scene3d__hint {
   display: none;

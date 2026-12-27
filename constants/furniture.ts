@@ -20,7 +20,7 @@ export interface FurnitureKindInfo {
   light?: boolean
 }
 
-export const FURNITURE_VARIANTS = ['arch', 'bush', 'tall', 'denim', 'bare', 'ink', 'mint', 'orange', 'navy', 'dual', 'plain', 'red', 'handheld', 'grey', 'fitted'] as const
+export const FURNITURE_VARIANTS = ['arch', 'bush', 'tall', 'denim', 'bare', 'ink', 'mint', 'orange', 'navy', 'dual', 'plain', 'red', 'handheld', 'grey', 'fitted', 'swing'] as const
 export type FurnitureVariant = typeof FURNITURE_VARIANTS[number]
 export function isFurnitureVariant(value: unknown): value is FurnitureVariant {
   return FURNITURE_VARIANTS.some(variant => variant === value)
@@ -105,5 +105,9 @@ export const PHOTO_LABELS: Partial<Record<string, string>> = {
   "home-glass-cabinet": "玻璃高柜",
   "home-printer": "打印机边桌",
   "home-office": "双屏办公桌",
-  "home-laptop": "笔记本推车"
+  'home-kitchen-door': '厨房推拉门',
+  'home-bathroom-door': '卫生间门',
+  'home-bedroom-a-door': '主卧门',
+  'home-bedroom-b-door': '次卧门',
+  'home-laptop': '笔记本推车',
 }

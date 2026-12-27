@@ -66,7 +66,7 @@ describe('bedding skins and forms', () => {
     expect(normalizeFurnitureEdits([{ id: bedId, skin: 'unknown' }], template)).toEqual([])
   })
 
-  it('produces identical base duvet geometry for implicit and explicit draped master bed', () => {
+  it('produces identical base duvet geometry for implicit and explicit neat master bed', () => {
     const kit = new Kit()
     kit.canvasTexture = () => kit.track(new THREE.CanvasTexture({} as HTMLCanvasElement))
     const targets = {
@@ -76,17 +76,17 @@ describe('bedding skins and forms', () => {
     }
     const baseSpec = resolveHomeLayout('my-home').furniture.find(item => item.id === 'home-bedroom-a-bed')!
     const implicitBed = buildFurniture(kit, { ...baseSpec, form: undefined }, targets, undefined, true)
-    const explicitBed = buildFurniture(kit, { ...baseSpec, form: 'draped' }, targets, undefined, true)
-    const genericBed = buildFurniture(kit, { ...baseSpec, form: 'draped' }, targets, undefined, false)
+    const explicitNeatBed = buildFurniture(kit, { ...baseSpec, form: 'neat' }, targets, undefined, true)
+    const explicitDrapedBed = buildFurniture(kit, { ...baseSpec, form: 'draped' }, targets, undefined, false)
 
     const implicitDuvet = implicitBed.object.children.find(child => child instanceof THREE.Mesh && child.geometry.morphAttributes.position?.length) as THREE.Mesh
-    const explicitDuvet = explicitBed.object.children.find(child => child instanceof THREE.Mesh && child.geometry.morphAttributes.position?.length) as THREE.Mesh
-    const genericDuvet = genericBed.object.children.find(child => child instanceof THREE.Mesh && child.geometry.morphAttributes.position?.length) as THREE.Mesh
+    const explicitNeatDuvet = explicitNeatBed.object.children.find(child => child instanceof THREE.Mesh && child.geometry.morphAttributes.position?.length) as THREE.Mesh
+    const explicitDrapedDuvet = explicitDrapedBed.object.children.find(child => child instanceof THREE.Mesh && child.geometry.morphAttributes.position?.length) as THREE.Mesh
     expect(implicitDuvet).toBeDefined()
-    expect(explicitDuvet).toBeDefined()
-    expect(genericDuvet).toBeDefined()
-    expect(explicitDuvet.geometry.attributes.position!.array).toEqual(implicitDuvet.geometry.attributes.position!.array)
-    expect(genericDuvet.geometry.attributes.position!.array).not.toEqual(implicitDuvet.geometry.attributes.position!.array)
+    expect(explicitNeatDuvet).toBeDefined()
+    expect(explicitDrapedDuvet).toBeDefined()
+    expect(explicitNeatDuvet.geometry.attributes.position!.array).toEqual(implicitDuvet.geometry.attributes.position!.array)
+    expect(explicitDrapedDuvet.geometry.attributes.position!.array).not.toEqual(implicitDuvet.geometry.attributes.position!.array)
     kit.dispose()
   })
 })

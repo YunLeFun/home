@@ -335,6 +335,70 @@ function slidingDoor(kit: Kit, track: Parts, { w = FITTED_SLIDING_DOOR_DEFAULT_W
   }
 }
 
+export function buildSwingDoor(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
+  const w = spec.w ?? 0.74
+  const h = spec.h ?? 2.1
+  const isWarm = spec.id === 'home-bedroom-b-door'
+  const frameColor = isWarm ? '#d9cebe' : '#272a32'
+  const leafColor = isWarm ? '#f3ece0' : '#3d414c'
+  const panelColor = isWarm ? '#e7ddcd' : '#4a4f5c'
+  const openAngle = (spec.id === 'home-bathroom-door' ? 1 : -1) * Math.PI * 0.47
+  const frame = parts(kit)
+  // Keep jambs compact when photo trim already wraps the doorway (bathroom).
+  if (spec.id !== 'home-bathroom-door') {
+    for (const s of [-1, 1])
+      frame.box(s * (w / 2 + 0.022), h / 2, 0, 0.044, h, 0.14, frameColor)
+    frame.box(0, h + 0.022, 0, w + 0.088, 0.044, 0.14, frameColor)
+  }
+  else {
+    frame.box(-w / 2 - 0.01, h / 2, 0, 0.024, h, 0.13, frameColor)
+    frame.box(w / 2 + 0.01, h / 2, 0, 0.024, h, 0.13, frameColor)
+  }
+  frame.finish()
+
+  const pivot = new THREE.Group()
+  pivot.name = 'swing-door-pivot'
+  pivot.position.set(-w / 2, 0, 0)
+  const leaf = parts(kit)
+  const thick = 0.044
+  leaf.box(w / 2, h / 2, 0, w - 0.012, h - 0.024, thick, leafColor, 0.006)
+  // Recessed molding panels on both faces.
+  for (const side of [-1, 1]) {
+    for (const [py, ph] of [[0.56, 0.72], [1.46, 0.82]] as const)
+      leaf.box(w / 2, py, side * (thick / 2 + 0.003), w - 0.18, ph, 0.008, panelColor, 0.004)
+    // Backplate and lever handle near the latch edge.
+    leaf.box(w - 0.085, 0.98, side * (thick / 2 + 0.008), 0.048, 0.15, 0.014, black, 0.004)
+    leaf.box(w - 0.13, 1.0, side * (thick / 2 + 0.028), 0.115, 0.022, 0.022, steel, 0.005)
+  }
+  // Subtle hinge knuckles along the pivot edge.
+  for (const hy of [0.34, 1.05, 1.76])
+    leaf.round(0.008, hy, 0, 0.01, 0.075, steel)
+  leaf.finish()
+  leaf.object.name = 'swing-door-leaf'
+  pivot.add(leaf.object)
+  frame.object.add(pivot)
+
+  let open = true
+  let progress = 1
+  pivot.rotation.y = openAngle
+
+  return {
+    object: frame.object,
+    door: {
+      toggle() { open = !open },
+      getOpenFraction() { return progress },
+      step(dt, reduced) {
+        const target = open ? 1 : 0
+        if (progress === target)
+          return false
+        progress = reduced ? target : THREE.MathUtils.clamp(progress + (open ? dt : -dt) / 0.42, 0, 1)
+        pivot.rotation.y = openAngle * THREE.MathUtils.smoothstep(progress, 0, 1)
+        return true
+      },
+    },
+  }
+}
+
 function kitchenWindow({ box, ring, round }: Parts) {
   const h = 1.22
   const w = 0.69

@@ -10,12 +10,14 @@ import { Kit } from '~/utils/scene3d/kit'
 import { furnishMaster } from '~/utils/scene3d/master.mjs'
 import { sampleSmartBedCollider, SMART_BED_SPEC, solveSmartBedResidentPose } from '~/utils/scene3d/smart-bed'
 
-function buildMasterBedFixture() {
+function buildMasterBedFixture(form?: 'neat' | 'draped' | 'folded') {
   const kit = new Kit()
   kit.canvasTexture = () => kit.track(new THREE.CanvasTexture({} as HTMLCanvasElement))
   const root = new THREE.Group()
   const bed = new THREE.Group()
-  const { quilt, fold } = makeDuvet(kit, 1.5, 2.06)
+  if (form)
+    bed.userData.beddingForm = form
+  const { quilt, fold } = makeDuvet(kit, 1.5, 2.06, form ? { form } : undefined)
   bed.add(quilt, fold)
 
   const view: {
@@ -66,8 +68,21 @@ function measureBedLocalBounds(mesh: THREE.Mesh) {
 }
 
 describe('master bedroom duvet folding and proxy PBD cloth simulation', () => {
+  it('defaults master bed to neat rectangular duvet without draped lining', () => {
+    const { kit, lining, sim } = buildMasterBedFixture()
+    try {
+      expect(sim).toBeDefined()
+      expect(sim.canFold).toBe(true)
+      expect(sim.isFolded).toBe(false)
+      expect(lining.visible).toBe(false)
+    }
+    finally {
+      kit.dispose()
+    }
+  })
+
   it('folds and unfolds in 3 phases without mutating initial geometry or morph weights at construction', () => {
-    const { kit, quilt, fold, lining, sim } = buildMasterBedFixture()
+    const { kit, quilt, fold, lining, sim } = buildMasterBedFixture('draped')
     try {
       expect(sim).toBeDefined()
       expect(sim.canFold).toBe(true)

@@ -5,7 +5,7 @@ import type { Kit } from './kit'
 import { PALETTE } from './kit'
 import { makeDuvet, pillowDepth, pillowOffset } from './bedding'
 import { fixture } from './fixtures'
-import { buildKitchenPiece } from './kitchen'
+import { buildKitchenPiece, buildSwingDoor } from './kitchen'
 import { buildMasterWardrobe } from './master-wardrobe'
 import { buildShower } from './shower'
 
@@ -660,8 +660,8 @@ export function buildFurniture(kit: Kit, spec: FurnitureSpec, targets: PhaseTarg
     case 'dining-table': return diningTable(kit, spec)
     case 'vanity': return vanity(kit, spec)
     case 'toilet': return toilet(kit)
+    case 'sliding-door': return spec.variant === 'swing' ? buildSwingDoor(kit, spec) : fixture(kit, spec)
     case 'bathtub':
-    case 'sliding-door':
     case 'washer':
     case 'moving-box':
     case 'wardrobe':
