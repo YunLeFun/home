@@ -1236,13 +1236,6 @@ export function stepCharacter3D(
               z = fallback.z
               y = 0
             }
-            else {
-              x = state.x
-              z = state.z
-              y = state.y
-              vy = 0
-              grounded = true
-            }
           }
         }
       }
@@ -1884,9 +1877,23 @@ function cellFor(grid: NavGrid, p: WalkPoint): { c: number, r: number } {
   return { c, r }
 }
 
-function nearestWalkableCell(space: WalkSpace, grid: NavGrid, p: WalkPoint, includeDynamic: boolean): { c: number, r: number } | null {
-  const isCellOk = (c: number, r: number) =>
-    Boolean(grid.walkable[r * grid.cols + c]) && (!includeDynamic || !isCellBlockedByDynamic(space, grid, c, r))
+function nearestWalkableCell(
+  space: WalkSpace,
+  grid: NavGrid,
+  p: WalkPoint,
+  includeDynamic: boolean,
+  requireClearTransition = false,
+): { c: number, r: number } | null {
+  const isCellOk = (c: number, r: number) => {
+    if (!grid.walkable[r * grid.cols + c] || (includeDynamic && isCellBlockedByDynamic(space, grid, c, r)))
+      return false
+    if (!requireClearTransition)
+      return true
+    const x = grid.x0 + c * grid.cellSize
+    const z = grid.z0 + r * grid.cellSize
+    return Math.hypot(x - p.x, z - p.z) <= 1e-4
+      || canTransitionWithoutWallCrossing(space, p.x, p.z, x, z, 0, true, includeDynamic)
+  }
   const base = cellFor(grid, p)
   if (isCellOk(base.c, base.r))
     return base
@@ -2031,7 +2038,7 @@ export function findWalkPath(
         const direct = cellFor(grid, exit.point)
         const directOk = Boolean(walkable[direct.r * cols + direct.c])
           && (!includeDynamic || !isCellBlockedByDynamic(space, grid, direct.c, direct.r))
-        const eCell = directOk ? direct : nearestWalkableCell(space, grid, exit.point, includeDynamic)
+        const eCell = directOk ? direct : nearestWalkableCell(space, grid, exit.point, includeDynamic, true)
         if (!eCell)
           continue
         const ex = grid.x0 + eCell.c * grid.cellSize

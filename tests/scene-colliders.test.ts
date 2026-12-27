@@ -1768,6 +1768,7 @@ describe('3D game-engine capsule character controller', () => {
       pState = next.state
     }
     expect(pState.grounded).toBe(true)
+    expect(pState.y).toBeCloseTo(0, 3)
 
     // 2. Kitchen door close with cleaning vacuum present must sync dynamic collider before recovery
     const myScene = buildMockSceneForTemplate('my-home')
@@ -1815,6 +1816,10 @@ describe('3D game-engine capsule character controller', () => {
         expect(a.x < 0.2 && b.x > 0.32).toBe(false)
       }
     }
+    // Same-side goal still gets a valid path even when a cross-wall cell may be closer to the exit point
+    const sameSidePath = findWalkPath(splitWallSpace, { x: -0.45, z: 2.0 }, { x: -1.4, z: 2.0 }, 0.45)
+    expect(sameSidePath).not.toBeNull()
+    expect(sameSidePath!.every(wp => wp.x < 0.2)).toBe(true)
 
     // 5. Full-height diagonal wall AABB must not mark an unrelated clear 0.1m platform as blocked
     const diagSpace = buildWalkSpace(studioHome, null, {
