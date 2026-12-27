@@ -2117,6 +2117,44 @@ describe('3D game-engine capsule character controller', () => {
         doors: myScene.doors,
       })
       expect(reopened.some(c => c.id === 'home-bedroom-a-door')).toBe(false)
+
+      // Master bedroom door hinges on the north jamb so its open leaf stays north of the window camera (z < 296)
+      const masterDoorObj = myScene.furnitureObjects.get('home-bedroom-a-door')!
+      masterDoorObj.updateMatrixWorld(true)
+      const leaf = masterDoorObj.getObjectByName('swing-door-leaf')!
+      const leafBox = new THREE.Box3().setFromObject(leaf)
+      expect(leafBox.max.z).toBeLessThan(planZ(296, myScene.home.template.height))
+
+      // Closing bedroom B's door must still allow stepping off a coffee table onto bedroom B's floor
+      const bedBDoor = myScene.doors.get('home-bedroom-b-door')!
+      bedBDoor.toggle()
+      bedBDoor.step(1, true)
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const tableBox: ColliderBox3D = {
+        id: 'r-p2-table',
+        kind: 'prop',
+        x0: planX(740, w),
+        x1: planX(820, w),
+        y0: 0,
+        y1: 0.42,
+        z0: planZ(150, h),
+        z1: planZ(225, h),
+        standable: true,
+      }
+      const closedBedBSpace = buildWalkSpace(myScene.home, null, {
+        sceneColliders: extractSceneColliders({
+          home: myScene.home,
+          furnitureRoot: myScene.furnitureRoot,
+          furnitureObjects: myScene.furnitureObjects,
+          devices: myScene.devices,
+          doors: myScene.doors,
+        }).concat(tableBox),
+      })
+      let bt = { x: planX(764, w), y: 0.42, z: planZ(210, h), vy: 0, grounded: true }
+      for (let i = 0; i < 90; i++)
+        bt = stepCharacter3D(closedBedBSpace, bt, { dx: -WALK_SPEED / 60, dz: 0, dt: 1 / 60 }).state
+      expect(bt.y).toBeCloseTo(0, 2)
     }
     finally {
       myScene.dispose()

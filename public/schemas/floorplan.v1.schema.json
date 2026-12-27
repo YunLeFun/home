@@ -261,7 +261,7 @@
         "h": { "type": "number", "exclusiveMinimum": 0, "description": "Height override in metres." },
         "variant": {
           "type": "string",
-          "enum": ["arch", "bush", "tall", "denim", "bare", "ink", "mint", "orange", "navy", "dual", "plain", "red", "handheld", "grey", "fitted"],
+          "enum": ["arch", "bush", "tall", "denim", "bare", "ink", "mint", "orange", "navy", "dual", "plain", "red", "handheld", "grey", "fitted", "swing"],
           "description": "Optional visual variant for the chosen furniture."
         },
         "rotation": {

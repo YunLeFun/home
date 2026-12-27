@@ -945,6 +945,26 @@ function getRoomMainCompId(space: WalkSpace, grid: NavGrid, comps: GridComponent
   return bestComp
 }
 
+const doorOpenGridCache = new WeakMap<WalkSpace, NavGrid | null>()
+
+function getDoorOpenGrid(space: WalkSpace): NavGrid | null {
+  if (doorOpenGridCache.has(space))
+    return doorOpenGridCache.get(space)!
+  const hasDoor = space.colliders.some(c => c.kind === 'door')
+  if (!hasDoor) {
+    doorOpenGridCache.set(space, null)
+    return null
+  }
+  const openSpace: WalkSpace = {
+    ...space,
+    grid: null,
+    colliders: space.colliders.filter(c => c.kind !== 'door'),
+  }
+  const g = ensureGrid(openSpace)
+  doorOpenGridCache.set(space, g)
+  return g
+}
+
 function isEscapableGridComp(
   space: WalkSpace,
   grid: NavGrid,
@@ -959,10 +979,17 @@ function isEscapableGridComp(
     return true
   if (space.restrictRoomId !== null)
     return cid === getRoomMainCompId(space, grid, comps, space.restrictRoomId)
-  // In whole-home multi-room mode, a secondary disconnected pocket inside a room
-  // can outnumber the doorway aisle, so require connectivity to the main component.
-  if (space.home.template.rooms.length > 1)
-    return false
+  // In whole-home multi-room mode, evaluate against the door-open layout so temporarily
+  // closing a room door does not turn an entire bedroom into a trapped pocket, while
+  // genuine disconnected pockets behind furniture remain rejected.
+  if (space.home.template.rooms.length > 1) {
+    const openGrid = getDoorOpenGrid(space)
+    if (!openGrid)
+      return false
+    const openComps = ensureGridComponents(openGrid)
+    const oc = cellFor(openGrid, { x, z })
+    return openComps.ids[oc.r * openGrid.cols + oc.c] === openComps.mainCompId
+  }
   return (comps.sizes[cid] ?? 0) * grid.cellSize * grid.cellSize >= 2.0
 }
 
@@ -2442,6 +2469,7 @@ export interface ResidentInteractable {
   x: number
   z: number
   deviceId?: DeviceKind
+  furnitureId?: string
   seatPose?: SeatPose
 }
 
@@ -2466,6 +2494,7 @@ export interface FindInteractableOptions {
   yaw: number
   restrictRoomId?: string | null
   doors?: ReadonlySet<string>
+  binaryDoors?: ReadonlySet<string>
   openDoors?: ReadonlySet<string>
   hasOfficeDoors?: boolean
   officeDoorsOpen?: boolean
@@ -2510,19 +2539,23 @@ function chairSeatCandidates(home: ResolvedHome, spec: FurnitureSpec): ChairCand
   const rad = ((spec.rotation ?? 0) * Math.PI) / 180
   if (spec.kind === 'desk') {
     if (isMyHome && spec.id === 'home-office') {
+      const p = localToWorldXZ(spec, -0.04, 0.65)
       return [{
         id: `${spec.id}:chair-0`,
         label: '网背办公椅',
         actionLabel: '坐办公椅',
         pose: {
-          x: planX(438, home.template.width),
+          x: p.x,
           y: Math.max(0.05, 0.52 - 0.31),
-          z: planZ(108, home.template.height),
-          yaw: Math.PI - 0.22,
+          z: p.z,
+          yaw: rad + Math.PI - 0.22,
         },
       }]
     }
-    const p = localToWorldXZ(spec, 0, (spec.d ?? 0.7) / 2 + 0.16)
+    const isFixtureDesk = Boolean(spec.variant && ['dual', 'bare', 'plain'].includes(spec.variant))
+    const p = isFixtureDesk
+      ? localToWorldXZ(spec, 0, (spec.d ?? 0.7) / 2 + 0.16)
+      : localToWorldXZ(spec, -0.3, (spec.d ?? 0.8) / 2 + 0.3)
     return [{
       id: `${spec.id}:chair-0`,
       label: '书桌椅',
@@ -2531,7 +2564,7 @@ function chairSeatCandidates(home: ResolvedHome, spec: FurnitureSpec): ChairCand
         x: p.x,
         y: Math.max(0.05, 0.46 - 0.31),
         z: p.z,
-        yaw: rad + Math.PI,
+        yaw: rad + Math.PI + (isFixtureDesk ? 0 : 0.2),
       },
     }]
   }
@@ -2592,6 +2625,7 @@ export function findNearestInteractable(options: FindInteractableOptions): Resid
     yaw,
     restrictRoomId = null,
     doors,
+    binaryDoors,
     openDoors,
     hasOfficeDoors = false,
     officeDoorsOpen = false,
@@ -2634,6 +2668,7 @@ export function findNearestInteractable(options: FindInteractableOptions): Resid
           actionLabel: chair.actionLabel,
           x: chair.pose.x,
           z: chair.pose.z,
+          furnitureId: spec.id,
           seatPose: chair.pose,
         }, dist)
       }
@@ -2646,7 +2681,8 @@ export function findNearestInteractable(options: FindInteractableOptions): Resid
       continue
     const label = PHOTO_LABELS[spec.id] ?? FURNITURE_KINDS[spec.kind].name
     if (doors?.has(spec.id)) {
-      const actionLabel = openDoors ? (openDoors.has(spec.id) ? '关门' : '开门') : '开关门'
+      const hasBinaryState = Boolean(openDoors) && (!binaryDoors || binaryDoors.has(spec.id))
+      const actionLabel = hasBinaryState ? (openDoors!.has(spec.id) ? '关门' : '开门') : '开关门'
       consider({ id: spec.id, kind: 'door', label, actionLabel, x: spec.x, z: fz }, dist)
     }
     else if (spec.id === 'home-glass-cabinet' && hasOfficeDoors) {

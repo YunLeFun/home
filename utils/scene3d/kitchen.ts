@@ -289,6 +289,7 @@ function cart({ box, round, ring, wire, glass }: Parts) {
 }
 
 export const FITTED_SLIDING_DOOR_DEFAULT_WIDTH = 0.6
+export const SWING_DOOR_DEFAULT_WIDTH = 0.74
 
 function slidingDoor(kit: Kit, track: Parts, { w = FITTED_SLIDING_DOOR_DEFAULT_WIDTH, h = 2.1 }: FurnitureSpec): BuiltFurniture {
   // The rail stays fixed while the single glazed leaf slides along the kitchen side.
@@ -336,13 +337,15 @@ function slidingDoor(kit: Kit, track: Parts, { w = FITTED_SLIDING_DOOR_DEFAULT_W
 }
 
 export function buildSwingDoor(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
-  const w = spec.w ?? 0.74
+  const w = spec.w ?? SWING_DOOR_DEFAULT_WIDTH
   const h = spec.h ?? 2.1
   const isWarm = spec.id === 'home-bedroom-b-door'
+  const isMaster = spec.id === 'home-bedroom-a-door'
   const frameColor = isWarm ? '#d9cebe' : '#272a32'
   const leafColor = isWarm ? '#f3ece0' : '#3d414c'
   const panelColor = isWarm ? '#e7ddcd' : '#4a4f5c'
-  const openAngle = (spec.id === 'home-bathroom-door' ? 1 : -1) * Math.PI * 0.47
+  // Master door hinges on the north jamb so the open leaf stays behind the window camera.
+  const openAngle = (spec.id === 'home-bathroom-door' || isMaster ? 1 : -1) * Math.PI * 0.47
   const frame = parts(kit)
   // Keep jambs compact when photo trim already wraps the doorway (bathroom).
   if (spec.id !== 'home-bathroom-door') {
@@ -358,21 +361,25 @@ export function buildSwingDoor(kit: Kit, spec: FurnitureSpec): BuiltFurniture {
 
   const pivot = new THREE.Group()
   pivot.name = 'swing-door-pivot'
-  pivot.position.set(-w / 2, 0, 0)
+  pivot.position.set(isMaster ? w / 2 : -w / 2, 0, 0)
   const leaf = parts(kit)
   const thick = 0.044
-  leaf.box(w / 2, h / 2, 0, w - 0.012, h - 0.024, thick, leafColor, 0.006)
+  const leafCenterX = isMaster ? -w / 2 : w / 2
+  const handleX = isMaster ? -(w - 0.085) : w - 0.085
+  const leverX = isMaster ? -(w - 0.13) : w - 0.13
+  const hingeX = isMaster ? -0.008 : 0.008
+  leaf.box(leafCenterX, h / 2, 0, w - 0.012, h - 0.024, thick, leafColor, 0.006)
   // Recessed molding panels on both faces.
   for (const side of [-1, 1]) {
     for (const [py, ph] of [[0.56, 0.72], [1.46, 0.82]] as const)
-      leaf.box(w / 2, py, side * (thick / 2 + 0.003), w - 0.18, ph, 0.008, panelColor, 0.004)
+      leaf.box(leafCenterX, py, side * (thick / 2 + 0.003), w - 0.18, ph, 0.008, panelColor, 0.004)
     // Backplate and lever handle near the latch edge.
-    leaf.box(w - 0.085, 0.98, side * (thick / 2 + 0.008), 0.048, 0.15, 0.014, black, 0.004)
-    leaf.box(w - 0.13, 1.0, side * (thick / 2 + 0.028), 0.115, 0.022, 0.022, steel, 0.005)
+    leaf.box(handleX, 0.98, side * (thick / 2 + 0.008), 0.048, 0.15, 0.014, black, 0.004)
+    leaf.box(leverX, 1.0, side * (thick / 2 + 0.028), 0.115, 0.022, 0.022, steel, 0.005)
   }
   // Subtle hinge knuckles along the pivot edge.
   for (const hy of [0.34, 1.05, 1.76])
-    leaf.round(0.008, hy, 0, 0.01, 0.075, steel)
+    leaf.round(hingeX, hy, 0, 0.01, 0.075, steel)
   leaf.finish()
   leaf.object.name = 'swing-door-leaf'
   pivot.add(leaf.object)

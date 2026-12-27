@@ -779,7 +779,7 @@ export class HomeScene3D {
     }
     if (previous?.furniture !== home.furniture || templateChanged) {
       this.walkSpace = null
-      this.buildFurniture(template, home.furniture)
+      this.buildFurniture(template, home.furniture, !templateChanged)
       if (templateChanged) {
         this.smartBedFraction = 0
         this.smartBedTarget = 0
@@ -830,7 +830,14 @@ export class HomeScene3D {
       this.reframe(true)
   }
 
-  private buildFurniture(template: HomeTemplate, furniture: FurnitureSpec[]) {
+  private buildFurniture(template: HomeTemplate, furniture: FurnitureSpec[], preserveDoors = false) {
+    const prevDoorOpen = new Map<string, boolean>()
+    if (preserveDoors) {
+      for (const [doorId, door] of this.doors) {
+        if (typeof door.getOpenFraction === 'function')
+          prevDoorOpen.set(doorId, door.getOpenFraction() >= DOOR_OPEN_THRESHOLD)
+      }
+    }
     this.furnitureRoot.clear()
     this.furnitureKit.dispose()
     this.furnitureKit = new Kit()
@@ -875,6 +882,14 @@ export class HomeScene3D {
       this.furnitureObjects.set(item.id, built.object)
       if (built.door) {
         built.object.userData.doorId = item.id
+        const prevOpen = prevDoorOpen.get(item.id)
+        if (prevOpen !== undefined && typeof built.door.getOpenFraction === 'function') {
+          const curOpen = built.door.getOpenFraction() >= DOOR_OPEN_THRESHOLD
+          if (curOpen !== prevOpen) {
+            built.door.toggle()
+            built.door.step(1, true)
+          }
+        }
         this.doors.set(item.id, built.door)
       }
       if (built.tuck) {
@@ -2047,10 +2062,14 @@ export class HomeScene3D {
     }
     const curtainObj = this.furnitureObjects.get('motorized-curtains')
     const curtainPos = curtainObj ? { x: curtainObj.position.x, z: curtainObj.position.z } : null
+    const binaryDoors = new Set<string>()
     const openDoors = new Set<string>()
     for (const [doorId, door] of this.doors) {
-      if ((door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD)
-        openDoors.add(doorId)
+      if (typeof door.getOpenFraction === 'function') {
+        binaryDoors.add(doorId)
+        if (door.getOpenFraction() >= DOOR_OPEN_THRESHOLD)
+          openDoors.add(doorId)
+      }
     }
     const target = findNearestInteractable({
       home: this.home,
@@ -2058,6 +2077,7 @@ export class HomeScene3D {
       yaw: this.walkYaw,
       restrictRoomId: this.roomView ? this.focusRoomId : null,
       doors: new Set(this.doors.keys()),
+      binaryDoors,
       openDoors,
       hasOfficeDoors: Boolean(this.setOfficeDoors),
       officeDoorsOpen: this.officeDoorsOpen,
@@ -2152,8 +2172,8 @@ export class HomeScene3D {
         this.walkYaw = Math.atan2(dx, dz)
     }
     if (target.kind === 'seat') {
-      const baseId = target.id.includes(':chair-') ? target.id.slice(0, target.id.indexOf(':chair-')) : target.id
-      const spec = this.home.furniture.find(item => item.id === baseId) ?? null
+      const ownerId = target.furnitureId ?? target.id
+      const spec = this.home.furniture.find(item => item.id === ownerId) ?? null
       const pose = target.seatPose ?? (spec ? computeSeatPose(spec) : null)
       if (!pose)
         return null

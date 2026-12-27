@@ -4,7 +4,7 @@ import type { FurnitureSpec, PlanWall } from '~/constants/scene3d'
 import type { DeviceKind, DevicePlacement, FurnitureKind } from '~/types'
 import { getScene3DTemplate } from '~/utils/floorplan-registry'
 import { pointInPolygon } from '~/utils/home'
-import { FITTED_SLIDING_DOOR_DEFAULT_WIDTH } from './kitchen'
+import { FITTED_SLIDING_DOOR_DEFAULT_WIDTH, SWING_DOOR_DEFAULT_WIDTH } from './kitchen'
 import type { ResolvedHome } from './layout'
 import { furnitureFootprint, quarterTurn } from './layout'
 import { planX, planZ, projectPlacement, roomBounds } from './projection'
@@ -456,7 +456,11 @@ export function buildDoorColliders(
       : (doors?.get(spec.id)?.getOpenFraction?.() ?? 0)
     if (openFrac >= DOOR_OPEN_THRESHOLD)
       continue
-    const w = spec.w ?? (spec.variant === 'fitted' ? FITTED_SLIDING_DOOR_DEFAULT_WIDTH : FURNITURE_KINDS['sliding-door'].size.w)
+    const w = spec.w ?? (spec.variant === 'fitted'
+      ? FITTED_SLIDING_DOOR_DEFAULT_WIDTH
+      : spec.variant === 'swing'
+        ? SWING_DOOR_DEFAULT_WIDTH
+        : FURNITURE_KINDS['sliding-door'].size.w)
     const d = Math.max(spec.d ?? FURNITURE_KINDS['sliding-door'].size.d, 0.06)
     const h = spec.h ?? FURNITURE_KINDS['sliding-door'].size.h ?? 2.1
     const rot = quarterTurn(spec.rotation)

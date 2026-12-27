@@ -157,7 +157,13 @@ const isSelectedBed = computed(() => selectedFurniture.value?.kind === 'bed'
 const selectedBedSkin = computed<BeddingSkinId>(() => selectedFurniture.value?.skin ?? 'default')
 const selectedBedForm = computed<BeddingFormId>(() => selectedFurniture.value?.form ?? 'neat')
 const bedSkinLabel = computed(() => BEDDING_SKINS.find(item => item.id === selectedBedSkin.value)?.label ?? '跟随主题')
-const masterBedForm = computed<BeddingFormId>(() => props.home.furniture.find(item => item.id === 'home-bedroom-a-bed')?.form ?? (quiltState.value.folded ? 'folded' : 'neat'))
+const hasMasterBed = computed(() => props.home.furniture.some(item => item.id === 'home-bedroom-a-bed'))
+const masterBedForm = computed<BeddingFormId>(() => {
+  if (quiltState.value.folded)
+    return 'folded'
+  const raw = props.home.furniture.find(item => item.id === 'home-bedroom-a-bed')?.form
+  return raw === 'draped' ? 'draped' : 'neat'
+})
 
 function cycleBedSkin() {
   const bed = selectedFurniture.value
@@ -168,8 +174,19 @@ function cycleBedSkin() {
   emit('styleFurniture', bed.id, { skin: next.id })
 }
 
-function setBedForm(bedId: string, form: BeddingFormId) {
+function setBedForm(bedId: string, form: BeddingFormId, useRuntimeFold = false) {
   haptic('light')
+  if (useRuntimeFold && bedId === 'home-bedroom-a-bed' && quiltState.value.available) {
+    if (form === 'folded') {
+      scene?.setQuiltFoldTarget(true)
+      return
+    }
+    if (quiltState.value.folded)
+      scene?.setQuiltFoldTarget(false)
+    const persisted = props.home.furniture.find(item => item.id === bedId)?.form
+    if ((persisted ?? 'neat') === form)
+      return
+  }
   emit('styleFurniture', bedId, { form })
 }
 const washerInfo = shallowRef<HTMLDialogElement | null>(null)
@@ -1465,20 +1482,22 @@ watch(
       <button v-for="[id, name] in bedroomViews" :key="id" type="button" :aria-pressed="bedroomView === id" @click="lookFrom(id)">
         {{ name }}
       </button>
-      <span class="bedroom-angles__sep" aria-hidden="true" />
-      <span class="bedroom-angles__forms" role="group" aria-label="被子状态">
-        <button
-          v-for="form in BEDDING_FORMS"
-          :key="form.id"
-          type="button"
-          :disabled="form.id === 'folded' && quiltState.occupied && masterBedForm !== 'folded'"
-          :aria-pressed="masterBedForm === form.id"
-          :title="form.id === 'folded' && quiltState.occupied && masterBedForm !== 'folded' ? '小云正在被窝里休息' : `切换被子为${form.label}`"
-          @click="setBedForm('home-bedroom-a-bed', form.id)"
-        >
-          {{ form.label }}
-        </button>
-      </span>
+      <template v-if="hasMasterBed">
+        <span class="bedroom-angles__sep" aria-hidden="true" />
+        <span class="bedroom-angles__forms" role="group" aria-label="被子状态">
+          <button
+            v-for="form in BEDDING_FORMS"
+            :key="form.id"
+            type="button"
+            :disabled="form.id === 'folded' && quiltState.occupied && masterBedForm !== 'folded'"
+            :aria-pressed="masterBedForm === form.id"
+            :title="form.id === 'folded' && quiltState.occupied && masterBedForm !== 'folded' ? '小云正在被窝里休息' : `切换被子为${form.label}`"
+            @click="setBedForm('home-bedroom-a-bed', form.id, true)"
+          >
+            {{ form.label }}
+          </button>
+        </span>
+      </template>
     </div>
 
     <div v-if="ready" class="scene-life" role="group" aria-label="场景操作">
@@ -2345,12 +2364,24 @@ watch(
   transform: translateX(-50%);
   display: flex;
   gap: 3px;
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
   padding: 4px;
   border: 1px solid var(--brand-line);
   border-radius: 24px;
   background: var(--brand-glass-strong);
   box-shadow: var(--shadow-sm);
   backdrop-filter: blur(16px);
+}
+.bedroom-angles::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 520px) {
+  .bedroom-angles button {
+    padding: 0 9px;
+    font-size: 11px;
+  }
 }
 .bedroom-angles button {
   color: var(--brand-ink);

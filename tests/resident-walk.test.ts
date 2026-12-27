@@ -278,25 +278,43 @@ describe('resident seat pose and object interaction', () => {
     expect(stoolHit?.id).toBe('home-entry-stool')
     expect(stoolHit?.actionLabel).toBe('坐矮凳')
 
-    // Generic studio desk chair
+    // Generic studio desk chair matches furniture.ts desk() (-0.3, d / 2 + 0.3)
     const studio = resolveHomeLayout('studio')
     const desk = studio.furniture.find(f => f.id === 'studio-desk')!
     const deskHit = findNearestInteractable({
       home: studio,
-      pos: { x: desk.x, z: (desk.z ?? 0) + (desk.d ?? 0.7) / 2 + 0.45 },
+      pos: { x: desk.x - 0.3, z: (desk.z ?? 0) + (desk.d ?? 0.8) / 2 + 0.55 },
       yaw: Math.PI,
     })
     expect(deskHit?.kind).toBe('seat')
     expect(deskHit?.id).toBe('studio-desk:chair-0')
+    expect(deskHit?.furnitureId).toBe('studio-desk')
     expect(deskHit?.actionLabel).toBe('坐书桌椅')
+    expect(deskHit?.seatPose?.x).toBeCloseTo(desk.x - 0.3, 2)
 
-    // Room door labels reflect open/closed state
+    // Moved office desk transforms its chair pose with the desk
+    const movedOfficeHome = {
+      ...myHome,
+      furniture: myHome.furniture.map(f => f.id === 'home-office' ? { ...f, x: f.x + 0.5, z: (f.z ?? 0) + 0.25 } : f),
+    }
+    const movedOffice = movedOfficeHome.furniture.find(f => f.id === 'home-office')!
+    const movedOfficeHit = findNearestInteractable({
+      home: movedOfficeHome,
+      pos: { x: movedOffice.x - 0.04, z: (movedOffice.z ?? 0) + 0.85 },
+      yaw: Math.PI,
+    })
+    expect(movedOfficeHit?.id).toBe('home-office:chair-0')
+    expect(movedOfficeHit?.seatPose?.x).toBeCloseTo(movedOffice.x - 0.04, 2)
+    expect(movedOfficeHit?.seatPose?.z).toBeCloseTo((movedOffice.z ?? 0) + 0.65, 2)
+
+    // Room door labels reflect open/closed state; non-binary controllers (wardrobe) stay neutral
     const door = myHome.furniture.find(f => f.id === 'home-bedroom-a-door')!
     const doorOpen = findNearestInteractable({
       home: myHome,
       pos: { x: door.x - 0.35, z: door.z ?? 0 },
       yaw: Math.PI / 2,
       doors: new Set(['home-bedroom-a-door']),
+      binaryDoors: new Set(['home-bedroom-a-door']),
       openDoors: new Set(['home-bedroom-a-door']),
     })
     expect(doorOpen?.actionLabel).toBe('关门')
@@ -305,9 +323,21 @@ describe('resident seat pose and object interaction', () => {
       pos: { x: door.x - 0.35, z: door.z ?? 0 },
       yaw: Math.PI / 2,
       doors: new Set(['home-bedroom-a-door']),
+      binaryDoors: new Set(['home-bedroom-a-door']),
       openDoors: new Set(),
     })
     expect(doorClosed?.actionLabel).toBe('开门')
+    const wardrobe = myHome.furniture.find(f => f.id === 'home-bedroom-a-wardrobe')!
+    const wardrobeHit = findNearestInteractable({
+      home: myHome,
+      pos: { x: wardrobe.x, z: (wardrobe.z ?? 0) + (wardrobe.d ?? 0.6) / 2 + 0.08 },
+      yaw: Math.PI,
+      doors: new Set(['home-bedroom-a-wardrobe']),
+      binaryDoors: new Set(['home-bedroom-a-door']),
+      openDoors: new Set(),
+    })
+    expect(wardrobeHit?.id).toBe('home-bedroom-a-wardrobe')
+    expect(wardrobeHit?.actionLabel).toBe('开关门')
   })
 })
 

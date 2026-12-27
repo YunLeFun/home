@@ -17,7 +17,9 @@ function buildMasterBedFixture(form?: 'neat' | 'draped' | 'folded') {
   const bed = new THREE.Group()
   if (form)
     bed.userData.beddingForm = form
-  const { quilt, fold } = makeDuvet(kit, 1.5, 2.06, form ? { form } : undefined)
+  // Mirror production furniture.ts: draped master beds start from a neat base mesh before furnishMaster sculpts them.
+  const baseForm = form === 'draped' ? 'neat' : form
+  const { quilt, fold } = makeDuvet(kit, 1.5, 2.06, baseForm ? { form: baseForm } : undefined)
   bed.add(quilt, fold)
 
   const view: {

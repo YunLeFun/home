@@ -3,7 +3,7 @@ import { computed, createSSRApp, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 import { useHomeEditor } from '~/composables/home-editor'
-import { FURNITURE_KINDS } from '~/constants/furniture'
+import { FURNITURE_KINDS, FURNITURE_VARIANTS } from '~/constants/furniture'
 import { clearCustomFloorplans, createHomeStateForTemplate, exportCustomFloorplans, getHomeTemplate, getScene3DTemplate, MAX_CUSTOM_FLOORPLANS, registerCustomFloorplan, removeCustomFloorplan, replaceCustomFloorplans } from '~/utils/floorplan-registry'
 import { compileCustomFloorplan, exportHomeToFloorplanJson, SAMPLE_CUSTOM_FLOORPLANS } from '~/utils/floorplan'
 import { createPlacementAtPoint, createPlacementInRoom, hasPlacementCollision, normalizeHomeState, normalizeSavedLayouts, placementToWorld } from '~/utils/home'
@@ -134,6 +134,7 @@ describe('custom floorplan v1 spec', () => {
     const schema = JSON.parse(readFileSync(new URL('../public/schemas/floorplan.v1.schema.json', import.meta.url), 'utf8'))
     expect(schema.properties.schemaVersion.const).toBe(1)
     expect([...schema.$defs.furnitureKind.enum].sort()).toEqual(Object.keys(FURNITURE_KINDS).sort())
+    expect([...schema.$defs.furniture.properties.variant.enum].sort()).toEqual([...FURNITURE_VARIANTS].sort())
   })
 
   it('saves and reopens layouts after a plan has entered reactive Nuxt state', async () => {
