@@ -1231,10 +1231,17 @@ export function stepCharacter3D(
           else {
             const room = space.restrictRoomId ?? roomAt(space.home.template, { x, y: 0, z })
             const fallback = findBestRoomSpawn(space, { x, z }, room)
-            if (fallback) {
+            if (fallback && canTransitionWithoutWallCrossing(space, x, z, fallback.x, fallback.z, 0, false, includeDynamic)) {
               x = fallback.x
               z = fallback.z
               y = 0
+            }
+            else {
+              x = state.x
+              z = state.z
+              y = state.y
+              vy = 0
+              grounded = true
             }
           }
         }
@@ -1264,7 +1271,7 @@ export function stepCharacter3D(
       z = safe.z
     }
     else {
-      const sup = recoverToNearbySupport(space, x, z, Math.max(prevY, 0.85), includeDynamic)
+      const sup = recoverToNearbySupport(space, x, z, prevY, includeDynamic)
       if (sup) {
         x = sup.x
         z = sup.z
@@ -1275,13 +1282,7 @@ export function stepCharacter3D(
       else {
         const room = space.restrictRoomId ?? roomAt(space.home.template, { x, y: 0, z })
         const floorSpawn = findBestRoomSpawn(space, { x, z }, room)
-        const hitsWall = floorSpawn
-          ? space.wallBoxes.some(w =>
-            verticalOverlaps(w.y0, w.y1, 0, RESIDENT_HEIGHT)
-            && segmentIntersectsWallSolid(x, z, floorSpawn.x, floorSpawn.z, w),
-          )
-          : true
-        if (floorSpawn && !hitsWall) {
+        if (floorSpawn && canTransitionWithoutWallCrossing(space, x, z, floorSpawn.x, floorSpawn.z, 0, false, includeDynamic)) {
           x = floorSpawn.x
           z = floorSpawn.z
           y = 0
@@ -1592,7 +1593,8 @@ function computeStepHeadroomTraps(space: WalkSpace, includeDynamic: boolean): Fl
         traps.push({ x0: ix0, x1: ix1, z0: iz0, z1: iz1 })
     }, includeDynamic)
     for (const wall of space.wallBoxes) {
-      if (wall.y1 <= s.y1 + 0.01 || wall.y0 >= s.y1 + RESIDENT_HEIGHT)
+      // Full-height walls are already handled by exact OBB collision checks.
+      if (wall.y0 <= 0.01 || wall.y1 <= s.y1 + 0.01 || wall.y0 >= s.y1 + RESIDENT_HEIGHT)
         continue
       const hx = Math.abs(wall.tx) * wall.halfLen + Math.abs(wall.tz) * wall.halfThick + RESIDENT_RADIUS
       const hz = Math.abs(wall.tz) * wall.halfLen + Math.abs(wall.tx) * wall.halfThick + RESIDENT_RADIUS
@@ -2032,6 +2034,12 @@ export function findWalkPath(
         const eCell = directOk ? direct : nearestWalkableCell(space, grid, exit.point, includeDynamic)
         if (!eCell)
           continue
+        const ex = grid.x0 + eCell.c * grid.cellSize
+        const ez = grid.z0 + eCell.r * grid.cellSize
+        if (Math.hypot(ex - exit.point.x, ez - exit.point.z) > 1e-4
+          && !canTransitionWithoutWallCrossing(space, exit.point.x, exit.point.z, ex, ez, 0, true, includeDynamic)) {
+          continue
+        }
         const eIdx = eCell.r * cols + eCell.c
         const seedG = exit.dist / grid.cellSize
         if (seedG < gScore[eIdx]!) {

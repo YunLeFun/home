@@ -1900,8 +1900,10 @@ export class HomeScene3D {
       this.lastBedColliderKey = bedKey
       refreshed = true
     }
-    if (refreshed && this.walkSpace)
+    if (refreshed && this.walkSpace) {
+      this.syncDynamicColliders(this.walkSpace)
       this.reconcileResidentSupport(this.walkSpace)
+    }
     return this.walkSpace
   }
 

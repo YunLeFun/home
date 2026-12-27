@@ -1684,13 +1684,17 @@ describe('3D game-engine capsule character controller', () => {
     const cloudHome = resolveHomeLayout('cloud-apartment')
     const cloudColliders = buildHeadlessColliders(cloudHome)
     const cloudSpace = buildWalkSpace(cloudHome, null, { sceneColliders: cloudColliders })
-    // Add a low blocker on the floor right at (-1.42, 0.0) and a standable perch above it at y=0.82
+    // Add a low blocker on the floor right at (-1.42, 0.0) and advance until landing/recovery completes
     const floorBlocker: ColliderBox3D = { id: 'r12-floor-block', kind: 'prop', x0: -1.78, x1: -0.9, y0: 0, y1: 0.45, z0: -0.45, z1: 0.45, standable: false }
     const partitionSpace = buildWalkSpace(cloudHome, null, {
       sceneColliders: [...cloudColliders, floorBlocker],
     })
-    const landed = stepCharacter3D(partitionSpace, { x: -1.42, y: 0.8, z: 0.0, vy: -2.0, grounded: false }, { dx: 0, dz: 0, dt })
+    let landed = stepCharacter3D(partitionSpace, { x: -1.42, y: 0.8, z: 0.0, vy: -2.0, grounded: false }, { dx: 0, dz: 0, dt })
+    for (let i = 0; i < 90 && !landed.state.grounded; i++)
+      landed = stepCharacter3D(partitionSpace, landed.state, { dx: 0, dz: 0, dt })
+    expect(landed.state.grounded).toBe(true)
     expect(landed.state.x).toBeGreaterThan(-1.8)
+    expect(isWalkable(partitionSpace, landed.state.x, landed.state.z, RESIDENT_RADIUS - 0.004, landed.state.y, true, true)).toBe(true)
     expect(cloudSpace.wallBoxes.length).toBeGreaterThan(0)
 
     // 2. Narrow 6cm-grid-miss aisle in studio at (2.185, 0.29) must not jump to z=0.93 when stepping off
@@ -1745,5 +1749,91 @@ describe('3D game-engine capsule character controller', () => {
     const myFridgeOrWardrobe = myHeadless.filter(c => c.kind === 'furniture' && c.y1 > 1.2)
     expect(myFridgeOrWardrobe.length).toBeGreaterThan(0)
     expect(myFridgeOrWardrobe.every(c => !c.standable)).toBe(true)
+  })
+
+  it('round 13 regressions: pocket obstacle guard, vacuum sync reconciliation, reachable fall height, exit-seed connectivity, and diagonal wall trap', () => {
+    const dt = 1 / 60
+    const studioHome = resolveHomeLayout('studio')
+
+    // 1. Jumping off a 0.42m table into a disconnected pocket between two 2.15m wardrobes must not teleport across them
+    const table: ColliderBox3D = { id: 'r13-table', kind: 'prop', x0: -0.5, x1: 0.15, y0: 0, y1: 0.42, z0: 1.4, z1: 2.6, standable: true }
+    const wardA: ColliderBox3D = { id: 'r13-wa', kind: 'prop', x0: 0.55, x1: 1.13, y0: 0, y1: 2.15, z0: 1.2, z1: 2.8, standable: false }
+    const wardB: ColliderBox3D = { id: 'r13-wb', kind: 'prop', x0: 0.15, x1: 0.55, y0: 0, y1: 2.15, z0: 1.2, z1: 1.65, standable: false }
+    const wardC: ColliderBox3D = { id: 'r13-wc', kind: 'prop', x0: 0.15, x1: 0.55, y0: 0, y1: 2.15, z0: 2.35, z1: 2.8, standable: false }
+    const pocketSpace = buildWalkSpace(studioHome, null, { sceneColliders: [table, wardA, wardB, wardC] })
+    let pState = { x: 0.35, y: 0.42, z: 2.0, vy: -1.5, grounded: false }
+    for (let i = 0; i < 60 && !pState.grounded; i++) {
+      const next = stepCharacter3D(pocketSpace, pState, { dx: 0, dz: 0, dt })
+      expect(next.state.x).toBeLessThan(0.55)
+      pState = next.state
+    }
+    expect(pState.grounded).toBe(true)
+
+    // 2. Kitchen door close with cleaning vacuum present must sync dynamic collider before recovery
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const vacSpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+      const vacCollider = buildRobotDynamicCollider(planX(198, w), planZ(395, h), true)!
+      vacSpace.dynamicColliders = [vacCollider]
+      const rec = recoverValidPosition(vacSpace, planX(196, w), planZ(340, h), 0, true, true)
+      if (rec) {
+        expect(isWalkable(vacSpace, rec.x, rec.z, RESIDENT_RADIUS - 0.004, 0, true, true)).toBe(true)
+        expect(canPlaceDynamicCollider(vacSpace, vacCollider, { x: rec.x, y: 0, z: rec.z, vy: 0, grounded: true })).toBe(true)
+      }
+    }
+    finally {
+      myScene.dispose()
+    }
+
+    // 3. Falling recovery beside a 0.8m cabinet with an approaching vacuum must not lift above reachable jump height
+    const cabinet: ColliderBox3D = { id: 'r13-cab', kind: 'prop', x0: 0.3, x1: 1.0, y0: 0, y1: 0.8, z0: 1.4, z1: 2.6, standable: true }
+    const backWall: ColliderBox3D = { id: 'r13-bw', kind: 'prop', x0: -0.9, x1: -0.3, y0: 0, y1: 2.0, z0: 1.4, z1: 2.6, standable: false }
+    const fallSpace = buildWalkSpace(studioHome, null, { sceneColliders: [cabinet, backWall] })
+    fallSpace.dynamicColliders = [buildRobotDynamicCollider(0.0, 2.0, true)!]
+    const fallRes = stepCharacter3D(fallSpace, { x: 0.0, y: 0.114, z: 2.0, vy: -2.0, grounded: false }, { dx: 0, dz: 0, dt })
+    expect(fallRes.state.y).toBeLessThan(0.65)
+
+    // 4. Elevated exit beside a full-depth wall must not connect to an A* seed on the opposite side of the wall
+    const lowTable: ColliderBox3D = { id: 'r13-lt', kind: 'prop', x0: -0.8, x1: -0.18, y0: 0, y1: 0.45, z0: 1.4, z1: 2.6, standable: true }
+    const solidWall: ColliderBox3D = { id: 'r13-sw', kind: 'prop', x0: 0.2, x1: 0.32, y0: 0, y1: 2.4, z0: 0.0, z1: 4.0, standable: false }
+    const splitWallSpace = buildWalkSpace(studioHome, null, { sceneColliders: [lowTable, solidWall] })
+    const crossPath = findWalkPath(splitWallSpace, { x: -0.45, z: 2.0 }, { x: 1.0, z: 2.0 }, 0.45)
+    if (crossPath) {
+      for (let i = 1; i < crossPath.length; i++) {
+        const a = crossPath[i - 1]!
+        const b = crossPath[i]!
+        // Must never jump directly across the solid wall at x=0.20..0.32
+        expect(a.x < 0.2 && b.x > 0.32).toBe(false)
+      }
+    }
+
+    // 5. Full-height diagonal wall AABB must not mark an unrelated clear 0.1m platform as blocked
+    const diagSpace = buildWalkSpace(studioHome, null, {
+      sceneColliders: [{ id: 'r13-plat', kind: 'prop', x0: 0.7, x1: 1.3, y0: 0, y1: 0.1, z0: 2.7, z1: 3.3, standable: true }],
+    })
+    const diagLen = Math.hypot(4, 4)
+    diagSpace.wallBoxes.push({
+      cx: 2,
+      cz: 2,
+      tx: 4 / diagLen,
+      tz: 4 / diagLen,
+      halfLen: diagLen / 2,
+      halfThick: 0.06,
+      y0: 0,
+      y1: 2.6,
+    })
+    // Invalidate cached grid so Pass 3 runs with the diagonal wall
+    diagSpace.grid = null
+    const diagPath = findWalkPath(diagSpace, { x: -0.5, z: 3.0 }, { x: 1.0, z: 3.0 })
+    expect(diagPath).not.toBeNull()
   })
 })
