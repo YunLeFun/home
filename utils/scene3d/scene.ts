@@ -14,6 +14,7 @@ import type { Activity, loadResident, standingSpot } from './resident'
 import { buildRobotDynamicCollider, DOOR_OPEN_THRESHOLD, extractSceneColliders, extractSingleFurnitureColliders } from './colliders'
 import {
   buildWalkSpace,
+  canPlaceDynamicCollider,
   computeSeatPose,
   findBestRoomSpawn,
   findNearestInteractable,
@@ -1368,6 +1369,7 @@ export class HomeScene3D {
     if (!this.template)
       return
     this.layoutDevices()
+    this.syncRobotToRoute(0)
     partitionLights(THREE, this.deviceRoot, this.template.id === 'my-home')
     this.updateRoute()
     this.walkSpace = null
@@ -1750,6 +1752,7 @@ export class HomeScene3D {
     this.poseFurniture(drag.id, null)
     this.showFootprint()
     this.layoutDevices()
+    this.syncRobotToRoute(0)
     this.invalidate()
   }
 
@@ -2553,7 +2556,7 @@ export class HomeScene3D {
     this.deviceRoot.add(line)
   }
 
-  private stepRobot(dt: number) {
+  private syncRobotToRoute(dt: number): boolean {
     const entry = this.devices.get('robot-vacuum')
     const template = this.template
     if (!entry || !template || !entry.holder.visible)
@@ -2568,7 +2571,8 @@ export class HomeScene3D {
     const route = this.robotRoute()
     if (route.length < 2)
       return false
-    const elapsed = this.options.reducedMotion ? 0 : (performance.now() - this.robot.at) / 30_000
+    const now = performance.now()
+    const elapsed = this.options.reducedMotion || dt <= 0 ? 0 : (now - this.robot.at) / 30_000
     const progress = (this.robot.progress + elapsed) % 1
     const current = getPointAlongRoute(route, progress)
     const next = getPointAlongRoute(route, (progress + 0.004) % 1)
@@ -2576,11 +2580,39 @@ export class HomeScene3D {
       return false
     const point = projectFloorPoint(template, current)
     const ahead = projectFloorPoint(template, next)
+    if (dt > 0 && this.walkActive && this.walkPosture === 'stand' && this.walkY <= 0.15 && this.walkSpace) {
+      const candidate = buildRobotDynamicCollider(point.x, point.z, true)
+      if (candidate && !canPlaceDynamicCollider(this.walkSpace, candidate, {
+        x: this.walkPos.x,
+        y: this.walkY,
+        z: this.walkPos.z,
+        vy: this.walkVy,
+        grounded: this.walkGrounded,
+      })) {
+        this.robot.at = now
+        return !this.options.reducedMotion
+      }
+    }
+    if (dt > 0) {
+      this.robot.progress = progress
+      this.robot.at = now
+    }
     entry.holder.position.set(point.x, 0, point.z)
     const heading = Math.atan2(ahead.x - point.x, ahead.z - point.z)
-    let delta = heading - entry.holder.rotation.y
-    delta = Math.atan2(Math.sin(delta), Math.cos(delta))
-    entry.holder.rotation.y += delta * (1 - Math.exp(-dt * 10))
+    if (dt > 0) {
+      let delta = heading - entry.holder.rotation.y
+      delta = Math.atan2(Math.sin(delta), Math.cos(delta))
+      entry.holder.rotation.y += delta * (1 - Math.exp(-dt * 10))
+    }
+    else {
+      entry.holder.rotation.y = heading
+    }
+    return true
+  }
+
+  private stepRobot(dt: number) {
+    if (!this.syncRobotToRoute(dt))
+      return false
     if (this.route) {
       const material = this.route.material as THREE.LineDashedMaterial
       material.opacity = 0.55 + Math.sin(performance.now() / 300) * 0.15
@@ -2641,6 +2673,7 @@ export class HomeScene3D {
     this.updateWallSightlines()
     this.updateWallVisibility(true)
     this.layoutDevices()
+    this.syncRobotToRoute(0)
     if (this.walkActive && this.roomView && this.home && roomId) {
       this.resetWalkExtras()
       const space = this.ensureWalkSpace()
@@ -2939,11 +2972,13 @@ export class HomeScene3D {
       busy = door.step(dt, this.options.reducedMotion) || busy
     if (this.walkSpace && this.baseColliderKey() !== this.lastBaseColliderKey) {
       this.walkSpace = null
-      busy = true
+      if (this.walkActive && this.walkPosture === 'stand')
+        busy = true
     }
-    else if (this.walkSpace && this.walkPosture === 'stand' && this.bedColliderKey() !== this.lastBedColliderKey) {
+    else if (this.walkSpace && this.lastBedColliderKey !== '' && this.bedColliderKey() !== this.lastBedColliderKey) {
       this.lastBedColliderKey = ''
-      busy = true
+      if (this.walkActive && this.walkPosture === 'stand')
+        busy = true
     }
     if (Math.abs(this.smartBedFraction - this.smartBedTarget) > 0.002) {
       this.smartBedFraction = this.options.reducedMotion

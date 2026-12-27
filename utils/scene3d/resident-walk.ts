@@ -679,15 +679,23 @@ function segmentIntersectsSolidDisk(
   radius: number,
 ): boolean {
   const rSq = radius * radius
-  if ((ax - cx) ** 2 + (az - cz) ** 2 <= rSq)
-    return false
+  const dax = ax - cx
+  const daz = az - cz
+  const distASq = dax * dax + daz * daz
   const dx = bx - ax
   const dz = bz - az
   const lenSq = dx * dx + dz * dz
   const t = lenSq > 1e-12 ? clamp(((cx - ax) * dx + (cz - az) * dz) / lenSq, 0, 1) : 0
   const px = ax + t * dx
   const pz = az + t * dz
-  return (px - cx) ** 2 + (pz - cz) ** 2 <= rSq
+  const closestDistSq = (px - cx) ** 2 + (pz - cz) ** 2
+  if (distASq <= rSq) {
+    if (distASq <= 0.05 * 0.05)
+      return false
+    const dot = dx * (cx - ax) + dz * (cz - az)
+    return dot > 0 && closestDistSq < distASq - 1e-4 && t > 1e-3 && t < 1
+  }
+  return closestDistSq <= rSq
 }
 
 function canTransitionWithoutWallCrossing(
@@ -862,6 +870,19 @@ export function recoverValidPosition(
   return nearestReachableWalkable(space, { x, z }, 0.9, y, grounded, includeDynamic)
 }
 
+export function canPlaceDynamicCollider(
+  space: WalkSpace,
+  collider: ColliderBox3D,
+  state: CharacterState3D,
+  maxNudge = 0.32,
+): boolean {
+  const testSpace: WalkSpace = { ...space, dynamicColliders: [collider] }
+  if (isWalkable(testSpace, state.x, state.z, RESIDENT_RADIUS - WALKABLE_EPSILON, state.y, true, state.grounded))
+    return true
+  const nudged = recoverValidPosition(testSpace, state.x, state.z, state.y, state.grounded, true)
+  return nudged !== null && Math.hypot(nudged.x - state.x, nudged.z - state.z) <= maxNudge
+}
+
 function canDescendSafelyAt(
   space: WalkSpace,
   x: number,
@@ -978,7 +999,12 @@ export function stepCharacter3D(
   if (grounded) {
     const groundSupport = findSupportHeight(space, x, z, y, STEP_HEIGHT, includeDynamic)
     if (y > groundSupport + 0.005) {
-      if (state.grounded && y > 0.02 && !canDescendSafelyAt(space, x, z, groundSupport, includeDynamic)) {
+      if (y - groundSupport <= STEP_HEIGHT
+        && isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, groundSupport, includeDynamic, true)) {
+        y = groundSupport
+        vy = 0
+      }
+      else if (state.grounded && y > 0.02 && !canDescendSafelyAt(space, x, z, groundSupport, includeDynamic)) {
         const slides: WalkPoint[] = [
           { x, z: state.z },
           { x: state.x, z },
@@ -1246,8 +1272,12 @@ function collectElevatedExits(
     const dz = Math.sin(a)
     let sim: CharacterState3D = { x: from.x, y: startY, z: from.z, vy: 0, grounded: true }
     let travelled = 0
+    let maxNetDist = 0
+    let stalledSteps = 0
+    const visited = new Set<string>()
     const groundedTrail: WalkPoint[] = [{ x: from.x, z: from.z }]
     for (let step = 0; step < maxSteps; step++) {
+      const prevSimY = sim.y
       const res = stepCharacter3D(localSpace, sim, {
         dx: dx * stepDist,
         dz: dz * stepDist,
@@ -1256,6 +1286,24 @@ function collectElevatedExits(
       })
       sim = res.state
       travelled += res.moved
+      if (sim.y > prevSimY + 0.02 && !res.landed)
+        break
+      const netDist = Math.hypot(sim.x - from.x, sim.z - from.z)
+      if (netDist > maxNetDist + 0.015) {
+        maxNetDist = netDist
+        stalledSteps = 0
+      }
+      else if (sim.grounded) {
+        stalledSteps++
+      }
+      if (sim.grounded) {
+        const key = `${Math.round(sim.x * 25)},${Math.round(sim.z * 25)},${Math.round(sim.y * 25)}`
+        if (visited.has(key) && step > 2)
+          break
+        visited.add(key)
+      }
+      if (stalledSteps >= 4)
+        break
       if (sim.grounded && sim.y > 0.02) {
         const prev = groundedTrail[groundedTrail.length - 1]!
         if (Math.hypot(sim.x - prev.x, sim.z - prev.z) > 0.04)
