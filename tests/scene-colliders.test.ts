@@ -1953,4 +1953,69 @@ describe('3D game-engine capsule character controller', () => {
     const floatPath = findWalkPath(floatSpace, { x: -0.9, z: 2.0 }, { x: 0.9, z: 2.0 })
     expect(floatPath).not.toBeNull()
   })
+
+  it('round 16 regressions: diagonal bed jump pocket guard, sprint-jump over parked vacuum, and step-headroom endpoint check', () => {
+    const dt = 1 / 60
+
+    // 1 & 2. Real my-home meshes: diagonal SE jump off master bed never traps at (885, 531),
+    // and sprint-jumping east from (405, 347) clears the 0.11m parked vacuum.
+    const myScene = buildMockSceneForTemplate('my-home')
+    try {
+      const w = myScene.home.template.width
+      const h = myScene.home.template.height
+      const colliders = extractSceneColliders({
+        home: myScene.home,
+        furnitureRoot: myScene.furnitureRoot,
+        furnitureObjects: myScene.furnitureObjects,
+        devices: myScene.devices,
+        doors: myScene.doors,
+      })
+      const mySpace = buildWalkSpace(myScene.home, null, { sceneColliders: colliders, placements: myScene.placements })
+
+      const startX = planX(830, w)
+      const startZ = planZ(480, h)
+      const bedY = findSupportHeight(mySpace, startX, startZ, 0.8, 0.05)
+      let diag = { x: startX, y: bedY, z: startZ, vy: 0, grounded: true }
+      const diagSpeed = WALK_SPEED / Math.SQRT2
+      for (let i = 0; i < 120; i++) {
+        diag = stepCharacter3D(mySpace, diag, {
+          dx: i < 32 ? diagSpeed * dt : 0,
+          dz: i < 32 ? diagSpeed * dt : 0,
+          dt,
+          jump: i === 0,
+        }).state
+        if (i > 32 && diag.grounded)
+          break
+      }
+      expect(diag.grounded).toBe(true)
+      const diagAisle = findWalkPath(mySpace, { x: diag.x, z: diag.z }, { x: planX(760, w), z: planZ(400, h) }, diag.y)
+      expect(diag.y > 0.1 || diagAisle !== null).toBe(true)
+
+      const vx = planX(405, w)
+      const vz = planZ(347, h)
+      let jumper = { x: vx, y: 0, z: vz, vy: 0, grounded: true }
+      for (let i = 0; i < 60; i++) {
+        jumper = stepCharacter3D(mySpace, jumper, {
+          dx: JOG_SPEED * dt,
+          dz: 0,
+          dt,
+          jump: i === 0,
+        }).state
+        if (i > 5 && jumper.grounded)
+          break
+      }
+      expect(jumper.x - vx).toBeGreaterThan(0.75)
+    }
+    finally {
+      myScene.dispose()
+    }
+
+    // 3. Endpoint cell selection rejects crossing a step-headroom overhang trap
+    const studioHome = resolveHomeLayout('studio')
+    const step: ColliderBox3D = { id: 'r16-step', kind: 'prop', x0: -0.5, x1: 0.5, y0: 0, y1: 0.1, z0: 0.0, z1: 4.0, standable: true }
+    const overhang: ColliderBox3D = { id: 'r16-over', kind: 'prop', x0: 0.69, x1: 1.5, y0: 1.1, y1: 1.3, z0: 0.0, z1: 4.0, standable: false }
+    const cab: ColliderBox3D = { id: 'r16-cab', kind: 'prop', x0: 0.84, x1: 1.5, y0: 0, y1: 2.0, z0: 0.0, z1: 4.0, standable: false }
+    const headSpace = buildWalkSpace(studioHome, null, { sceneColliders: [step, overhang, cab] })
+    expect(findWalkPath(headSpace, { x: -1.0, z: 2.0 }, { x: 0.64, z: 2.0 })).toBeNull()
+  })
 })

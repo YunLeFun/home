@@ -11,10 +11,11 @@ import type { FurnitureSpec, PlanShell, PlanWall, Scene3DTemplate } from '~/cons
 import type { DeviceKind, DevicePlacement, HomePoint, HomeSurface, HomeSurfaceKind, HomeTemplate, SurfaceTarget } from '~/types'
 import type { WallMode, WallPanel, WallVisibility } from './apartment-walls'
 import type { Activity, loadResident, standingSpot } from './resident'
-import { buildRobotDynamicCollider, DOOR_OPEN_THRESHOLD, extractSceneColliders, extractSingleFurnitureColliders } from './colliders'
+import { buildDoorColliders, buildRobotDynamicCollider, DOOR_OPEN_THRESHOLD, extractSceneColliders, extractSingleFurnitureColliders } from './colliders'
 import {
   buildWalkSpace,
   canPlaceDynamicCollider,
+  canTransitionWithoutWallCrossing,
   computeSeatPose,
   findBestRoomSpawn,
   findNearestInteractable,
@@ -1843,7 +1844,7 @@ export class HomeScene3D {
     }
     const room = roomAt(this.home.template, { x: this.walkPos.x, y: 0, z: this.walkPos.z }) ?? this.currentResidentRoom()
     const fallback = findBestRoomSpawn(space, this.walkPos, room)
-    if (fallback) {
+    if (fallback && canTransitionWithoutWallCrossing(space, this.walkPos.x, this.walkPos.z, fallback.x, fallback.z, 0, false, true)) {
       this.walkPos = fallback
       this.walkY = 0
       this.walkVy = 0
@@ -3201,7 +3202,33 @@ export class HomeScene3D {
   }
 
   toggleDoor(id: string) {
-    this.doors.get(id)?.toggle()
+    const handle = this.doors.get(id)
+    if (!handle)
+      return
+    if ((handle.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD && this.walkActive && this.walkPosture === 'stand' && this.home) {
+      const space = this.ensureWalkSpace()
+      if (space) {
+        this.syncDynamicColliders(space)
+        const openWithoutThisDoor = new Set<string>()
+        for (const [doorId, door] of this.doors) {
+          if (doorId !== id && (door.getOpenFraction?.() ?? 0) >= DOOR_OPEN_THRESHOLD)
+            openWithoutThisDoor.add(doorId)
+        }
+        const closedSpace: WalkSpace = {
+          ...space,
+          grid: null,
+          colliders: space.colliders
+            .filter(c => c.kind !== 'door')
+            .concat(buildDoorColliders(this.home, undefined, space.restrictRoomId, openWithoutThisDoor)),
+          dynamicColliders: space.dynamicColliders,
+        }
+        if (!isWalkable(closedSpace, this.walkPos.x, this.walkPos.z, RESIDENT_RADIUS - 0.004, this.walkY, true, this.walkGrounded)
+          && recoverValidPosition(closedSpace, this.walkPos.x, this.walkPos.z, this.walkY, this.walkGrounded, true) === null) {
+          return
+        }
+      }
+    }
+    handle.toggle()
     this.invalidate()
   }
 

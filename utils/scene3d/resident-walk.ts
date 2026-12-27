@@ -706,7 +706,7 @@ function segmentIntersectsSolidDisk(
   return closestDistSq <= rSq
 }
 
-function canTransitionWithoutWallCrossing(
+export function canTransitionWithoutWallCrossing(
   space: WalkSpace,
   ax: number,
   az: number,
@@ -974,6 +974,11 @@ function isEscapableFloorPoint(space: WalkSpace, x: number, z: number): boolean 
   return false
 }
 
+function isTrappedFloorPocket(space: WalkSpace, x: number, z: number, includeDynamic: boolean): boolean {
+  return isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, 0, includeDynamic, true)
+    && !isEscapableFloorPoint(space, x, z)
+}
+
 export function recoverValidPosition(
   space: WalkSpace,
   x: number,
@@ -1157,9 +1162,9 @@ export function stepCharacter3D(
   // Prevent airborne horizontal motion from carrying the resident off a safe area into an inescapable floor pocket.
   if (!grounded && (x !== state.x || z !== state.z)) {
     const nextSupport = findSupportHeight(space, x, z, y, 0.02, includeDynamic)
-    if (nextSupport <= 0.02 && !isEscapableFloorPoint(space, x, z)) {
+    if (nextSupport <= 0.02 && isTrappedFloorPocket(space, x, z, includeDynamic)) {
       const startSupport = findSupportHeight(space, state.x, state.z, state.y, 0.02, includeDynamic)
-      if (startSupport > 0.02 || isEscapableFloorPoint(space, state.x, state.z)) {
+      if (startSupport > 0.02 || !isTrappedFloorPocket(space, state.x, state.z, includeDynamic)) {
         const slides: WalkPoint[] = [
           { x, z: state.z },
           { x: state.x, z },
@@ -1169,7 +1174,7 @@ export function stepCharacter3D(
           if (!isWalkable(space, cand.x, cand.z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, false))
             continue
           const cSup = findSupportHeight(space, cand.x, cand.z, y, 0.02, includeDynamic)
-          if (cSup > 0.02 || isEscapableFloorPoint(space, cand.x, cand.z)) {
+          if (cSup > 0.02 || !isTrappedFloorPocket(space, cand.x, cand.z, includeDynamic)) {
             x = cand.x
             z = cand.z
             moved = Math.hypot(x - state.x, z - state.z)
@@ -1296,7 +1301,11 @@ export function stepCharacter3D(
   // If dropping off a raised surface moved XiaoYun into a wider collider below, recover to a valid spot.
   if (y < prevY - 1e-4 && !isWalkable(space, x, z, RESIDENT_RADIUS - WALKABLE_EPSILON, y, includeDynamic, grounded)) {
     const safe = recoverValidPosition(space, x, z, y, grounded, includeDynamic)
-    if (safe) {
+    const safeSupport = safe ? findSupportHeight(space, safe.x, safe.z, y, 0.02, includeDynamic) : 0
+    const safeTrapped = Boolean(safe)
+      && safeSupport <= 0.02
+      && isTrappedFloorPocket(space, safe!.x, safe!.z, includeDynamic)
+    if (safe && !safeTrapped) {
       x = safe.x
       z = safe.z
     }
@@ -1936,6 +1945,7 @@ function nearestWalkableCell(
   includeDynamic: boolean,
   requireClearTransition = false,
 ): { c: number, r: number } | null {
+  const traps = requireClearTransition ? computeStepHeadroomTraps(space, includeDynamic) : null
   const isCellOk = (c: number, r: number) => {
     if (!grid.walkable[r * grid.cols + c] || (includeDynamic && isCellBlockedByDynamic(space, grid, c, r)))
       return false
@@ -1943,8 +1953,11 @@ function nearestWalkableCell(
       return true
     const x = grid.x0 + c * grid.cellSize
     const z = grid.z0 + r * grid.cellSize
-    return Math.hypot(x - p.x, z - p.z) <= 1e-4
-      || canTransitionWithoutWallCrossing(space, p.x, p.z, x, z, 0, true, includeDynamic)
+    if (Math.hypot(x - p.x, z - p.z) <= 1e-4)
+      return true
+    if (traps && traps.some(trap => segmentIntersectsAABB(p.x, p.z, x, z, trap)))
+      return false
+    return canTransitionWithoutWallCrossing(space, p.x, p.z, x, z, 0, true, includeDynamic)
   }
   const base = cellFor(grid, p)
   if (isCellOk(base.c, base.r))
