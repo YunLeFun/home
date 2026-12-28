@@ -42,7 +42,7 @@
     "@vueuse/nuxt": "^15.1.0",
     "@yunlefun-home/air-conditioner": "^0.5.0",
     "@yunlefun-home/air-conditioner-core": "^0.5.0",
-    "@yunlefun/auth": "0.6.0",
+    "@yunlefun/auth": "0.7.1",
     "@yunlefun/ui": "^0.3.0",
     "home-assistant-js-websocket": "^9.11.0",
     "nuxt": "^4.7.1",
