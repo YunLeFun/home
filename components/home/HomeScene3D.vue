@@ -365,11 +365,14 @@ async function api(op: string, data = {}) {
     method: 'POST',
     headers: { ...ownerHeaders(), 'Content-Type': 'application/json', 'X-Home-Preview': 'control' },
     body: JSON.stringify({ session: controlSession.value, ...data }),
-    signal: AbortSignal.timeout(12500),
+    signal: AbortSignal.timeout(op === 'send' ? 25000 : 12500),
     keepalive: op === 'release',
   })
   if (res.status === 403) void refreshAccount()
-  if (!res.ok) throw Error(String(res.status))
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null)
+    throw Object.assign(Error(String(res.status)), { payload })
+  }
   return res.json()
 }
 function releaseHA() {
@@ -426,14 +429,22 @@ async function authorizeHA() {
 async function sendHA(label: string) {
   const key = selectedHA.value
   if (!live.value || !actions.value.includes(label) || sending.value) return
-  if (!window.confirm('将操作真实设备「' + names[key] + '」：' + label + '。确认执行？')) return
+  const isSoakDry = key === 'washer' && label === '浸泡 + 烘干'
+  const prompt = isSoakDry
+    ? '将操作真实设备「阳台洗烘机」：一键开启浸泡 + 烘干（智能洗 · 浸泡 20 分钟 · 智能烘干/储藏；若已关机将先自动开机并开始洗涤）。确认执行？'
+    : '将操作真实设备「' + names[key] + '」：' + label + '。确认执行？'
+  if (!window.confirm(prompt)) return
   sending.value = true
-  notice.value = '发送中…'
+  notice.value = isSoakDry ? '正在依次设置浸泡 + 烘干并启动…' : '发送中…'
   try {
     await api('send', { key, label })
     notice.value = 'HA 已接收，请查看设备上报状态'
   } catch (e) {
-    notice.value = e instanceof Error && e.message === '409' ? '状态已变化，本次未执行' : '未确认执行结果，请先核对设备状态'
+    const payload = e && typeof e === 'object' && 'payload' in e ? (e as { payload?: { completedSteps?: number } }).payload : undefined
+    if (e instanceof Error && e.message === '409') notice.value = '状态已变化，本次未执行'
+    else if (payload && typeof payload.completedSteps === 'number' && payload.completedSteps > 0)
+      notice.value = '部分设置未确认完成，已停止后续启动，请先核对洗衣机状态'
+    else notice.value = '未确认执行结果，请先核对设备状态'
   } finally {
     sending.value = false
     rerun()
@@ -1454,7 +1465,7 @@ watch(
         <p>蓝氧洗烘 10 kg · mibx5.washer.f56</p>
         <p class="offline">{{ live ? textFor('washer') : '模拟模式' }}</p>
         <p>
-          已登记工作状态、剩余时间、洗涤结束提醒，以及开始、暂停和停止洗涤。真机操作需在本机授权。<button
+          已登记工作状态、剩余时间、洗涤结束提醒，以及一键浸泡 + 烘干、开始、暂停和停止洗涤。真机操作需在本机授权。<button
             v-if="live"
             type="button"
             class="ha-action"

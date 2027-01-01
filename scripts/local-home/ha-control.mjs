@@ -8,6 +8,28 @@ const ha = 'http://127.0.0.1:8123'
 const nonce = () => randomBytes(32).toString('hex')
 const sessions = new Map()
 const washer = 'mibx5.washer.f56'
+export const WASHER_SOAK_DRY_LABEL = '浸泡 + 烘干'
+export const WASHER_SOAK_DRY_PRESET = {
+  mode: '智能洗',
+  soakTime: 20,
+  dryingLevel: '智能烘干',
+  dryingDegree: 'Store',
+  powerOnDelayMs: 1500,
+  stepDelayMs: 400,
+}
+const AUX_KEYS = new Set([
+  'remaining',
+  'remote',
+  'startWash',
+  'pauseWash',
+  'stopWash',
+  'washerPower',
+  'washerMode',
+  'washerSoak',
+  'washerDryLevel',
+  'washerDryDegree',
+  'washerDoor',
+])
 const models = {
   'night-light': ['yeelink.light.lamp1', 'light', '灯'],
   washer: [washer, 'sensor', '洗衣机上桶 工作状态'],
@@ -16,6 +38,12 @@ const models = {
   startWash: [washer, 'button', '洗衣机上桶 开始洗涤'],
   pauseWash: [washer, 'button', '洗衣机上桶 暂停'],
   stopWash: [washer, 'button', '洗衣机上桶 停止洗涤'],
+  washerPower: [washer, 'switch', '洗衣机上桶 开关'],
+  washerMode: [washer, 'select', '洗衣机上桶 模式'],
+  washerSoak: [washer, 'number', '洗衣机上桶 浸泡时长'],
+  washerDryLevel: [washer, 'select', '洗衣机上桶 烘干级别'],
+  washerDryDegree: [washer, 'select', '洗衣机上桶 烘干程度'],
+  washerDoor: [washer, 'sensor', '洗衣机上桶 门状态'],
   curtain: ['xiaomi.curtain.003', 'cover', '窗帘'],
   left: ['xiaomi.curtain.003', 'cover', '左窗帘'],
   right: ['xiaomi.curtain.003', 'cover', '右窗帘'],
@@ -61,12 +89,73 @@ export function plan(key, states, ids) {
   }
   if (key === 'washer') {
     if (states.remote?.state !== 'on') return ops
+    const busy = /工作中|洗涤中|运行中|暂停中|预约中/.test(row.state)
+    const doorOpen = states.washerDoor?.state === '舱门已开'
+    const requiredKeys = ['washerMode', 'washerSoak', 'washerDryLevel', 'washerDryDegree', 'startWash']
+    const needsPowerOn = row.state === '已关机' || states.washerPower?.state === 'off'
+    const presetEntitiesReady =
+      requiredKeys.every((k) => ids[k] && states[k] && states[k].state !== 'unavailable') &&
+      (!needsPowerOn || (ids.washerPower && states.washerPower && states.washerPower.state !== 'unavailable'))
+    const modeOptions = states.washerMode?.attributes?.options
+    const soakMin = states.washerSoak?.attributes?.min
+    const soakMax = states.washerSoak?.attributes?.max
+    const dryLevelOptions = states.washerDryLevel?.attributes?.options
+    const dryDegreeOptions = states.washerDryDegree?.attributes?.options
+    const presetSupported =
+      (!Array.isArray(modeOptions) || modeOptions.includes(WASHER_SOAK_DRY_PRESET.mode)) &&
+      (!Number.isFinite(soakMin) || WASHER_SOAK_DRY_PRESET.soakTime >= soakMin) &&
+      (!Number.isFinite(soakMax) || WASHER_SOAK_DRY_PRESET.soakTime <= soakMax) &&
+      (!Array.isArray(dryLevelOptions) || dryLevelOptions.includes(WASHER_SOAK_DRY_PRESET.dryingLevel)) &&
+      (!Array.isArray(dryDegreeOptions) || dryDegreeOptions.includes(WASHER_SOAK_DRY_PRESET.dryingDegree))
+    if (!busy && !doorOpen && presetEntitiesReady && presetSupported) {
+      const steps = []
+      if (needsPowerOn) {
+        steps.push({
+          domain: ids.washerPower.split('.')[0],
+          service: 'turn_on',
+          data: { entity_id: ids.washerPower },
+          delayMs: WASHER_SOAK_DRY_PRESET.powerOnDelayMs,
+        })
+      }
+      steps.push(
+        {
+          domain: ids.washerMode.split('.')[0],
+          service: 'select_option',
+          data: { entity_id: ids.washerMode, option: WASHER_SOAK_DRY_PRESET.mode },
+          delayMs: WASHER_SOAK_DRY_PRESET.stepDelayMs,
+        },
+        {
+          domain: ids.washerSoak.split('.')[0],
+          service: 'set_value',
+          data: { entity_id: ids.washerSoak, value: WASHER_SOAK_DRY_PRESET.soakTime },
+          delayMs: WASHER_SOAK_DRY_PRESET.stepDelayMs,
+        },
+        {
+          domain: ids.washerDryLevel.split('.')[0],
+          service: 'select_option',
+          data: { entity_id: ids.washerDryLevel, option: WASHER_SOAK_DRY_PRESET.dryingLevel },
+          delayMs: WASHER_SOAK_DRY_PRESET.stepDelayMs,
+        },
+        {
+          domain: ids.washerDryDegree.split('.')[0],
+          service: 'select_option',
+          data: { entity_id: ids.washerDryDegree, option: WASHER_SOAK_DRY_PRESET.dryingDegree },
+          delayMs: WASHER_SOAK_DRY_PRESET.stepDelayMs,
+        },
+        {
+          domain: ids.startWash.split('.')[0],
+          service: 'press',
+          data: { entity_id: ids.startWash },
+        },
+      )
+      ops.push({ label: WASHER_SOAK_DRY_LABEL, steps })
+    }
     for (const [name, target] of [
       ['开始洗涤', 'startWash'],
       ['暂停洗涤', 'pauseWash'],
       ['停止洗涤', 'stopWash'],
     ]) {
-      if (!states[target] || states[target].state === 'unavailable') continue
+      if (!ids[target] || !states[target] || states[target].state === 'unavailable') continue
       if (target === 'startWash' && /工作中|洗涤中|运行中/.test(row.state)) continue
       add(name, 'press', {}, target)
     }
@@ -131,8 +220,35 @@ export function plan(key, states, ids) {
   }
   return ops
 }
-async function request(path, options = {}) {
-  const r = await fetch(ha + path, { ...options, redirect: 'error', signal: AbortSignal.timeout(5000) })
+export async function executeOp(
+  op,
+  callService,
+  { wait = (ms) => new Promise((r) => setTimeout(r, ms)), isAlive = () => true } = {},
+) {
+  const steps = Array.isArray(op.steps) ? op.steps : [{ domain: op.domain, service: op.service, data: op.data }]
+  let completedSteps = 0
+  for (let i = 0; i < steps.length; i++) {
+    if (!isAlive()) throw Error('expired')
+    const step = steps[i]
+    try {
+      await callService(step)
+    } catch (e) {
+      if (e instanceof Error && e.message === 'expired') throw e
+      const err = e instanceof Error ? e : Error(String(e))
+      err.completedSteps = completedSteps
+      err.totalSteps = steps.length
+      throw err
+    }
+    completedSteps++
+    if (i < steps.length - 1 && step.delayMs > 0) {
+      await wait(step.delayMs)
+      if (!isAlive()) throw Error('expired')
+    }
+  }
+  return { completedSteps, totalSteps: steps.length }
+}
+async function request(path, options = {}, timeoutMs = 5000) {
+  const r = await fetch(ha + path, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
   if (!r.ok) throw Error(r.status === 401 ? 'expired' : 'rejected')
   return r.json()
 }
@@ -162,7 +278,7 @@ async function current(s) {
       max: Math.min(a.max_temp ?? 30, 30),
       unit: a.unit_of_measurement,
     }
-    if (!['remaining', 'remote', 'startWash', 'pauseWash', 'stopWash'].includes(key)) commands[key] = plan(key, states, ids)
+    if (!AUX_KEYS.has(key)) commands[key] = plan(key, states, ids)
   }
   return { items, commands, ids }
 }
@@ -341,18 +457,37 @@ export async function handleControl(req, res, addr, access) {
   if (operation !== 'send' || !Object.hasOwn(models, key) || typeof label !== 'string' || !s.ids) return json(400)
   if (s.busy || Date.now() - s.last < 1600) return json(429)
   s.busy = true
+  let started = false
   try {
     const { commands, ids } = await current(s)
     const op = commands[key]?.find((o) => o.label === label)
     if (!op || JSON.stringify(ids) !== JSON.stringify(s.ids) || sessions.get(session) !== s) return json(409)
+    started = true
     s.last = Date.now()
-    await request('/api/services/' + op.domain + '/' + op.service, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + s.access, 'Content-Type': 'application/json' },
-      body: JSON.stringify(op.data),
-    })
+    await executeOp(
+      op,
+      (step) =>
+        request(
+          '/api/services/' + step.domain + '/' + step.service,
+          {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + s.access, 'Content-Type': 'application/json' },
+            body: JSON.stringify(step.data),
+          },
+          6000,
+        ),
+      { isAlive: () => sessions.get(session) === s },
+    )
     json(200, { accepted: true })
+  } catch (e) {
+    if (e?.message === 'expired') return json(401)
+    json(502, {
+      error: 'step_failed',
+      completedSteps: e?.completedSteps ?? 0,
+      totalSteps: e?.totalSteps ?? 1,
+    })
   } finally {
+    if (started) s.last = Date.now()
     s.busy = false
   }
 }

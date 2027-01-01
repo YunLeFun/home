@@ -21,9 +21,22 @@ const panel = computed(() => (definition.value ? resolveDevicePluginComponent(id
 const row = computed(() => props.report?.items?.[props.target] ?? {})
 const actions = computed(() => props.report?.actions?.[props.target] ?? [])
 const available = computed(() => row.value.state && !['unknown', 'unbound', 'unavailable'].includes(row.value.state))
+const WASHER_SOAK_DRY_LABEL = '浸泡 + 烘干'
+const DRYING_DEGREE_LABELS = {
+  Store: '储藏',
+  'Wear Immediately': '即穿',
+  Ironing: '熨烫',
+  Close: '关闭',
+}
+function knownState(entry) {
+  return !!entry?.state && !['unknown', 'unbound', 'unavailable'].includes(entry.state)
+}
 const running = computed(
   () =>
-    !!available.value && !['off', 'standby', 'docked', 'closed', 'idle', 'paused', '已关机', '待机'].includes(row.value.state),
+    !!available.value &&
+    !['off', 'standby', 'docked', 'closed', 'idle', 'paused', '已关机', '待机', '待机中', '暂停中', '洗涤完成'].includes(
+      row.value.state,
+    ),
 )
 const tone = computed(() =>
   !running.value ? 'idle' : row.value.state === 'heat' ? 'heat' : id.value === 'air-conditioner' ? 'cool' : 'active',
@@ -86,6 +99,37 @@ const device = {
 }
 provide('home-ha-quick', device)
 const others = computed(() => (id.value === 'washer' ? ['开始洗涤', '暂停洗涤', '停止洗涤'] : ['打开', '停止', '合上']))
+const washerMeta = computed(() => {
+  if (id.value !== 'washer') return ''
+  const items = props.report?.items ?? {}
+  const parts = []
+  if (knownState(items.washerMode)) parts.push(items.washerMode.state)
+  if (knownState(items.washerSoak)) {
+    const soak = Number(items.washerSoak.state)
+    if (Number.isFinite(soak)) parts.push(soak > 0 ? `浸泡 ${soak} 分钟` : '不浸泡')
+  }
+  if (knownState(items.washerDryLevel)) {
+    const level = items.washerDryLevel.state
+    if (level === '不烘干') {
+      parts.push('不烘干')
+    } else if (knownState(items.washerDryDegree) && items.washerDryDegree.state !== 'Close') {
+      const degree = items.washerDryDegree.state
+      parts.push(`${level}（${DRYING_DEGREE_LABELS[degree] || degree}）`)
+    } else {
+      parts.push(level)
+    }
+  }
+  return parts.join(' · ')
+})
+const washerHint = computed(() => {
+  if (id.value !== 'washer') return null
+  if (!props.authorized) return '授权后可一键开启浸泡 + 烘干或控制洗涤'
+  const items = props.report?.items ?? {}
+  if (items.remote?.state !== 'on' && !actions.value.length) return '请先确认机身允许远程控制。'
+  if (items.washerDoor?.state === '舱门已开') return '舱门未关好，请先关门后再一键启动。'
+  if (/工作中|洗涤中|运行中|暂停中|预约中/.test(row.value.state)) return '当前洗涤尚未结束，停止后可再次一键开启浸泡 + 烘干。'
+  return null
+})
 </script>
 <template>
   <aside class="quick-control ui-card ha-remote" :data-tone="tone" :aria-label="name + '快捷控制'">
@@ -188,13 +232,27 @@ const others = computed(() => (id.value === 'washer' ? ['开始洗涤', '暂停�
         <div class="ha-symbol">
           <strong>{{ id === 'washer' ? row.state : summary }}</strong>
           <small>{{ id === 'washer' ? '米家洗衣机 Pro · 蓝氧洗烘 10 kg' : '米家智能窗帘 3 Pro' }}</small>
+          <small v-if="id === 'washer' && washerMeta" class="ha-washer-meta">{{ washerMeta }}</small>
         </div>
+        <button
+          v-if="id === 'washer'"
+          type="button"
+          class="ui-wide ha-preset"
+          :disabled="!allows(WASHER_SOAK_DRY_LABEL)"
+          @click="dispatch(WASHER_SOAK_DRY_LABEL)"
+        >
+          <span class="ha-preset__title">
+            <span class="i-carbon-rain-drop" aria-hidden="true" />
+            <span>一键浸泡 + 烘干</span>
+          </span>
+          <small class="ha-preset__sub">智能洗 · 浸泡 20 分钟 · 智能烘干（储藏）</small>
+        </button>
         <div class="ha-pad">
-          <button v-for="cmd in others" :key="cmd" class="ui-wide" :disabled="!allows(cmd)" @click="dispatch(cmd)">
+          <button v-for="cmd in others" :key="cmd" type="button" class="ui-wide" :disabled="!allows(cmd)" @click="dispatch(cmd)">
             {{ cmd }}
           </button>
         </div>
-        <small v-if="id === 'washer' && authorized && !actions.length">请先确认机身允许远程控制。</small>
+        <small v-if="id === 'washer' && washerHint" class="ha-washer-hint">{{ washerHint }}</small>
       </template>
     </section>
     <small v-else>{{ live ? '设备状态不可用，已暂停操作。' : '打开下方 HA 同步，查看这台设备的实时状态。' }}</small>
@@ -397,6 +455,40 @@ const others = computed(() => (id.value === 'washer' ? ['开始洗涤', '暂停�
   padding: 9px 4px;
   flex: 1;
   font-size: 13px;
+}
+.ha-preset {
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 11px 12px;
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+.ha-preset:hover:not(:disabled) {
+  background: var(--brand-primary);
+  color: var(--ylf-c-text-on-accent);
+}
+.ha-preset__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.ha-preset__sub {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.ha-washer-meta {
+  font-size: 11px;
+  color: var(--brand-muted);
+  text-align: center;
+}
+.ha-washer-hint {
+  font-size: 12px;
+  color: var(--brand-muted);
 }
 .ha-remote .quick-control__thumb {
   color: var(--brand-primary);
