@@ -77,6 +77,10 @@ async function check(browser, mode) {
       assert.equal(await page.locator('.mobile-dock').count(), 0)
       if (mode === 'semantic') {
         await page.locator('.has-native-header.has-native-segments.has-native-tools').waitFor()
+        // The resident's model loads independently. Its completion adds the walk action even
+        // if the viewport has not moved, so start counting layout traffic after that update.
+        await page.waitForFunction(() => window.homeProbe.installed?.bars
+          ?.find(bar => bar.kind === 'tools')?.items.some(item => item.id === 'resident' && !item.disabled))
         const writes = await page.evaluate(() => window.homeProbe.writes)
         const bars = writes.at(-1).bars
         assert.deepEqual(Object.fromEntries(bars.map(bar => [bar.kind, bar.placement])), { header: 'top', segments: 'top', tools: 'bottom' })
