@@ -1,7 +1,9 @@
+import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pwa } from './config/pwa'
 import { appDescription, appName, appTagline } from './constants/index'
 
+const hostOnlyFiles = new Set<string>()
 const siteOrigin = (process.env.NUXT_PUBLIC_SITE_ORIGIN || 'https://home.yunle.fun').replace(/\/+$/, '')
 const authOrigin = (process.env.NUXT_PUBLIC_AUTH_ORIGIN || 'https://auth.yunle.fun').replace(/\/+$/, '')
 // Pages override the title and description with useShareMeta; the card is shared.
@@ -46,6 +48,30 @@ export default defineNuxtConfig({
         find: /^\.?\/?assets\/fonts\/digital-7-mono\.ttf$/,
         replacement: fileURLToPath(new URL('./assets/fonts/digital-7-mono.ttf', import.meta.resolve('@yunlefun-home/air-conditioner/style.css'))),
       }],
+    },
+  },
+
+  hooks: {
+    'build:manifest'(manifest) {
+      // A lazy import alone still emits prefetch links on every browser's landing page.
+      for (const chunk of Object.values(manifest)) {
+        if (!chunk.dynamicImports?.length)
+          continue
+        chunk.dynamicImports = chunk.dynamicImports.filter((id) => {
+          if (!id.endsWith('/HomeNativeControls.vue'))
+            return true
+          const native = manifest[id]
+          if (native) {
+            for (const file of [native.file, ...(native.css ?? [])])
+              hostOnlyFiles.add(`**/${basename(file)}`)
+          }
+          return false
+        })
+      }
+    },
+    'pwa:beforeBuildServiceWorker'(options) {
+      // The installed Web app uses its own controls. Fetch the adapter only inside the iOS host.
+      options.generateSW?.globIgnores?.push(...hostOnlyFiles)
     },
   },
 

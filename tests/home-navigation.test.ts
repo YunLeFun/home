@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { navigationWriter } from '~/composables/home-navigation'
-import { HOME_DEVICE_ORDER, HOME_TEMPLATES } from '~/constants/home'
+import { HOME_DEVICE_ORDER } from '~/constants/home'
 import { createDefaultDeviceState, isDeviceAction } from '~/utils/device'
 import { quickDevicePanel } from '~/utils/home-device-panel'
-import { availablePanels, homeNavigation, navigationAction, type NavigationBar } from '~/utils/home-navigation'
-import { devicesPanel, footprintsPanel, lightsPanel } from '~/utils/home-panels'
+import { availablePanels, homeNavigation, homeTopControls, menuAction } from '~/utils/home-navigation'
+import { devicesPanel, lightsPanel } from '~/utils/home-panels'
 import { defaultLighting, zones } from '~/utils/scene3d/home-lights'
 
 const navigation = homeNavigation({
@@ -13,30 +12,45 @@ const navigation = homeNavigation({
   night: true,
   christmas: false,
 })
-const toolbar: NavigationBar = {
-  kind: 'tools',
-  frame: { x: 12, y: 540, width: 320, height: 50 },
-  items: [
-    { id: 'time', icon: 'moon', title: '切换到夜晚', selected: false, disabled: false },
-    { id: 'resident', icon: 'cloud', title: '小云搬家中', selected: false, disabled: true },
-  ],
-}
 const panel = lightsPanel(defaultLighting, 1, vi.fn(), vi.fn()).payload
 
 describe('mobile home navigation', () => {
-  it('only accepts events declared in the corresponding navigation group', () => {
+  it('only exposes the menus for the current screen', () => {
     expect(navigation.tabs.map(tab => tab.id)).toEqual(['home', 'devices', 'lights', 'footprints'])
     expect(navigation.appearance).toBe('dark')
-    expect(navigationAction(navigation, { kind: 'tab', id: 'lights' })?.id).toBe('lights')
-    expect(navigationAction(navigation, { kind: 'menu', id: 'ha' })?.id).toBe('ha')
-    expect(navigationAction(navigation, { kind: 'menu', id: 'immersive' })?.id).toBe('immersive')
-    expect(navigationAction(navigation, { kind: 'tab', id: 'immersive' })).toBeUndefined()
-    expect(navigationAction(navigation, { kind: 'menu', id: 'lights' })).toBeUndefined()
-    const bar = { ...navigation, bars: [toolbar] }
-    expect(navigationAction(bar, { kind: 'tools', id: 'time' })?.id).toBe('time')
-    expect(navigationAction(bar, { kind: 'tools', id: 'resident' })).toBeUndefined()
-    expect(navigationAction(bar, { kind: 'segments', id: 'time' })).toBeUndefined()
-    expect(navigationAction(navigation, null)).toBeUndefined()
+    expect(menuAction(navigation, 'ha')).toBe('ha')
+    expect(menuAction(navigation, 'immersive')).toBe('immersive')
+    expect(menuAction(navigation, 'lights')).toBeUndefined()
+  })
+
+  const options = {
+    capabilities: new Set(['native.bar.header', 'native.bar.segments', 'native.bar.placement']),
+    currentHome: true,
+    rooms: [{ id: 'private-id', shortName: '客厅' }, { id: 'bedroom', shortName: '卧室' }],
+    title: '自己的小家',
+    activeRoom: 'private-id',
+    signedIn: false,
+    pending: true,
+  }
+
+  it('keeps header and rooms on Web for partial capabilities, private plans and rich counters', () => {
+    for (const bit of options.capabilities) {
+      const capabilities = new Set(options.capabilities)
+      capabilities.delete(bit)
+      expect(homeTopControls({ ...options, capabilities })).toBeNull()
+    }
+    expect(homeTopControls({ ...options, currentHome: false, title: 'private plan name' })).toBeNull()
+    expect(homeTopControls({ ...options, rooms: [] })).toBeNull()
+    expect(homeTopControls({ ...options, rooms: Array.from({ length: 10 }, () => options.rooms[0]!) })).toBeNull()
+  })
+
+  it('sends display fields and stable opaque action IDs with exactly one selected room', () => {
+    const top = homeTopControls(options)
+    expect(top?.header.find(item => item.id === 'account')).toMatchObject({ disabled: true, selected: false })
+    expect(top?.segments.filter(item => item.selected).map(item => item.id)).toEqual(['room0'])
+    expect(JSON.stringify(top)).not.toMatch(/private-id|bedroom|frame|perform/)
+    const stale = homeTopControls({ ...options, activeRoom: 'missing' })
+    expect(stale?.segments.filter(item => item.selected).map(item => item.id)).toEqual(['overview'])
   })
 
   it('drops tabs that are unavailable in the new home', () => {
@@ -45,7 +59,6 @@ describe('mobile home navigation', () => {
     })
     expect(compact.selectedTab).toBe('home')
     expect(compact.tabs.map(tab => tab.id)).toEqual(['home', 'devices'])
-    expect(navigationAction(compact, { kind: 'tab', id: 'lights' })).toBeUndefined()
     expect(compact).not.toHaveProperty('bars')
   })
 })
@@ -110,66 +123,11 @@ describe('declarative interaction panels', () => {
   it('keeps callbacks and internal identifiers out of WebKit payloads', () => {
     const select = vi.fn()
     const devices = devicesPanel(select, vi.fn(), vi.fn())
-    const visit = footprintsPanel([HOME_TEMPLATES['cloud-apartment']], 'cloud-apartment', select, vi.fn())
-    for (const payload of [devices.payload, visit.payload, panel]) {
+    for (const payload of [devices.payload, panel]) {
       expect(JSON.parse(JSON.stringify(payload))).toStrictEqual(payload)
       expect(JSON.stringify(payload)).not.toMatch(/perform|cloud-apartment|https?:|entity_id/)
     }
-    visit.receive({ kind: 'action', panel: 'footprints', id: 'plan0' })
     devices.receive({ kind: 'action', panel: 'devices', id: 'night-light' })
-    expect(select.mock.calls).toEqual([['cloud-apartment'], ['night-light']])
-  })
-})
-
-describe('iOS host acknowledgements', () => {
-  it('serializes a slow reply and removes controls before a pending exit resolves', async () => {
-    const calls: unknown[] = []
-    let accept!: (value: boolean) => void
-    const reply = new Promise<boolean>((resolve) => { accept = resolve })
-    const acknowledge = vi.fn()
-    const send = navigationWriter(() => ({
-      setAppNavigation: (next) => {
-        calls.push(next?.selectedTab ?? 'clear')
-        return next ? reply : Promise.resolve(true)
-      },
-    }), acknowledge)
-    const first = send({ navigation, panel: null })
-    await Promise.resolve()
-    void send({ navigation: { ...navigation, selectedTab: 'home' }, panel: null })
-    const clear = send(null)
-    accept(true)
-    await Promise.all([first, clear])
-    expect(calls).toEqual(['lights', 'clear'])
-    expect(acknowledge.mock.calls).toEqual([[null]])
-  })
-
-  it('keeps navigation when a panel write fails and clears a previous panel', async () => {
-    const acknowledge = vi.fn()
-    const setAppNavigation = vi.fn().mockResolvedValue(true)
-    const setAppPanel = vi.fn().mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('rejected')).mockResolvedValue(true)
-    const send = navigationWriter(() => ({ setAppNavigation, setAppPanel }), acknowledge)
-    await send({ navigation, panel })
-    expect(acknowledge).toHaveBeenLastCalledWith({ navigation, panel })
-    await send({ navigation, panel: { ...panel, subtitle: '新的状态' } })
-    expect(setAppPanel).toHaveBeenLastCalledWith(null)
-    expect(setAppNavigation).toHaveBeenCalledOnce()
-    expect(acknowledge).toHaveBeenLastCalledWith({ navigation, panel: null })
-  })
-
-  it('retries without accessories and recovers after host failures', async () => {
-    const acknowledge = vi.fn()
-    const setAppNavigation = vi.fn()
-      .mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-      .mockImplementationOnce(() => { throw new Error('document changed') })
-      .mockResolvedValue(true)
-    const send = navigationWriter(() => ({ setAppNavigation }), acknowledge)
-    await send({ navigation: { ...navigation, bars: [toolbar] }, panel })
-    expect(setAppNavigation).toHaveBeenLastCalledWith(navigation)
-    expect(acknowledge).toHaveBeenLastCalledWith({ navigation, panel: null })
-    await send({ navigation, panel: null })
-    expect(setAppNavigation).toHaveBeenLastCalledWith(null)
-    expect(acknowledge).toHaveBeenLastCalledWith(null)
-    await send({ navigation, panel: null })
-    expect(acknowledge).toHaveBeenLastCalledWith({ navigation, panel: null })
+    expect(select.mock.calls).toEqual([['night-light']])
   })
 })

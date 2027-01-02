@@ -4,11 +4,12 @@ import HomeDeviceGlyph from './HomeDeviceGlyph.vue'
 import HomeMobileDock from './HomeMobileDock.vue'
 import HomeRoomTabs from './HomeRoomTabs.vue'
 import HomeSheetGrip from './HomeSheetGrip.vue'
+import type HomeTopbar from './HomeTopbar.vue'
 import { SCENE_WEATHER_OPTIONS, useSceneWeather } from '~/composables/scene-weather'
 import { useLocalModels } from '~/composables/local-models'
-import { useHomeNavigation } from '~/composables/home-navigation'
-import { availablePanels, homeNavigation, type HomeMenuAction, type HomeSheet, type HomeTool, type MobilePanel, type NavigationBar } from '~/utils/home-navigation'
-import { devicesPanel, footprintsPanel, lightsPanel } from '~/utils/home-panels'
+import type { YlfNativeBarKind } from '@yunlefun/vue'
+import { availablePanels, homeNavigation, type HomeMenuAction, type HomeSheet, type HomeTab, type HomeTool, homeTopControls, type MobilePanel } from '~/utils/home-navigation'
+import { devicesPanel, lightsPanel } from '~/utils/home-panels'
 import { quickDevicePanel } from '~/utils/home-device-panel'
 import { ambientLamp, type RoomLighting } from '~/utils/scene3d/home-lights'
 import type { HaHubSlotKey } from '~/utils/ha-hub'
@@ -40,16 +41,17 @@ interface Scene3dApi {
 }
 
 const HomeFloorplanModal = defineAsyncComponent(() => import('./HomeFloorplanModal.vue'))
+const HomeNativeControls = defineAsyncComponent(() => import('./HomeNativeControls.vue'))
 const HomeModelViewer = defineAsyncComponent(() => import('./HomeModelViewer.vue'))
 
 const editor = useHomeEditor()
 const homeTheme = useHomeTheme()
 const sceneWeather = useSceneWeather()
 const localModels = useLocalModels()
-const { haptic, copyText, titleBarVisible, setTitleBarVisible } = useYunleHost()
+const { host, capabilities, haptic, copyText, titleBarVisible, setTitleBarVisible } = useYunleHost()
 const phone = useMediaQuery(MOBILE_HOME_QUERY)
 const surface = useTemplateRef('surface')
-const topbar = useTemplateRef('topbar')
+const topbar = useTemplateRef<InstanceType<typeof HomeTopbar>>('topbar')
 const mobileSheet = shallowRef<HomeSheet>('closed')
 const hubOpen = computed(() => mobileSheet.value === 'devices' || mobileSheet.value === 'lights')
 const quickOpen = computed(() => phone.value && !editor.editMode.value && !!editor.selectedDeviceId.value)
@@ -194,99 +196,86 @@ const hidingNavigation = shallowRef(false)
 const showConnection = shallowRef(false)
 const topbarOpen = shallowRef(false)
 watch(mobileSheet, () => showConnection.value = false)
-const { native: nativeNavigation, nativeHeader, nativeSegments, nativeTools, nativePanel, panelHeight, clear: clearNavigation } = useHomeNavigation({
-  surface,
-  navigation(frames) {
-    if (!phone.value || !hasHub.value || walkMode.value || hidingNavigation.value || floorplanOpen.value)
-      return null
-    const bars: NavigationBar[] = []
-    const rooms = editor.template.value.rooms
-    if (!topbarOpen.value) {
-      if (frames.header && topbar.value && browsing.value && !isCustomFloorplan.value) {
-        bars.push({
-          kind: 'header', frame: frames.header, items: [
-            { id: 'plans', title: editor.template.value.name, icon: 'chevron.down', selected: false, disabled: false },
-            { id: 'layouts', title: '我的布局', icon: 'bookmark', selected: false, disabled: false },
-            { id: 'edit', title: '编辑家园', icon: 'pencil', selected: false, disabled: false },
-            { id: 'account', title: topbar.value.signedIn ? '我的账号' : '登录云乐坊', icon: 'person.crop.circle', selected: topbar.value.signedIn, disabled: topbar.value.pending },
-          ],
-        })
-      }
-      if (frames.segments && !isCustomFloorplan.value && rooms.length > 0 && rooms.length < 10) {
-        const items = rooms.map((room, index) => ({
-          id: `room${index}`, title: room.shortName, selected: !overviewMode.value && editor.activeRoomId.value === room.id,
-        }))
-        items.unshift({ id: 'overview', title: '全屋', selected: !items.some(item => item.selected) })
-        bars.push({ kind: 'segments', frame: frames.segments, items })
-      }
-      if (frames.tools && !quickOpen.value && mobileSheet.value === 'closed' && scene3dRef.value) {
-        const items = scene3dRef.value.sceneTools.map(({ perform: _, ...item }) => item)
-        bars.push({ kind: 'tools', frame: frames.tools, items })
-      }
-    }
-    return homeNavigation({
-      panels: availablePanels(currentHome.value, browsing.value),
-      selected: quickOpen.value ? 'devices' : mobileSheet.value,
-      night: scene3dRef.value?.phase === 'night',
-      christmas: homeTheme.isChristmas.value,
-      bars,
-    })
-  },
-  panel() {
-    const scene = scene3dRef.value
-    if (!scene || topbarOpen.value)
-      return null
-    const device = editor.selectedDeviceId.value
-    if (device) {
-      if (deviceStates[device].binding.value)
-        return null
-      return quickDevicePanel(device, deviceStates, deviceStatuses.value[device],
-        () => void navigateTo(HOME_DEVICES[device].route), () => editor.selectedDeviceId.value = null)
-    }
-    switch (mobileSheet.value) {
-      case 'devices':
-        return scene.localPreview && !showConnection.value
-          ? devicesPanel(scene.chooseRemote, () => showConnection.value = true, closeMobileSheet)
-          : null
-      case 'lights':
-        return lightsPanel(scene.roomSettings, ambientLamp(scene.phase, sceneWeather.weather.value),
-          next => scene.roomSettings = next, closeMobileSheet)
-      case 'footprints':
-        // Imported models, private plan names and editing actions stay inside the page.
-        return !customFloorplans.value.length && !localModels.models.value.length
-          ? footprintsPanel(memories.value, editor.state.value.templateId, changeTemplate, closeMobileSheet)
-          : null
-      default: return null
-    }
-  },
-  selectTab(tab) {
-    const returning = quickOpen.value && tab === 'devices'
-    editor.selectedDeviceId.value = null
-    if (tab === 'home')
-      closeMobileSheet()
-    else if (!returning || mobileSheet.value !== 'devices')
-      toggleMobileSheet(tab)
-  },
-  selectMenu: handleNativeMenu,
-  selectBar(kind, id) {
-    if (kind === 'header') {
-      editor.selectedDeviceId.value = null
-      if (id === 'plans') toggleMobileSheet('footprints')
-      if (id === 'edit') toggleEditMode()
-      if (id === 'layouts') topbar.value?.showLayouts()
-      if (id === 'account') topbar.value?.showAccount()
-    }
-    else if (kind === 'tools')
-      scene3dRef.value?.sceneTools.find(tool => tool.id === id && !tool.disabled)?.perform()
-    else if (id === 'overview')
-      selectOverview()
-    else {
-      const room = editor.template.value.rooms.find((_, index) => id === `room${index}`)
-      if (room)
-        selectRoom(room.id)
-    }
-  },
+const nativeControls = useTemplateRef<InstanceType<typeof HomeNativeControls>>('nativeControls')
+const nativeNavigation = computed(() => nativeControls.value?.native === true)
+const nativePanel = computed(() => nativeControls.value?.panel === true)
+const nativeEnabled = computed(() => titleBarVisible.value && hasHub.value && !walkMode.value
+  && !hidingNavigation.value && !floorplanOpen.value)
+const navigation = computed(() => homeNavigation({
+  panels: availablePanels(currentHome.value, browsing.value),
+  selected: quickOpen.value ? 'devices' : mobileSheet.value,
+  night: scene3dRef.value?.phase === 'night',
+  christmas: homeTheme.isChristmas.value,
+}))
+const topControls = computed(() => {
+  if (!topbar.value || topbarOpen.value || quickOpen.value)
+    return null
+  return homeTopControls({
+    capabilities: capabilities.value,
+    currentHome: currentHome.value && !isCustomFloorplan.value,
+    title: editor.template.value.name,
+    rooms: editor.template.value.rooms,
+    activeRoom: overviewMode.value ? null : editor.activeRoomId.value,
+    signedIn: topbar.value.signedIn,
+    pending: topbar.value.pending,
+  })
 })
+const sceneTools = computed(() => !topbarOpen.value && !quickOpen.value && mobileSheet.value === 'closed'
+  ? scene3dRef.value?.sceneTools ?? []
+  : [])
+const panel = computed(() => {
+  const scene = scene3dRef.value
+  if (!scene || topbarOpen.value)
+    return null
+  const device = editor.selectedDeviceId.value
+  if (device) {
+    if (deviceStates[device].binding.value)
+      return null
+    return quickDevicePanel(device, deviceStates, deviceStatuses.value[device],
+      () => void navigateTo(HOME_DEVICES[device].route), () => editor.selectedDeviceId.value = null)
+  }
+  switch (mobileSheet.value) {
+    case 'devices':
+      return scene.localPreview && !showConnection.value
+        ? devicesPanel(scene.chooseRemote, () => showConnection.value = true, closeMobileSheet)
+        : null
+    case 'lights':
+      return lightsPanel(scene.roomSettings, ambientLamp(scene.phase, sceneWeather.weather.value),
+        next => scene.roomSettings = next, closeMobileSheet)
+    // Keep floorplan previews, private names, real device bindings and authorization on the Web.
+    default: return null
+  }
+})
+const panelHeight = computed(() => nativePanel.value ? panel.value?.payload.preferredHeight : undefined)
+
+function selectNativeTab(tab: HomeTab) {
+  const returning = quickOpen.value && tab === 'devices'
+  editor.selectedDeviceId.value = null
+  if (tab === 'home')
+    closeMobileSheet()
+  else if (!returning || mobileSheet.value !== 'devices')
+    toggleMobileSheet(tab)
+}
+
+function selectNativeBar(kind: YlfNativeBarKind, id: string) {
+  if (kind === 'header') {
+    editor.selectedDeviceId.value = null
+    if (id === 'plans') toggleMobileSheet('footprints')
+    if (id === 'edit') toggleEditMode()
+    if (id === 'layouts') topbar.value?.showLayouts()
+    if (id === 'account') topbar.value?.showAccount()
+  }
+  else if (kind === 'tools')
+    scene3dRef.value?.sceneTools.find(tool => tool.id === id && !tool.disabled)?.perform()
+  else if (id === 'overview')
+    selectOverview()
+  else {
+    const room = editor.template.value.rooms.find((_, index) => id === `room${index}`)
+    if (room)
+      selectRoom(room.id)
+  }
+}
+
 const visibleSheet = computed(() => nativePanel.value && quickOpen.value ? 'devices' : mobileSheet.value)
 
 async function hideNavigationBar(forWalk = false) {
@@ -295,7 +284,7 @@ async function hideNavigationBar(forWalk = false) {
   hidingNavigation.value = true
   // JSAPI refuses to hide its title bar while app navigation is installed.
   await nextTick()
-  await clearNavigation()
+  await nativeControls.value?.whenIdle()
   if (!forWalk || walkMode.value)
     await setTitleBarVisible(false)
   if (forWalk && !walkMode.value)
@@ -721,9 +710,9 @@ onUnmounted(() => {
     :class="{
       'with-hub': hasHub,
       'has-native-navigation': nativeNavigation,
-      'has-native-header': nativeHeader,
-      'has-native-segments': nativeSegments,
-      'has-native-tools': nativeTools,
+      'has-native-header': nativeControls?.header,
+      'has-native-segments': nativeControls?.segments,
+      'has-native-tools': nativeControls?.tools,
       'has-native-panel': nativePanel,
       'is-loading-scene': loadingScene,
       'has-mobile-sheet': visibleSheet !== 'closed',
@@ -732,6 +721,18 @@ onUnmounted(() => {
     :data-mobile-sheet="visibleSheet"
     :style="panelHeight ? { '--native-panel-height': `${panelHeight}px` } : undefined"
   >
+    <HomeNativeControls
+      v-if="phone && host.trusted && host.platform === 'ios'"
+      ref="nativeControls"
+      :enabled="nativeEnabled"
+      :navigation="navigation"
+      :top="topControls"
+      :tools="sceneTools"
+      :panel="panel"
+      @tab="selectNativeTab"
+      @menu="handleNativeMenu"
+      @bar="selectNativeBar"
+    />
     <div class="home-ambient" aria-hidden="true">
       <span /><span /><span />
     </div>
@@ -779,7 +780,9 @@ onUnmounted(() => {
         <div id="house-hub" :class="{ 'is-mobile-open': hubOpen && !nativePanel }" :inert="quickOpen || nativePanel || (hasHub && phone && !hubOpen)">
           <HomeSheetGrip v-if="hasHub" :active="hubOpen" @dismiss="closeMobileSheet" />
         </div>
+        <div v-if="nativeControls?.segments" class="native-room-slot" aria-hidden="true" />
         <HomeRoomTabs
+          v-else
           :inert="quickOpen"
           :navigation-only="currentHome && !editor.editMode.value"
           :class="{ 'has-light-controls': hasHub }"

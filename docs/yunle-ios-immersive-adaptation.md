@@ -22,11 +22,11 @@
 
 ### 其他 Vue 应用如何复用
 
-`YunLeFun/design` 的 `@yunlefun/vue@^0.14.0`（搭配 `@yunlefun/ui@^0.6.0`）已发布至 npm：`0.13.0` 新增零坐标浮层与 `capabilities` 协商（配套云乐坊 iOS TestFlight `0.2.0 (41)`），`0.14.0` 新增固定栏语义停靠 `placement="top" | "bottom"`（能力位 `native.bar.placement`）与 `headless` 模式。五个声明式组件为 `YlfNativeNavigation`、`YlfNativeBar`、`YlfNativePanel`、`YlfNativeActionSheet`、`YlfNativeConfirm`（完整架构、15 项能力位表与云简历 Web Resume 样板见 [渐进式原生 UI 指南](https://design.yunle.fun/guide/native-ui)），示例位于该仓库的 `packages/vue/components/native-navigation/demo.vue`。Nuxt 可注册 `@yunlefun/vue/nuxt`，普通 Vue 项目从 `@yunlefun/vue/components/YlfNativeNavigation.vue` 等子路径导入。
+`YunLeFun/design` 的 `@yunlefun/vue@^0.14.0`（搭配 `@yunlefun/ui@^0.6.0`）已发布至 npm：`0.13.0` 新增零坐标浮层与 `capabilities` 协商（配套云乐坊 iOS TestFlight `0.2.0 (41)`），`0.14.0` 与 iOS `0.2.0 (42)` 配合，新增固定栏语义停靠 `placement="top" | "bottom"`（能力位 `native.bar.placement`）与 `headless` 模式。五个声明式组件为 `YlfNativeNavigation`、`YlfNativeBar`、`YlfNativePanel`、`YlfNativeActionSheet`、`YlfNativeConfirm`（完整架构、15 项能力位表与云简历 Web Resume 样板见 [渐进式原生 UI 指南](https://design.yunle.fun/guide/native-ui)），示例位于该仓库的 `packages/vue/components/native-navigation/demo.vue`。Nuxt 可注册 `@yunlefun/vue/nuxt`，普通 Vue 项目从 `@yunlefun/vue/components/YlfNativeNavigation.vue` 等子路径导入。
 
 按模块收益选配原生组件，不强求全量映射：推荐默认接入 `YlfNativeNavigation`（深色模式对齐 `html.dark.ylf-native-nav` `#000000` 底色）、`@yunlefun/auth/host` 原地 PKCE 登录（`requestWebsiteLogin` + `ylf:identityChanged` 去重同步）以及可选零坐标浮层（`YlfNativeConfirm` / `YlfNativeActionSheet`）。高频编辑器工具栏、富视觉弹窗和 3D / Canvas 画布保留 Web；而云居等 3D / WebGL 应用中，`YlfNativeBar` / `YlfNativePanel` 依然具备高帧率收益。
 
-一个页面只保留一个导航管理者。迁移家园时，可以复用 [homeNavigation](../utils/home-navigation.ts) 生成的 `nav` 和 [lightsPanel](../utils/home-panels.ts) 生成的 `lights`。下面展示已有声明与组件的对应关系。房间列表使用稳定的 `id` 与短标题 `title`。
+一个页面只保留一个导航管理者。家园复用 [homeNavigation](../utils/home-navigation.ts) 生成的 `nav` 和 [lightsPanel](../utils/home-panels.ts) 生成的 `lights`。下面展示已有声明与组件的对应关系。房间列表使用稳定的 `id` 与短标题 `title`。
 
 ```vue
 <template>
@@ -34,7 +34,7 @@
     v-model="tab" :title="nav.title" :tabs="nav.tabs" :menu="nav.menu"
     :appearance="nav.appearance" :enabled="!editing" @menu="handleMenu"
   >
-    <YlfNativeBar v-model="room" label="房间" :items="rooms" />
+    <YlfNativeBar v-model="room" placement="top" label="房间" :items="rooms" />
     <HomeScene :room="room" />
     <YlfNativePanel
       :tab="lights.payload.id" :title="lights.payload.title"
@@ -46,9 +46,9 @@
 </template>
 ```
 
-页面用 Flex 或 Grid 摆放控件。组件负责探测能力、测量栏位、合并同帧变化和清理原生视图。导航需要 2 至 5 个标签，面板的 `tab` 要与当前标签匹配。v9 支持操作、选择和滑块。开发版 v10 还支持开关、只读信息、进度和文本提交。遇到当前版本不支持的行时，整个面板保留 Web 交互。
+固定栏用 `placement="top"` 或 `placement="bottom"`。宿主完成安全区、横竖屏排版，网页只提交内容变化。省略 `placement` 时才使用兼容的 DOM 测量模式。导航需要 2 至 5 个标签，面板的 `tab` 要与当前标签匹配。v9 支持操作、选择和滑块。开发版 v10 还支持开关、只读信息、进度和文本提交。遇到当前版本不支持的行时，整个面板保留 Web 交互。
 
-家园当前仍使用下文的专用适配器。切换到组件时需同时移除旧的 `useHomeNavigation` 写入，避免两个来源争用同一套宿主控件。高频移动的热点、漫游摇杆和 3D 动画继续由 Web 场景处理。
+[HomeNativeControls](../components/home/HomeNativeControls.vue) 在受信任的移动 iOS 页面按需加载。`headless` 模式沿用本项目的 Web 回退，按各个组件的 `native` 回执切换。新项目可直接使用默认 Web 组件，如上例所示。不要在页面同时使用两套 JSAPI 写入逻辑。
 
 ### 家园首页的原生渲染范围
 
@@ -56,17 +56,18 @@
 
 | 环境 | 导航与面板 |
 | --- | --- |
-| iOS 能力位协商（TestFlight 0.2.0 (41)+） | 通过 `getEnv().capabilities` 按能力位原子接管导航、固定栏位、面板行以及零坐标原生浮层 `showActionSheet` / `showConfirm` |
-| iOS JSAPI v9 | 系统标题、应用菜单、底部标签与原生浮动栏。内建户型的足迹、分区灯光、模拟设备列表和本地设备快捷控制用 SwiftUI 呈现 |
+| iOS 能力位协商（TestFlight 0.2.0 (41)+） | `getEnv().capabilities` 明确授权导航、栏、行类型和弹窗。旧版协议按已有能力回退。 |
+| iOS v9 且支持 `native.bar.placement` | 导航、固定场景工具、默认户型的标题和房间栏可由宿主排版。分区灯光、模拟设备列表和本地快捷操作在完整支持时使用原生面板 |
+| iOS v9 缺少语义布局 | 仍可接管导航和支持的面板，固定栏回退到 Web |
 | iOS JSAPI v8 | 标题、应用菜单、底部标签由宿主呈现。房间、场景操作和面板由页面呈现 |
 | 浏览器、Android、非授信页面、旧版或沉浸模式 | 页面保留完整导航与面板 |
 
-- 页面用 `ResizeObserver` 测量标题操作、房间和场景工具栏的占位。原生栏安装成功后通过 `visibility` 隐藏原控件，保留几何信息。竖屏面板底部浮起，横屏靠右，Web 相机为同一区域留出空间。
+- 当前户型的“标题 + 房间”在横屏共用一行，需同时支持两种原生栏。自定义户型、数量徽标、“家的足迹”的户型缩略图和面积继续用 Web。旋转时不经 JS 报告坐标。
 - `ylf:navigation` 只接受当前标签、菜单、标题操作、房间和工具栏中声明过的 ID。`ylf:panel` 只接受当前标签对应面板的行与选项，亮度值须在 10–100 之间且为 5 的倍数。操作仍进入原有状态更新函数。
 - 涉及真实设备控制、授权、账号或布局表单时，沿用 Web 的权限与确认流程。自定义户型名、本机模型名、设备凭证、跳转地址和函数不进入面板描述。主卧视角、漫游摇杆和模型上的设备热点属于场景本身。
 - 离开首页、进入编辑或漫游、打开模态对话框时移除原生控件。主动隐藏标题栏前等待 `setAppNavigation(null)` 完成。恢复标题栏或从页面缓存返回时重新探测。导航与面板串行写入，旧应答不能覆盖新状态。
 
-实现入口见 [声明与事件过滤](../utils/home-navigation.ts)、[面板与灯光控制](../utils/home-panels.ts)、[快捷控制](../utils/home-device-panel.ts)、[宿主同步](../composables/home-navigation.ts) 和 [交互测试](../tests/home-navigation.test.ts)。
+实现入口见 [声明与事件过滤](../utils/home-navigation.ts)、[面板与灯光控制](../utils/home-panels.ts)、[快捷控制](../utils/home-device-panel.ts)、[宿主同步](../components/home/HomeNativeControls.vue) 和 [交互测试](../tests/home-navigation.test.ts)。
 
 ### 根节点状态标记
 
@@ -162,6 +163,10 @@ right: max(12px, var(--safe-right), var(--app-capsule-right, 0px));
 - [ ] 模拟 iOS `titlebar` 模式：进入全屏漫游时触发一次 `hideTitleBar()`，退出漫游 / 切到编辑态 / 卸载页面时触发一次 `showTitleBar()`。
 - [ ] 全屏漫游时左上角「退出」按钮清晰可点，与右上角 `.scene-life`、顶部 `.bedroom-angles`、顶部 `.home-notice` 均无重叠。
 - [ ] 键盘 `Space` / `E` / `Esc` 与触屏摇杆 / 跳跃 / 互动按钮均正常，无控制台报错。
+
+### 验证首页交互
+
+运行 `pnpm generate` 后启动 `pnpm preview`，再执行 `pnpm check:native-ui --url http://localhost:3000/`。已安装系统 Chrome 时可通过 `--chrome` 指定可执行文件。脚本使用独立访客会话，覆盖浏览器、无语义布局的 iOS、支持语义布局的 iOS 和拒绝接管四种路径。浏览器测试检查桥接消息与 Web 回退，原生外观和触控命中需在 iOS 上验收。
 
 ### 浏览器端模拟 `window.ylf` 参考脚本
 

@@ -1,6 +1,4 @@
 import { computed, onMounted } from 'vue'
-import type { HomeNavigation } from '~/utils/home-navigation'
-import type { AppPanel } from '~/utils/home-panels'
 
 export type YlfHapticStyle = 'light' | 'medium' | 'heavy' | 'success'
 export type YlfDisplayMode = 'immersive' | 'titlebar'
@@ -62,8 +60,6 @@ export interface YlfBridge {
   inYunleApp?: boolean
   canIUse?: (method: string) => Promise<boolean>
   getEnv?: () => Promise<YlfHostEnv>
-  setAppNavigation?: (configuration: HomeNavigation | null) => Promise<boolean>
-  setAppPanel?: (configuration: AppPanel | null) => Promise<boolean>
   showActionSheet?: (configuration: YlfNativeActionSheetConfig) => Promise<string | null>
   showConfirm?: (configuration: YlfNativeConfirmConfig) => Promise<boolean>
   hideCapsule?: () => Promise<void>
@@ -73,51 +69,6 @@ export interface YlfBridge {
   closeBrowser?: () => Promise<void>
   haptic?: (style: YlfHapticStyle) => Promise<void>
   setClipboard?: (text: string) => Promise<void>
-}
-
-export interface ResolvedHostCapabilities {
-  navigation: boolean
-  panel: boolean
-  bars: boolean
-  barKinds: { header: boolean, segments: boolean, tools: boolean }
-  actionSheet: boolean
-  confirm: boolean
-}
-
-export function resolveHomeHostCapabilities(options: {
-  envCapabilities?: readonly string[] | null
-  version?: number
-  canNavigation: boolean
-  canPanel: boolean
-  canActionSheet?: boolean
-  canConfirm?: boolean
-}): ResolvedHostCapabilities {
-  const version = options.version ?? 0
-  if (Array.isArray(options.envCapabilities) && options.envCapabilities.length > 0) {
-    const set = new Set(options.envCapabilities)
-    const barKinds = {
-      header: options.canNavigation && set.has('native.bar.header'),
-      segments: options.canNavigation && set.has('native.bar.segments'),
-      tools: options.canNavigation && set.has('native.bar.tools'),
-    }
-    return {
-      navigation: options.canNavigation && set.has('native.navigation'),
-      panel: options.canPanel && set.has('native.panel'),
-      bars: barKinds.header || barKinds.segments || barKinds.tools,
-      barKinds,
-      actionSheet: options.canActionSheet === true && set.has('native.overlay.actionSheet'),
-      confirm: options.canConfirm === true && set.has('native.overlay.confirm'),
-    }
-  }
-  const hasBars = options.canNavigation && version >= 9
-  return {
-    navigation: options.canNavigation,
-    panel: options.canPanel,
-    bars: hasBars,
-    barKinds: { header: hasBars, segments: hasBars, tools: hasBars },
-    actionSheet: options.canActionSheet === true,
-    confirm: options.canConfirm === true,
-  }
 }
 
 interface HostState {

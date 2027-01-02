@@ -912,11 +912,10 @@ $mobile: "(max-width: 720px), (max-width: 960px) and (pointer: coarse)";
     --dock-bottom: 0px;
     --bar-gap: 16px;
     --rail-bottom: 10px;
-    // ResizeObserver does not fire when a scale animation ends. Keep native slots
-    // at their layout size when leaving walk mode or rotating with a panel open.
+    // Reserve the row in normal flow without keeping another interactive room picker alive.
+    .native-room-slot { flex: 0 0 46px; pointer-events: none; }
     .home-topbar { animation: none; }
-    &.has-mobile-sheet .scene-life { scale: none; }
-    &.has-native-header .home-topbar, &.has-native-segments .room-tabs, &.has-native-tools .scene-life {
+    &.has-native-header .home-topbar, &.has-native-tools .scene-life {
       visibility: hidden;
       pointer-events: none;
       transition: none;
@@ -933,6 +932,7 @@ $mobile: "(max-width: 720px), (max-width: 960px) and (pointer: coarse)";
       // sits to the left of the model on wide phones and disappears when a sheet opens.
       .home-scene-stack { --scene-inset: min(32%, 58px); }
       @media (min-width: 780px) {
+        .native-room-slot { display: none; }
         .scene-life { gap: 0; max-width: min(280px, calc(40% - var(--edge-left))); }
         .home-scene-stack { --scene-inset: 6px; }
       }

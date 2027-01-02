@@ -1,3 +1,4 @@
+import type { YlfNativeBarItem } from '@yunlefun/vue'
 import { appName } from '~/constants'
 
 // These IDs are shared by the web dock and the iOS tab bar. Routes and callbacks stay here.
@@ -10,18 +11,35 @@ export const homePanels = [
 export type MobilePanel = typeof homePanels[number]['id']
 export type HomeSheet = MobilePanel | 'closed'
 
-export interface BarButton {
-  id: string
+export type HomeTool = YlfNativeBarItem & { perform: () => void }
+export type HomeTab = 'home' | MobilePanel
+
+// A partial takeover would position the native room selector over the Web heading in landscape.
+// Keep rich counts and private plan names in the page, even on capable hosts.
+export function homeTopControls(options: {
+  capabilities: ReadonlySet<string>
+  currentHome: boolean
   title: string
-  selected: boolean
-  icon?: string
-  disabled?: boolean
-}
-export type HomeTool = BarButton & { perform: () => void }
-export interface NavigationBar {
-  kind: 'segments' | 'tools' | 'header'
-  frame: { x: number, y: number, width: number, height: number }
-  items: BarButton[]
+  rooms: readonly { id: string, shortName: string }[]
+  activeRoom: string | null
+  signedIn: boolean
+  pending: boolean
+}) {
+  const { capabilities, rooms, activeRoom } = options
+  if (!options.currentHome || rooms.length < 1 || rooms.length > 9
+    || !['native.bar.placement', 'native.bar.header', 'native.bar.segments'].every(bit => capabilities.has(bit)))
+    return null
+  const header = [
+    { id: 'plans', title: options.title, icon: 'chevron.down' },
+    { id: 'layouts', title: '我的布局', icon: 'bookmark' },
+    { id: 'edit', title: '编辑家园', icon: 'pencil' },
+    { id: 'account', title: options.signedIn ? '我的账号' : '登录云乐坊', icon: 'person.crop.circle', selected: options.signedIn, disabled: options.pending },
+  ]
+  const segments = rooms.map((room, index) => ({
+    id: `room${index}`, title: room.shortName, selected: activeRoom === room.id,
+  }))
+  segments.unshift({ id: 'overview', title: '全屋', selected: !segments.some(item => item.selected) })
+  return { header, segments }
 }
 
 export function availablePanels(lights: boolean, footprints: boolean) {
@@ -33,16 +51,13 @@ export function homeNavigation(options: {
   selected: HomeSheet
   night: boolean
   christmas: boolean
-  bars?: NavigationBar[]
 }) {
   const tabs = [{ id: 'home', title: '家园', icon: 'house' } as const, ...options.panels]
   return {
-    version: 1 as const,
     title: appName,
     appearance: options.night ? 'dark' as const : 'light' as const,
     tabs,
     selectedTab: tabs.find(tab => tab.id === options.selected)?.id ?? 'home',
-    ...(options.bars?.length ? { bars: options.bars } : {}),
     menu: [
       { id: 'ha', title: '连接 Home Assistant', icon: 'link' },
       { id: 'theme', title: options.christmas ? '关闭节日主题' : '开启节日主题', icon: 'snowflake' },
@@ -57,24 +72,6 @@ export function homeNavigation(options: {
 export type HomeNavigation = ReturnType<typeof homeNavigation>
 export type HomeMenuAction = HomeNavigation['menu'][number]['id']
 
-/** Reject stale or undeclared actions, even if another template used to offer them. */
-export function navigationAction(config: HomeNavigation, detail: unknown) {
-  if (!detail || typeof detail !== 'object' || !('id' in detail) || !('kind' in detail))
-    return
-  if (detail.kind === 'tab') {
-    const tab = config.tabs.find(item => item.id === detail.id)
-    if (tab)
-      return { kind: 'tab' as const, id: tab.id }
-  }
-  if (detail.kind === 'menu') {
-    const menu = config.menu.find(item => item.id === detail.id)
-    if (menu)
-      return { kind: 'menu' as const, id: menu.id }
-  }
-  if (detail.kind === 'segments' || detail.kind === 'tools' || detail.kind === 'header') {
-    const bar = config.bars?.find(bar => bar.kind === detail.kind)
-    const item = bar?.items.find(item => !item.disabled && item.id === detail.id)
-    if (item)
-      return { kind: detail.kind, id: item.id } as const
-  }
+export function menuAction(navigation: HomeNavigation, id: string) {
+  return navigation.menu.find(item => item.id === id)?.id
 }

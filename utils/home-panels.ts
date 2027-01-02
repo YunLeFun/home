@@ -1,5 +1,4 @@
 import { deviceGroups, deviceNames } from '~/constants/home-controls'
-import type { HomeTemplate } from '~/types'
 import type { HaHubSlotKey } from './ha-hub'
 import type { MobilePanel } from './home-navigation'
 import { changeLightMode, intensity, type RoomLighting, zones } from './scene3d/home-lights'
@@ -112,10 +111,4 @@ export function devicesPanel(select: (id: HaHubSlotKey) => void, manage: () => v
     })),
     { rows: [action('connection', '连接 Home Assistant', 'link', manage)] },
   ], dismiss)
-}
-
-export function footprintsPanel(plans: HomeTemplate[], active: string, select: (id: string) => void, dismiss: () => void) {
-  return declarePanel({ id: 'footprints', title: '家的足迹' }, [{
-    rows: plans.map((plan, index) => action(`plan${index}`, plan.name, 'house', () => select(plan.id), active === plan.id)),
-  }], dismiss)
 }

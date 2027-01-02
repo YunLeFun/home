@@ -32,3 +32,4 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@yunlefun/auth@0.7.4'
+  - '@yunlefun/vue@0.14.0'
