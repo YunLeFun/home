@@ -13,7 +13,7 @@ overrides:
   minimatch@<11.0.25: ^11.0.25
   node-forge@<1.5.0: ^1.5.0
   tar@<8.2.1: ^8.2.1
-  vue: 3.5.48
+  vue: 3.5.49
   vue-router: 5.7.7
 
 # The remaining advisory reaches Nuxt's build-time file matching through Nitro.
@@ -31,5 +31,4 @@ allowBuilds:
   workerd: true
 
 minimumReleaseAgeExclude:
-  - '@yunlefun/ui@0.0.7'
-  - '@yunlefun/auth@0.7.1'
+  - '@yunlefun/auth@0.7.4'

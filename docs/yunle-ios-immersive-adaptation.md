@@ -22,7 +22,9 @@
 
 ### 其他 Vue 应用如何复用
 
-`YunLeFun/design` 的 `@yunlefun/vue` 提供了 `YlfNativeNavigation`、`YlfNativeBar`、`YlfNativePanel`、`YlfNativeActionSheet`、`YlfNativeConfirm` 五个声明式组件（完整架构、14 项能力位表与 Web Resume 样板见 [渐进式原生 UI 指南](https://design.yunle.fun/guide/native-ui)），示例位于该仓库的 `packages/vue/components/native-navigation/demo.vue`。Nuxt 可注册 `@yunlefun/vue/nuxt`，普通 Vue 项目从 `@yunlefun/vue/components/YlfNativeNavigation.vue` 等子路径导入。
+`YunLeFun/design` 的 `@yunlefun/vue@0.13.0`（搭配 `@yunlefun/ui@^0.6.0`）已发布至 npm，与云乐坊 iOS TestFlight `0.2.0 (41)`（`getEnv().capabilities` + `showActionSheet` / `showConfirm`）配套，提供 `YlfNativeNavigation`、`YlfNativeBar`、`YlfNativePanel`、`YlfNativeActionSheet`、`YlfNativeConfirm` 五个声明式组件（完整架构、14 项能力位表与云简历 Web Resume 样板见 [渐进式原生 UI 指南](https://design.yunle.fun/guide/native-ui)），示例位于该仓库的 `packages/vue/components/native-navigation/demo.vue`。Nuxt 可注册 `@yunlefun/vue/nuxt`，普通 Vue 项目从 `@yunlefun/vue/components/YlfNativeNavigation.vue` 等子路径导入。
+
+按模块收益选配原生组件，不强求全量映射：推荐默认接入 `YlfNativeNavigation`（深色模式对齐 `html.dark.ylf-native-nav` `#000000` 底色）、`@yunlefun/auth/host` 原地 PKCE 登录（`requestWebsiteLogin` + `ylf:identityChanged` 去重同步）以及可选零坐标浮层（`YlfNativeConfirm` / `YlfNativeActionSheet`）。高频编辑器工具栏、富视觉弹窗和 3D / Canvas 画布保留 Web；而云居等 3D / WebGL 应用中，`YlfNativeBar` / `YlfNativePanel` 依然具备高帧率收益。
 
 一个页面只保留一个导航管理者。迁移家园时，可以复用 [homeNavigation](../utils/home-navigation.ts) 生成的 `nav` 和 [lightsPanel](../utils/home-panels.ts) 生成的 `lights`。下面展示已有声明与组件的对应关系。房间列表使用稳定的 `id` 与短标题 `title`。
 
@@ -54,6 +56,7 @@
 
 | 环境 | 导航与面板 |
 | --- | --- |
+| iOS 能力位协商（TestFlight 0.2.0 (41)+） | 通过 `getEnv().capabilities` 按能力位原子接管导航、固定栏位、面板行以及零坐标原生浮层 `showActionSheet` / `showConfirm` |
 | iOS JSAPI v9 | 系统标题、应用菜单、底部标签与原生浮动栏。内建户型的足迹、分区灯光、模拟设备列表和本地设备快捷控制用 SwiftUI 呈现 |
 | iOS JSAPI v8 | 标题、应用菜单、底部标签由宿主呈现。房间、场景操作和面板由页面呈现 |
 | 浏览器、Android、非授信页面、旧版或沉浸模式 | 页面保留完整导航与面板 |
@@ -74,6 +77,16 @@
 - `--app-safe-top` / `--app-safe-bottom` / `--app-safe-left` / `--app-safe-right`（像素整数）
 - `--app-capsule-right`（右上角悬浮胶囊所需右避让宽度，仅当 `titleBarVisible === false && capsuleVisible === true` 且胶囊位于右上区域时生效）
 - `--app-floating-bottom` 记录 iOS 临时隐藏标题栏后两侧悬浮按钮的下边缘。进入散步时将退出按钮和工具栏放在该位置下方，避免误触左侧的收起按钮。
+
+### 通用云应用直达链接
+
+通过扫码、分享卡片或系统相机拉起云乐坊 App 内指定子路径（例如家园 `/ha` 配对流程）时，统一使用已部署 `applinks:apps.yunle.fun` 的通用链接格式：
+
+```text
+https://apps.yunle.fun/app/<marketShortName>?path=<URLEncodedRelativePath>
+```
+
+敏感配对参数仅允许放在 `#fragment`（不会发往服务端）；目标页读取后应立即调用 `history.replaceState` 清除地址栏 hash。
 
 ## 2. CSS Token 与安全区规范
 
