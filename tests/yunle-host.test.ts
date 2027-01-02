@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeCapsuleClearance } from '~/composables/yunle-host'
+import { computeCapsuleClearance, resolveHomeHostCapabilities } from '~/composables/yunle-host'
 
 describe('yunle host capsule clearance', () => {
   it('reserves right clearance in immersive mode when capsule overlaps the top-right edge', () => {
@@ -34,5 +34,56 @@ describe('yunle host capsule clearance', () => {
       capsuleRect: { x: 12, y: 12, width: 84, height: 34 },
       viewportWidth: 390,
     })).toBe(0)
+  })
+})
+
+describe('yunle host capability negotiation', () => {
+  it('uses explicit env.capabilities while enforcing bridge permissions', () => {
+    expect(resolveHomeHostCapabilities({
+      envCapabilities: ['native.navigation', 'native.bar.segments', 'native.overlay.confirm'],
+      version: 9,
+      canNavigation: true,
+      canPanel: true,
+      canActionSheet: true,
+      canConfirm: false,
+    })).toEqual({
+      navigation: true,
+      panel: false,
+      bars: true,
+      barKinds: { header: false, segments: true, tools: false },
+      actionSheet: false,
+      confirm: false,
+    })
+  })
+
+  it('falls back to legacy bridge version when env.capabilities is absent', () => {
+    expect(resolveHomeHostCapabilities({
+      envCapabilities: undefined,
+      version: 9,
+      canNavigation: true,
+      canPanel: true,
+      canConfirm: true,
+    })).toEqual({
+      navigation: true,
+      panel: true,
+      bars: true,
+      barKinds: { header: true, segments: true, tools: true },
+      actionSheet: false,
+      confirm: true,
+    })
+
+    expect(resolveHomeHostCapabilities({
+      envCapabilities: [],
+      version: 8,
+      canNavigation: true,
+      canPanel: false,
+    })).toEqual({
+      navigation: true,
+      panel: false,
+      bars: false,
+      barKinds: { header: false, segments: false, tools: false },
+      actionSheet: false,
+      confirm: false,
+    })
   })
 })

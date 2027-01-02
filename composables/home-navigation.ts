@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onMounted, type Ref, shallowRef, watch } fro
 import type { HomeMenuAction, HomeNavigation, MobilePanel, NavigationBar } from '~/utils/home-navigation'
 import type { AppPanel, PanelDeclaration } from '~/utils/home-panels'
 import { navigationAction } from '~/utils/home-navigation'
-import { useYunleHost, type YlfBridge } from './yunle-host'
+import { resolveHomeHostCapabilities, useYunleHost, type YlfBridge } from './yunle-host'
 
 interface Screen {
   navigation: HomeNavigation
@@ -121,11 +121,29 @@ export function useHomeNavigation(options: {
     dialogOpen.value = Boolean(options.surface.value?.querySelector('dialog[open]'))
   }, { attributes: true, attributeFilter: ['open'], subtree: true })
   const installed = shallowRef<Screen | null>(null)
-  const capabilities = shallowRef({ navigation: false, panel: false, bars: false })
+  const capabilities = shallowRef({
+    navigation: false,
+    panel: false,
+    bars: false,
+    barKinds: { header: false, segments: false, tools: false },
+  })
   const eligible = computed(() => host.value.platform === 'ios' && host.value.trusted && host.value.titleBarVisible)
   const native = computed(() => installed.value !== null)
   const frames = useBarFrames(options.surface, computed(() => native.value && capabilities.value.bars))
-  const navigation = computed(() => eligible.value && capabilities.value.navigation && !dialogOpen.value ? options.navigation(frames.value) : null)
+  const navigation = computed(() => {
+    if (!eligible.value || !capabilities.value.navigation || dialogOpen.value)
+      return null
+    const raw = options.navigation(frames.value)
+    if (!raw)
+      return null
+    if (!raw.bars?.length)
+      return raw
+    const allowedBars = raw.bars.filter(bar => capabilities.value.barKinds[bar.kind])
+    if (allowedBars.length === raw.bars.length)
+      return raw
+    const { bars: _, ...base } = raw
+    return allowedBars.length ? { ...base, bars: allowedBars } : base
+  })
   const panel = computed(() => navigation.value && capabilities.value.panel ? options.panel() : null)
   const screen = computed(() => navigation.value ? { navigation: navigation.value, panel: panel.value?.payload ?? null } : null)
   const nativePanel = computed(() => Boolean(panel.value && installed.value?.panel?.id === panel.value.payload.id))
@@ -139,15 +157,32 @@ export function useHomeNavigation(options: {
   async function probe() {
     const request = ++revision
     const bridge = getBridge()
-    capabilities.value = { navigation: false, panel: false, bars: false }
+    capabilities.value = {
+      navigation: false,
+      panel: false,
+      bars: false,
+      barKinds: { header: false, segments: false, tools: false },
+    }
     if (!eligible.value || !bridge?.setAppNavigation || !bridge.canIUse)
       return
     const [nav, sheet] = await Promise.all([
       bridge.canIUse('setAppNavigation').catch(() => false),
       bridge.setAppPanel ? bridge.canIUse('setAppPanel').catch(() => false) : false,
     ])
-    if (request === revision)
-      capabilities.value = { navigation: nav === true, panel: sheet === true, bars: (bridge.version ?? 0) >= 9 }
+    if (request === revision) {
+      const resolved = resolveHomeHostCapabilities({
+        envCapabilities: host.value.capabilities,
+        version: bridge.version,
+        canNavigation: nav === true,
+        canPanel: sheet === true,
+      })
+      capabilities.value = {
+        navigation: resolved.navigation,
+        panel: resolved.panel,
+        bars: resolved.bars,
+        barKinds: resolved.barKinds,
+      }
+    }
   }
 
   function receive(event: Event) {

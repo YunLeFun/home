@@ -20,11 +20,37 @@ export interface YlfCapsuleRect {
   height: number
 }
 
+export interface YlfNativeActionSheetOption {
+  id: string
+  title: string
+  icon?: string
+  destructive?: boolean
+  disabled?: boolean
+}
+
+export interface YlfNativeActionSheetConfig {
+  version: 1
+  title: string
+  message?: string
+  cancelTitle?: string
+  actions: readonly YlfNativeActionSheetOption[]
+}
+
+export interface YlfNativeConfirmConfig {
+  version: 1
+  title: string
+  message?: string
+  confirmTitle: string
+  cancelTitle?: string
+  destructive?: boolean
+}
+
 export interface YlfHostEnv {
   platform: YlfPlatform
   appId?: string
   displayMode?: YlfDisplayMode
   trusted?: boolean
+  capabilities?: readonly string[]
   capsuleVisible?: boolean
   titleBarVisible?: boolean
   safeAreaInsets?: YlfSafeAreaInsets
@@ -38,6 +64,8 @@ export interface YlfBridge {
   getEnv?: () => Promise<YlfHostEnv>
   setAppNavigation?: (configuration: HomeNavigation | null) => Promise<boolean>
   setAppPanel?: (configuration: AppPanel | null) => Promise<boolean>
+  showActionSheet?: (configuration: YlfNativeActionSheetConfig) => Promise<string | null>
+  showConfirm?: (configuration: YlfNativeConfirmConfig) => Promise<boolean>
   hideCapsule?: () => Promise<void>
   showCapsule?: () => Promise<void>
   hideTitleBar?: () => Promise<void>
@@ -47,6 +75,51 @@ export interface YlfBridge {
   setClipboard?: (text: string) => Promise<void>
 }
 
+export interface ResolvedHostCapabilities {
+  navigation: boolean
+  panel: boolean
+  bars: boolean
+  barKinds: { header: boolean, segments: boolean, tools: boolean }
+  actionSheet: boolean
+  confirm: boolean
+}
+
+export function resolveHomeHostCapabilities(options: {
+  envCapabilities?: readonly string[] | null
+  version?: number
+  canNavigation: boolean
+  canPanel: boolean
+  canActionSheet?: boolean
+  canConfirm?: boolean
+}): ResolvedHostCapabilities {
+  const version = options.version ?? 0
+  if (Array.isArray(options.envCapabilities) && options.envCapabilities.length > 0) {
+    const set = new Set(options.envCapabilities)
+    const barKinds = {
+      header: options.canNavigation && set.has('native.bar.header'),
+      segments: options.canNavigation && set.has('native.bar.segments'),
+      tools: options.canNavigation && set.has('native.bar.tools'),
+    }
+    return {
+      navigation: options.canNavigation && set.has('native.navigation'),
+      panel: options.canPanel && set.has('native.panel'),
+      bars: barKinds.header || barKinds.segments || barKinds.tools,
+      barKinds,
+      actionSheet: options.canActionSheet === true && set.has('native.overlay.actionSheet'),
+      confirm: options.canConfirm === true && set.has('native.overlay.confirm'),
+    }
+  }
+  const hasBars = options.canNavigation && version >= 9
+  return {
+    navigation: options.canNavigation,
+    panel: options.canPanel,
+    bars: hasBars,
+    barKinds: { header: hasBars, segments: hasBars, tools: hasBars },
+    actionSheet: options.canActionSheet === true,
+    confirm: options.canConfirm === true,
+  }
+}
+
 interface HostState {
   inApp: boolean
   platform: YlfPlatform | null
@@ -54,6 +127,7 @@ interface HostState {
   titleBarVisible: boolean
   capsuleVisible: boolean
   trusted: boolean
+  capabilities: string[]
   safeAreaInsets: YlfSafeAreaInsets
   capsuleRect: YlfCapsuleRect | null
 }
@@ -145,9 +219,16 @@ export function useYunleHost() {
     titleBarVisible: false,
     capsuleVisible: false,
     trusted: false,
+    capabilities: [],
     safeAreaInsets: { ...ZERO_INSETS },
     capsuleRect: null,
   }))
+
+  const capabilitySet = computed<ReadonlySet<string>>(() => new Set(host.value.capabilities))
+
+  function hasCapability(name: string): boolean {
+    return capabilitySet.value.has(name)
+  }
 
   async function refreshEnv() {
     const bridge = getBridge()
@@ -160,6 +241,7 @@ export function useYunleHost() {
           titleBarVisible: false,
           capsuleVisible: false,
           trusted: false,
+          capabilities: [],
           safeAreaInsets: { ...ZERO_INSETS },
           capsuleRect: null,
         }
@@ -173,6 +255,9 @@ export function useYunleHost() {
       const displayMode: YlfDisplayMode = env?.displayMode ?? 'immersive'
       const titleBarVisible = env?.titleBarVisible ?? displayMode === 'titlebar'
       const capsuleVisible = env?.capsuleVisible ?? !titleBarVisible
+      const capabilities = Array.isArray(env?.capabilities)
+        ? env.capabilities.filter((item): item is string => typeof item === 'string')
+        : []
       host.value = {
         inApp: true,
         platform: env?.platform ?? 'ios',
@@ -180,6 +265,7 @@ export function useYunleHost() {
         titleBarVisible,
         capsuleVisible,
         trusted: Boolean(env?.trusted),
+        capabilities,
         safeAreaInsets: {
           top: clampPx(env?.safeAreaInsets?.top),
           bottom: clampPx(env?.safeAreaInsets?.bottom),
@@ -288,9 +374,46 @@ export function useYunleHost() {
     await setTitleBarVisible(!host.value.titleBarVisible)
   }
 
+  async function confirmNative(options: Omit<YlfNativeConfirmConfig, 'version'>): Promise<boolean | null> {
+    const bridge = getBridge()
+    if (!bridge?.showConfirm || !host.value.trusted)
+      return null
+    if (host.value.capabilities.length > 0 && !capabilitySet.value.has('native.overlay.confirm'))
+      return null
+    const supported = bridge.canIUse ? await bridge.canIUse('showConfirm').catch(() => false) : false
+    if (!supported)
+      return null
+    try {
+      return await bridge.showConfirm({ version: 1, ...options }) === true
+    }
+    catch {
+      return null
+    }
+  }
+
+  async function showActionSheetNative(options: Omit<YlfNativeActionSheetConfig, 'version'>): Promise<string | null | undefined> {
+    const bridge = getBridge()
+    if (!bridge?.showActionSheet || !host.value.trusted)
+      return undefined
+    if (host.value.capabilities.length > 0 && !capabilitySet.value.has('native.overlay.actionSheet'))
+      return undefined
+    const supported = bridge.canIUse ? await bridge.canIUse('showActionSheet').catch(() => false) : false
+    if (!supported)
+      return undefined
+    try {
+      const result = await bridge.showActionSheet({ version: 1, ...options })
+      return typeof result === 'string' ? result : null
+    }
+    catch {
+      return undefined
+    }
+  }
+
   return {
     getBridge,
     host,
+    capabilities: capabilitySet,
+    hasCapability,
     inApp: computed(() => host.value.inApp),
     platform: computed(() => host.value.platform),
     titleBarVisible: computed(() => host.value.titleBarVisible),
@@ -301,5 +424,7 @@ export function useYunleHost() {
     toggleImmersive,
     haptic: triggerHaptic,
     copyText,
+    confirmNative,
+    showActionSheetNative,
   }
 }

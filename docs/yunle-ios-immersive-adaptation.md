@@ -8,15 +8,45 @@
 
 | 接口 / 字段 | 用途 | 降级策略 |
 | --- | --- | --- |
-| `getEnv()` | 读取 `platform`、`displayMode`（`immersive` / `titlebar`）、`titleBarVisible`、`capsuleVisible`、`safeAreaInsets`、`capsuleRect` | 读取失败时保留默认安全区（`env(safe-area-inset-*)`），仅标记 `inApp = true` |
+| `getEnv()` | 读取 `platform`、`displayMode`（`immersive` / `titlebar`）、`titleBarVisible`、`capsuleVisible`、`capabilities`（细粒度原生 UI 能力位）、`safeAreaInsets`、`capsuleRect` | 读取失败时保留默认安全区（`env(safe-area-inset-*)`），仅标记 `inApp = true` |
 | `canIUse(method)` | 在调用 `haptic`、`setClipboard` 等可选能力前探测可用性并缓存结果 | 不支持时静默 no-op 或回退 Web API |
 | `setAppNavigation(config)` | iOS v8 起可声明标题、标签、菜单，v9 可附加标题操作、房间和场景工具栏 | 只在返回 `true` 后隐藏对应 Web 控件，附加栏被拒时重试基础配置 |
 | `setAppPanel(config)` | iOS v9 起可声明当前标签的按钮、分段选择和滑杆 | 返回失败时移除旧面板并显示网页面板 |
+| `showActionSheet(config)` | iOS 零坐标原生底部操作表（`UIAlertController.actionSheet`） | 不可用或被拒时返回 `undefined`，回退 Web `<dialog>` |
+| `showConfirm(config)` | iOS 零坐标原生确认弹窗（`UIAlertController.alert`） | 不可用或被拒时返回 `null`，回退 Web `<dialog>` |
 | `hideTitleBar()` / `showTitleBar()` | 在 `displayMode === 'titlebar'` 下按需临时隐藏/恢复原生导航栏 | 必须幂等封装；仅在状态确实变化时调用，异常静默吞掉 |
 | `haptic(style)` | 提供 `light` / `medium` / `heavy` / `success` 原生触感反馈 | 普通浏览器静默忽略 |
 | `setClipboard(text)` | WKWebView 限制 Web Clipboard API 时的剪贴板兜底 | 先尝试 `navigator.clipboard.writeText`，失败再调用桥接 |
 
 参考实现：[composables/yunle-host.ts](../composables/yunle-host.ts)。
+
+### 其他 Vue 应用如何复用
+
+`YunLeFun/design` 的 `@yunlefun/vue` 提供了 `YlfNativeNavigation`、`YlfNativeBar`、`YlfNativePanel`、`YlfNativeActionSheet`、`YlfNativeConfirm` 五个声明式组件（完整架构、14 项能力位表与 Web Resume 样板见 [渐进式原生 UI 指南](https://design.yunle.fun/guide/native-ui)），示例位于该仓库的 `packages/vue/components/native-navigation/demo.vue`。Nuxt 可注册 `@yunlefun/vue/nuxt`，普通 Vue 项目从 `@yunlefun/vue/components/YlfNativeNavigation.vue` 等子路径导入。
+
+一个页面只保留一个导航管理者。迁移家园时，可以复用 [homeNavigation](../utils/home-navigation.ts) 生成的 `nav` 和 [lightsPanel](../utils/home-panels.ts) 生成的 `lights`。下面展示已有声明与组件的对应关系。房间列表使用稳定的 `id` 与短标题 `title`。
+
+```vue
+<template>
+  <YlfNativeNavigation
+    v-model="tab" :title="nav.title" :tabs="nav.tabs" :menu="nav.menu"
+    :appearance="nav.appearance" :enabled="!editing" @menu="handleMenu"
+  >
+    <YlfNativeBar v-model="room" label="房间" :items="rooms" />
+    <HomeScene :room="room" />
+    <YlfNativePanel
+      :tab="lights.payload.id" :title="lights.payload.title"
+      :subtitle="lights.payload.subtitle" :sections="lights.payload.sections"
+      @change="event => lights.receive({ ...event, panel: lights.payload.id })"
+      @dismiss="lights.receive({ kind: 'dismiss', panel: lights.payload.id })"
+    />
+  </YlfNativeNavigation>
+</template>
+```
+
+页面用 Flex 或 Grid 摆放控件。组件负责探测能力、测量栏位、合并同帧变化和清理原生视图。导航需要 2 至 5 个标签，面板的 `tab` 要与当前标签匹配。v9 支持操作、选择和滑块。开发版 v10 还支持开关、只读信息、进度和文本提交。遇到当前版本不支持的行时，整个面板保留 Web 交互。
+
+家园当前仍使用下文的专用适配器。切换到组件时需同时移除旧的 `useHomeNavigation` 写入，避免两个来源争用同一套宿主控件。高频移动的热点、漫游摇杆和 3D 动画继续由 Web 场景处理。
 
 ### 家园首页的原生渲染范围
 
@@ -67,7 +97,7 @@ top: calc(10px + var(--safe-top));
 right: max(12px, var(--safe-right), var(--app-capsule-right, 0px));
 ```
 
-5. 胶囊避让计算规则（参考 [`computeCapsuleClearance`](../composables/yunle-host.ts#L74-L89)）：
+5. 胶囊避让计算规则（参考 [`computeCapsuleClearance`](../composables/yunle-host.ts)）：
    - `titleBarVisible === true` 或 `capsuleVisible === false` → `0px`
    - 胶囊 `y >= -4 && y < 120` 且 `x > viewportWidth * 0.45` → `viewportWidth - rect.x + 8`
 
@@ -125,13 +155,26 @@ right: max(12px, var(--safe-right), var(--app-capsule-right, 0px));
 ```js
 window.__ylfCalls = []
 window.ylf = {
-  version: 1,
+  version: 9,
   inYunleApp: true,
   canIUse: async () => true,
   getEnv: async () => ({
     platform: 'ios',
     displayMode: 'immersive', // 或 'titlebar'
-    titleBarVisible: false,   // titlebar 模式下初始为 true
+    trusted: true,
+    capabilities: [
+      'native.navigation',
+      'native.bar.header',
+      'native.bar.segments',
+      'native.bar.tools',
+      'native.panel',
+      'native.panel.row.action',
+      'native.panel.row.choice',
+      'native.panel.row.slider',
+      'native.overlay.actionSheet',
+      'native.overlay.confirm',
+    ],
+    titleBarVisible: false, // titlebar 模式下初始为 true
     capsuleVisible: true,
     safeAreaInsets: { top: 59, bottom: 34, left: 0, right: 0 },
     capsuleRect: { x: 294, y: 63, width: 84, height: 34 },
