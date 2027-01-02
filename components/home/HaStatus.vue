@@ -3,6 +3,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 const props = defineProps({
   local: Boolean,
   bridge: Boolean,
+  remote: Boolean,
+  loggedIn: Boolean,
+  remoteConfigured: Boolean,
+  connecting: Boolean,
+  configuring: Boolean,
   live: Boolean,
   lights: Boolean,
   phase: { type: String, default: null },
@@ -20,7 +25,7 @@ const props = defineProps({
   notice: { type: String, default: null },
   textFor: { type: Function, default: null },
 })
-const emit = defineEmits(['toggle', 'authorize', 'choose', 'tab'])
+const emit = defineEmits(['toggle', 'authorize', 'choose', 'tab', 'login', 'configure'])
 const groups = [
   { name: '主卧', keys: ['night-light', 'main', 'television', 'fan'] },
   { name: '客厅', keys: ['air-conditioner', 'curtain', 'robot-vacuum'] },
@@ -72,7 +77,7 @@ const time = computed(() => now.value.toLocaleTimeString('zh-CN', { hour: '2-dig
 const day = computed(() => now.value.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }))
 const body = ref(null)
 watch(
-  () => [props.lights, props.selected],
+  () => [props.lights, props.selected, props.configuring],
   () => {
     if (body.value) body.value.scrollTop = 0
   },
@@ -155,7 +160,7 @@ const night = computed(() => props.phase === 'night')
       </button>
     </nav>
     <div ref="body" class="hub-scroll">
-      <slot v-if="lights || selected" />
+      <slot v-if="lights || selected || configuring" />
       <div v-else class="ha-list">
         <div v-for="group in groups" :key="group.name" role="group" :aria-label="group.name">
           <h3>{{ group.name }}</h3>
@@ -187,8 +192,34 @@ const night = computed(() => props.phase === 'night')
         </div>
       </div>
     </div>
-    <footer v-if="!local" class="ha-top">
-      <div class="hub-link"><span>模拟模式</span><span>{{bridge ? '屋主登录后可连接 HA' : '真机控制仅限本机'}}</span></div>
+    <footer v-if="!local && bridge" class="ha-top">
+      <div class="hub-link"><span>模拟模式</span><span>屋主登录后可连接 HA</span></div>
+    </footer>
+    <footer v-else-if="!local && !bridge" class="ha-top">
+      <p v-if="notice" role="status">{{ notice }}</p>
+      <div v-if="!loggedIn" class="hub-link">
+        <span>模拟模式</span>
+        <button type="button" class="ha-action" @click="emit('login')">登录连接 HA</button>
+      </div>
+      <div v-else-if="!remoteConfigured" class="hub-link">
+        <span>Home Assistant</span>
+        <button type="button" class="ha-action" @click="emit('configure')">连接我的 HA</button>
+      </div>
+      <template v-else>
+        <div class="hub-link">
+          <button type="button" role="switch" aria-label="HA 状态同步" :aria-checked="live" @click="emit('toggle')">
+            <i />HA 同步
+          </button>
+          <span v-if="live">
+            {{ failed ? '连接异常' : connecting || !report ? '连接中…' : `直连控制 · ${online} 台在线` }}
+          </span>
+          <span v-else>已暂停</span>
+        </div>
+        <div class="hub-auth">
+          <span>令牌仅存本机</span>
+          <button type="button" class="ha-action" @click="emit('configure')">连接设置</button>
+        </div>
+      </template>
     </footer>
     <footer v-else class="ha-top">
       <p v-if="notice" role="status">{{ notice }}</p>

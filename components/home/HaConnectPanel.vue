@@ -1,0 +1,667 @@
+<script setup lang="ts">
+import { computed, reactive, shallowRef, useId, watch } from 'vue'
+import type { HaHubDiscovery } from '~/composables/ha-remote-hub'
+import { HA_HUB_SLOTS, summarizeWasherSupport } from '~/utils/ha-hub'
+import type { HaHubEntityMap, HaHubSlotKey, HaHubStoredConfig } from '~/utils/ha-hub'
+import { normalizeHaBaseUrl } from '~/utils/home-assistant'
+
+const props = defineProps<{
+  loggedIn: boolean
+  securePage: boolean
+  config: HaHubStoredConfig | null
+  hasSavedToken: (baseUrl: string) => boolean
+  onTest: (baseUrl: string, token: string) => Promise<HaHubDiscovery>
+  onSave: (payload: { baseUrl: string, token: string, entities: HaHubEntityMap }) => Promise<void>
+  onForget: () => void
+}>()
+
+const emit = defineEmits<{
+  close: []
+  login: []
+}>()
+
+const urlId = `ha-hub-url-${useId()}`
+const tokenId = `ha-hub-token-${useId()}`
+
+const baseUrl = shallowRef('')
+const token = shallowRef('')
+const discovery = shallowRef<HaHubDiscovery | null>(null)
+const selected = reactive<Partial<Record<HaHubSlotKey, string>>>({})
+const busy = shallowRef(false)
+const message = shallowRef('')
+const error = shallowRef('')
+const confirmForget = shallowRef(false)
+
+watch(() => props.config, (cfg) => {
+  if (!cfg)
+    return
+  if (!baseUrl.value)
+    baseUrl.value = cfg.baseUrl
+  for (const slot of HA_HUB_SLOTS) {
+    if (!selected[slot.key] && cfg.entities[slot.key])
+      selected[slot.key] = cfg.entities[slot.key]
+  }
+}, { immediate: true })
+
+const savedTokenExists = computed(() => {
+  if (!baseUrl.value.trim())
+    return false
+  return props.hasSavedToken(baseUrl.value)
+})
+
+const urlDiagnostic = computed(() => {
+  const value = baseUrl.value.trim()
+  if (!value)
+    return ''
+  try {
+    normalizeHaBaseUrl(value, props.securePage)
+    return ''
+  }
+  catch (cause) {
+    if (props.securePage && /^http:\/\//i.test(value))
+      return '线上 HTTPS 页面需使用 HTTPS / WSS 地址（例如 Cloudflare Tunnel、反向代理或 Tailscale Funnel）。'
+    return cause instanceof Error ? cause.message : '请输入有效的 HA 地址'
+  }
+})
+
+const canScan = computed(() => {
+  if (busy.value || !props.loggedIn || !baseUrl.value.trim() || Boolean(urlDiagnostic.value))
+    return false
+  return Boolean(token.value.trim() || savedTokenExists.value)
+})
+
+const selectedMap = computed<HaHubEntityMap>(() => {
+  const map: HaHubEntityMap = {}
+  for (const slot of HA_HUB_SLOTS) {
+    const val = selected[slot.key]?.trim()
+    if (val)
+      map[slot.key] = val
+  }
+  return map
+})
+
+const hasAnySelected = computed(() => Object.keys(selectedMap.value).length > 0)
+
+const washerSlot = computed(() => HA_HUB_SLOTS[0]!)
+const otherSlots = computed(() => HA_HUB_SLOTS.slice(1))
+
+const washerSupport = computed(() => {
+  const id = selected.washer
+  if (!id || !discovery.value)
+    return null
+  return summarizeWasherSupport(id, discovery.value.entities, discovery.value.registry)
+})
+
+const washerBadge = computed(() => {
+  if (!selected.washer)
+    return { text: '未绑定', tone: 'muted' }
+  if (!washerSupport.value)
+    return { text: '已选实体', tone: 'info' }
+  if (washerSupport.value.hasSoakDryPreset) {
+    return washerSupport.value.remoteState === 'on'
+      ? { text: '一键浸泡 + 烘干可用', tone: 'ok' }
+      : { text: '支持浸泡 + 烘干（待机身允许远程）', tone: 'warn' }
+  }
+  if (washerSupport.value.hasStartStop)
+    return { text: '支持基础启停', tone: 'info' }
+  return { text: '缺少控制按钮', tone: 'warn' }
+})
+
+const canSave = computed(() => (
+  !busy.value
+  && props.loggedIn
+  && !urlDiagnostic.value
+  && Boolean(baseUrl.value.trim())
+  && (Boolean(token.value.trim()) || savedTokenExists.value)
+  && hasAnySelected.value
+))
+
+function optionsFor(slotKey: HaHubSlotKey) {
+  const list = discovery.value?.candidates[slotKey] ?? []
+  const current = selected[slotKey]
+  if (current && !list.some(item => item.entityId === current))
+    return [{ entityId: current, name: current, state: '', area: undefined, score: 0 }, ...list]
+  return list
+}
+
+function formatOptionLabel(item: { entityId: string, name: string, area?: string }) {
+  const prefix = item.area ? `[${item.area}] ` : ''
+  return `${prefix}${item.name}`
+}
+
+async function scan() {
+  if (!canScan.value)
+    return
+  busy.value = true
+  error.value = ''
+  message.value = ''
+  confirmForget.value = false
+  try {
+    const result = await props.onTest(baseUrl.value, token.value)
+    discovery.value = result
+    baseUrl.value = result.baseUrl
+    let matchedCount = 0
+    for (const slot of HA_HUB_SLOTS) {
+      const next = result.discovered[slot.key] ?? ''
+      selected[slot.key] = next
+      if (next)
+        matchedCount += 1
+    }
+    message.value = matchedCount
+      ? `已自动匹配 ${matchedCount} 台设备，核对后点击下方保存即可启用`
+      : '连接成功，未自动匹配到设备，请手动下拉选择实体'
+  }
+  catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '连接 Home Assistant 失败'
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function save() {
+  if (!canSave.value)
+    return
+  busy.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    await props.onSave({
+      baseUrl: baseUrl.value,
+      token: token.value,
+      entities: selectedMap.value,
+    })
+    token.value = ''
+    emit('close')
+  }
+  catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '保存连接配置失败'
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+function requestForget() {
+  confirmForget.value = true
+}
+
+function cancelForget() {
+  confirmForget.value = false
+}
+
+function doForget() {
+  confirmForget.value = false
+  props.onForget()
+  discovery.value = null
+  token.value = ''
+  for (const slot of HA_HUB_SLOTS)
+    selected[slot.key] = ''
+  message.value = '已清除本机连接与令牌'
+}
+</script>
+
+<template>
+  <section class="ha-connect" aria-label="连接 Home Assistant">
+    <header class="ha-connect__header">
+      <div>
+        <small class="ha-connect__eyebrow">HOME ASSISTANT 直连</small>
+        <h3 class="ha-connect__title">
+          连接我的 HA
+        </h3>
+      </div>
+      <button type="button" class="ha-connect__close" aria-label="关闭连接设置" @click="emit('close')">
+        <span class="i-carbon-close" aria-hidden="true" />
+      </button>
+    </header>
+
+    <div v-if="!loggedIn" class="ha-connect__auth">
+      <p class="ha-connect__text">
+        登录云乐账号后，可将 HA 连接与令牌按账号仅保存在当前设备本地（不上传云端）。
+      </p>
+      <button type="button" class="ha-connect__btn ha-connect__btn--primary" @click="emit('login')">
+        登录云乐账号
+      </button>
+    </div>
+
+    <form v-else class="ha-connect__form" @submit.prevent="scan">
+      <label class="ha-connect__field" :for="urlId">
+        <span class="ha-connect__label-row">
+          <span>HA 地址</span>
+        </span>
+        <input
+          :id="urlId"
+          v-model="baseUrl"
+          class="ha-connect__input"
+          type="url"
+          placeholder="https://ha.example.com"
+          autocomplete="url"
+          required
+          :disabled="busy"
+        >
+        <small v-if="urlDiagnostic" class="ha-connect__error-text">{{ urlDiagnostic }}</small>
+      </label>
+
+      <label class="ha-connect__field" :for="tokenId">
+        <span class="ha-connect__label-row">
+          <span>长期访问令牌</span>
+          <span v-if="savedTokenExists" class="ha-connect__saved">本机已保存</span>
+        </span>
+        <input
+          :id="tokenId"
+          v-model="token"
+          class="ha-connect__input"
+          type="password"
+          :placeholder="savedTokenExists ? '留空复用本机已保存令牌' : '粘贴 HA 长期访问令牌'"
+          autocomplete="off"
+          :required="!savedTokenExists"
+          :disabled="busy"
+        >
+      </label>
+
+      <details class="ha-connect__guide">
+        <summary>手机直连说明</summary>
+        <ul>
+          <li>在 HA 左下角头像 → 安全 → 底部创建「长期访问令牌」。</li>
+          <li>建议在 HA 使用 Cloudflare Tunnel、反向代理或 Tailscale Funnel 提供 HTTPS / WSS 地址（反代需在 HA 配置 <code>trusted_proxies</code>）。</li>
+          <li>令牌只保存在当前设备浏览器 / 云乐坊 App 本地，按账号隔离，绝不上传云端。</li>
+        </ul>
+      </details>
+
+      <button type="submit" class="ha-connect__btn" :disabled="!canScan">
+        {{ busy ? '正在扫描设备…' : '扫描并匹配全屋设备' }}
+      </button>
+
+      <p v-if="error" class="ha-connect__error-text" role="alert">
+        {{ error }}
+      </p>
+      <p v-if="message" class="ha-connect__ok-text" role="status">
+        {{ message }}
+      </p>
+
+      <div v-if="discovery || config" class="ha-connect__mapping">
+        <div class="ha-connect__washer-card">
+          <div class="ha-connect__label-row">
+            <strong>{{ washerSlot.label }}</strong>
+            <span class="ha-connect__badge" :data-tone="washerBadge.tone">{{ washerBadge.text }}</span>
+          </div>
+          <small class="ha-connect__hint">{{ washerSlot.hint }}</small>
+          <select
+            v-model="selected[washerSlot.key]"
+            class="ha-connect__select"
+            :disabled="busy"
+          >
+            <option value="">
+              不绑定
+            </option>
+            <option
+              v-for="item in optionsFor(washerSlot.key)"
+              :key="item.entityId"
+              :value="item.entityId"
+            >
+              {{ formatOptionLabel(item) }}
+            </option>
+          </select>
+        </div>
+
+        <div class="ha-connect__others">
+          <label
+            v-for="slot in otherSlots"
+            :key="slot.key"
+            class="ha-connect__slot"
+          >
+            <span class="ha-connect__slot-head">
+              <strong>{{ slot.label }}</strong>
+              <small>{{ slot.group }}</small>
+            </span>
+            <select
+              v-model="selected[slot.key]"
+              class="ha-connect__select"
+              :disabled="busy"
+            >
+              <option value="">
+                不绑定
+              </option>
+              <option
+                v-for="item in optionsFor(slot.key)"
+                :key="item.entityId"
+                :value="item.entityId"
+              >
+                {{ formatOptionLabel(item) }}
+              </option>
+            </select>
+          </label>
+        </div>
+
+        <button
+          type="button"
+          class="ha-connect__btn ha-connect__btn--primary"
+          :disabled="!canSave"
+          @click="save"
+        >
+          {{ busy ? '正在连接…' : '保存并启用真机控制' }}
+        </button>
+      </div>
+
+      <div v-if="config" class="ha-connect__forget">
+        <button
+          v-if="!confirmForget"
+          type="button"
+          class="ha-connect__forget-trigger"
+          :disabled="busy"
+          @click="requestForget"
+        >
+          清除本机连接与令牌
+        </button>
+        <div v-else class="ha-connect__confirm-row">
+          <small>确定清除本机 HA 地址与令牌？</small>
+          <div>
+            <button type="button" class="ha-connect__btn-mini" @click="cancelForget">
+              取消
+            </button>
+            <button type="button" class="ha-connect__btn-mini is-danger" @click="doForget">
+              确认清除
+            </button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </section>
+</template>
+
+<style scoped>
+.ha-connect {
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px 18px;
+  color: var(--brand-ink);
+}
+
+.ha-connect__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ha-connect__eyebrow {
+  display: block;
+  color: var(--brand-faint);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.ha-connect__title {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.ha-connect__close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--brand-glass-sunken);
+  color: var(--brand-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ha-connect__auth,
+.ha-connect__form {
+  display: grid;
+  gap: 12px;
+}
+
+.ha-connect__text {
+  margin: 0;
+  color: var(--brand-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ha-connect__field {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ha-connect__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ha-connect__saved {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tone-active-soft);
+  color: var(--tone-active);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ha-connect__input,
+.ha-connect__select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--brand-line-strong);
+  border-radius: 10px;
+  background: var(--brand-surface-raised);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.ha-connect__input:focus,
+.ha-connect__select:focus {
+  border-color: var(--brand-primary);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(var(--brand-focus-rgb), 0.2);
+}
+
+.ha-connect__guide {
+  color: var(--brand-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.ha-connect__guide summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ha-connect__guide ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+}
+
+.ha-connect__guide code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--brand-glass-sunken);
+  font-size: 10px;
+}
+
+.ha-connect__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--brand-line-strong);
+  border-radius: 12px;
+  background: var(--brand-glass-strong);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ha-connect__btn--primary {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--ylf-c-text-on-accent);
+}
+
+.ha-connect__btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ha-connect__error-text {
+  margin: 0;
+  color: var(--tone-danger);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ha-connect__ok-text {
+  margin: 0;
+  color: var(--tone-active);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ha-connect__mapping {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--brand-line);
+}
+
+.ha-connect__washer-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 11px;
+  border: 1px solid color-mix(in oklab, var(--brand-primary) 38%, var(--brand-line));
+  border-radius: 12px;
+  background: var(--brand-primary-soft);
+}
+
+.ha-connect__hint {
+  color: var(--brand-muted);
+  font-size: 11px;
+}
+
+.ha-connect__badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ha-connect__badge[data-tone='ok'] {
+  background: var(--tone-active-soft);
+  color: var(--tone-active);
+}
+
+.ha-connect__badge[data-tone='warn'] {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+
+.ha-connect__badge[data-tone='info'] {
+  background: var(--brand-glass-strong);
+  color: var(--brand-primary);
+}
+
+.ha-connect__badge[data-tone='muted'] {
+  background: var(--brand-glass-sunken);
+  color: var(--brand-muted);
+}
+
+.ha-connect__others {
+  display: grid;
+  gap: 8px;
+}
+
+.ha-connect__slot {
+  display: grid;
+  gap: 4px;
+}
+
+.ha-connect__slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.ha-connect__slot-head small {
+  color: var(--brand-muted);
+  font-size: 10px;
+}
+
+.ha-connect__forget {
+  padding-top: 4px;
+  border-top: 1px solid var(--brand-line);
+}
+
+.ha-connect__forget-trigger {
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--tone-danger);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ha-connect__confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ha-connect__confirm-row > div {
+  display: flex;
+  gap: 6px;
+}
+
+.ha-connect__confirm-row small {
+  color: var(--tone-danger);
+  font-size: 11px;
+}
+
+.ha-connect__btn-mini {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--brand-line-strong);
+  border-radius: 8px;
+  background: var(--brand-glass);
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ha-connect__btn-mini.is-danger {
+  border-color: var(--tone-danger);
+  background: var(--tone-danger);
+  color: #fff;
+}
+
+@media (max-width: 720px) {
+  .ha-connect__input,
+  .ha-connect__select {
+    font-size: 16px;
+  }
+}
+</style>

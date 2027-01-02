@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { isLocalPanel, ownerHeaders } from '~/utils/local-account'
+import { useHaRemoteHub } from '~/composables/ha-remote-hub'
+import type { HaHubSlotKey } from '~/utils/ha-hub'
 import HaStatus from './HaStatus.vue'
 import HaQuick from './HaQuick.vue'
+import HaConnectPanel from './HaConnectPanel.vue'
 import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import { type SceneWeather, SCENE_WEATHER_OPTIONS, useRainAmbiance } from '~/composables/scene-weather'
 import type { HomeThemeId } from '~/composables/home-theme'
@@ -122,11 +125,13 @@ function toggleLightZone(zone: Zone) {
 function switchHub(tab: string) {
   const next = tab === 'lights' ? 'lights' : 'devices'
   remoteOpen.value = false
+  haConfigOpen.value = false
   lightingMenu.value = next === 'lights'
   emit('hubTabChange', next)
 }
 function openHubTab(tab: 'devices' | 'lights') {
   remoteOpen.value = false
+  haConfigOpen.value = false
   lightingMenu.value = tab === 'lights'
 }
 function closeLights() {
@@ -138,6 +143,7 @@ function revealHub() {
 }
 watch([() => props.home.template.id, () => props.editMode], () => {
   lightingMenu.value = false
+  haConfigOpen.value = false
 })
 const weatherMeta = computed(() => SCENE_WEATHER_OPTIONS.find(option => option.id === props.weather) ?? SCENE_WEATHER_OPTIONS[0])
 const rain = useRainAmbiance()
@@ -213,12 +219,25 @@ interface Snapshot {
   items: Record<string, Reading>
   actions?: Record<string, string[]>
 }
-const { ownerAccess, refresh: refreshAccount } = useYunleSession()
+const { ownerAccess, isAuthenticated, login: loginYunle, refresh: refreshAccount } = useYunleSession()
 const localBridge = isLocalPanel()
+const remoteHub = useHaRemoteHub()
+const haConfigOpen = shallowRef(false)
 const linkOn = shallowRef(false),
   report = shallowRef<Snapshot | null>(null),
   failed = shallowRef(false)
-const live = computed(() => ownerAccess.value && linkOn.value && props.home.template.id === 'my-home' && !props.editMode)
+const live = computed(() =>
+  (localBridge
+    ? ownerAccess.value && linkOn.value
+    : isAuthenticated.value && remoteHub.configured.value && remoteHub.enabled.value)
+  && props.home.template.id === 'my-home'
+  && !props.editMode,
+)
+const activeReport = computed<Snapshot | null>(() => (localBridge ? report.value : remoteHub.report.value))
+const activeFailed = computed(() => (localBridge ? failed.value : remoteHub.failed.value))
+const activeNotice = computed(() => (localBridge ? notice.value : remoteHub.notice.value))
+const activeSending = computed(() => (localBridge ? sending.value : remoteHub.sending.value))
+const activeRestoring = computed(() => (localBridge ? restoring.value : remoteHub.status.value === 'connecting'))
 const names: Record<string, string> = {
   'night-light': '主卧米家台灯',
   washer: '阳台洗烘机',
@@ -232,9 +251,9 @@ const names: Record<string, string> = {
 }
 const known = (r?: Reading): r is Reading => !!r && !['unknown', 'unavailable', 'unbound'].includes(r.state)
 function textFor(k: string) {
-  const all = report.value?.items,
+  const all = activeReport.value?.items,
     r = all?.[k]
-  if (!all || !r) return failed.value ? '未连接' : '读取中…'
+  if (!all || !r) return activeFailed.value ? '未连接' : '读取中…'
   const translated: Record<string, string> = {
     off: '关闭',
     on: '开启',
@@ -277,7 +296,7 @@ function textFor(k: string) {
 }
 function applyHA() {
   if (!scene || !live.value) return
-  const data = report.value?.items
+  const data = activeReport.value?.items
   const visual = { ...props.visuals }
   const deskLamp = data?.['night-light']
   visual['night-light'] = {
@@ -306,28 +325,80 @@ function applyHA() {
   scene.invalidate()
 }
 
+const confirmDialog = shallowRef<HTMLDialogElement | null>(null)
+const confirmState = shallowRef<{ title: string, message: string, confirmLabel: string, danger?: boolean } | null>(null)
+let confirmResolver: ((ok: boolean) => void) | null = null
+function askConfirm(options: { title: string, message: string, confirmLabel: string, danger?: boolean }): Promise<boolean> {
+  if (confirmResolver) {
+    confirmResolver(false)
+    confirmResolver = null
+  }
+  confirmState.value = options
+  return new Promise((resolve) => {
+    confirmResolver = resolve
+    const dialog = confirmDialog.value
+    if (!dialog) {
+      confirmResolver = null
+      resolve(false)
+      return
+    }
+    if (!dialog.open) dialog.showModal()
+  })
+}
+function finishConfirm(ok: boolean) {
+  if (ok) haptic('medium')
+  const resolve = confirmResolver
+  confirmResolver = null
+  if (confirmDialog.value?.open) confirmDialog.value.close()
+  resolve?.(ok)
+}
+onUnmounted(() => {
+  if (confirmResolver) {
+    confirmResolver(false)
+    confirmResolver = null
+  }
+})
+
 const controlSession = shallowRef(''),
   selectedHA = shallowRef('washer'),
   notice = shallowRef(''),
   sending = shallowRef(false)
 const remoteOpen = shallowRef(false)
+function openHaConfig() {
+  lightingMenu.value = false
+  remoteOpen.value = false
+  revealHub()
+  haConfigOpen.value = true
+}
+function triggerHaLogin() {
+  void loginYunle().catch(() => {
+    remoteHub.notice.value = '暂时无法发起登录，请稍后重试'
+  })
+}
 function chooseRemote(k: string) {
-  if (!ownerAccess.value) {
+  const canControl = localBridge ? ownerAccess.value : live.value
+  if (!canControl) {
     if (k === 'curtain') cycleCurtain()
     else if (k === 'washer') washerInfo.value?.showModal()
     else if (k === 'main' || k === 'second') emit('roomSelect', k === 'main' ? 'home-bedroom-a' : 'home-bedroom-b')
     else if (k in HOME_DEVICES) emit('select', k as DeviceKind)
     return
   }
-  if (sending.value) return
+  if (activeSending.value) return
   lightingMenu.value = false
+  haConfigOpen.value = false
   revealHub()
   selectedHA.value = k
-  notice.value = ''
+  if (localBridge) notice.value = ''
+  else remoteHub.notice.value = ''
   remoteOpen.value = true
 }
-const controls = computed(() => (controlSession.value ? report.value?.actions : undefined))
-const actions = computed(() => controls.value?.[selectedHA.value] || [])
+const activeControls = computed<Record<string, string[]> | undefined>(() =>
+  localBridge
+    ? (controlSession.value ? report.value?.actions : undefined)
+    : (remoteHub.status.value === 'connected' ? remoteHub.report.value?.actions as Record<string, string[]> | undefined : undefined),
+)
+const actions = computed(() => activeControls.value?.[selectedHA.value] || [])
 const rememberKey = 'yunhome.ha.browser.v1'
 const remembered = shallowRef(''),
   restoring = shallowRef(false)
@@ -342,7 +413,7 @@ function remember(value: string) {
 }
 onMounted(() => {
   try {
-    if (!ownerAccess.value) return
+    if (!localBridge || !ownerAccess.value) return
     remembered.value = localStorage.getItem(rememberKey) || ''
     if (remembered.value && localStorage.getItem(rememberKey + '.paused') !== 'yes' && !location.search.includes('filming'))
       linkOn.value = true
@@ -351,6 +422,10 @@ onMounted(() => {
   }
 })
 function toggleHA() {
+  if (!localBridge) {
+    remoteHub.toggleEnabled()
+    return
+  }
   if (!ownerAccess.value) return
   linkOn.value = !linkOn.value
   try {
@@ -383,9 +458,15 @@ function releaseHA() {
 }
 onUnmounted(releaseHA)
 async function authorizeHA() {
-  if (restoring.value) return
+  if (!localBridge || restoring.value) return
   if (remembered.value) {
-    if (!window.confirm('解除此浏览器的自动授权？下次控制需要重新授权。')) return
+    const confirmed = await askConfirm({
+      title: '解除自动授权',
+      message: '解除此浏览器的自动授权？下次控制需要重新授权。',
+      confirmLabel: '解除授权',
+      danger: true,
+    })
+    if (!confirmed) return
     restoring.value = true
     try {
       const result = await api('forget', { binding: remembered.value })
@@ -428,29 +509,61 @@ async function authorizeHA() {
 }
 async function sendHA(label: string) {
   const key = selectedHA.value
-  if (!live.value || !actions.value.includes(label) || sending.value) return
+  if (!live.value || !actions.value.includes(label) || activeSending.value) return
   const isSoakDry = key === 'washer' && label === '浸泡 + 烘干'
-  const prompt = isSoakDry
-    ? '将操作真实设备「阳台洗烘机」：一键开启浸泡 + 烘干（智能洗 · 浸泡 20 分钟 · 智能烘干/储藏；若已关机将先自动开机并开始洗涤）。确认执行？'
-    : '将操作真实设备「' + names[key] + '」：' + label + '。确认执行？'
-  if (!window.confirm(prompt)) return
-  sending.value = true
-  notice.value = isSoakDry ? '正在依次设置浸泡 + 烘干并启动…' : '发送中…'
+  const confirmed = await askConfirm({
+    title: isSoakDry ? '一键开启浸泡 + 烘干' : `确认操作${names[key] ?? '设备'}`,
+    message: isSoakDry
+      ? '将操作真实设备「阳台洗烘机」：一键开启浸泡 + 烘干（智能洗 · 浸泡 20 分钟 · 智能烘干/储藏；若已关机将先自动开机并开始洗涤）。确认执行？'
+      : '将操作真实设备「' + names[key] + '」：' + label + '。确认执行？',
+    confirmLabel: isSoakDry ? '立即启动' : '确认执行',
+  })
+  if (!confirmed) return
+  if (localBridge) {
+    sending.value = true
+    notice.value = isSoakDry ? '正在依次设置浸泡 + 烘干并启动…' : '发送中…'
+    try {
+      await api('send', { key, label })
+      notice.value = 'HA 已接收，请查看设备上报状态'
+    } catch (e) {
+      const payload = e && typeof e === 'object' && 'payload' in e ? (e as { payload?: { completedSteps?: number } }).payload : undefined
+      if (e instanceof Error && e.message === '409') notice.value = '状态已变化，本次未执行'
+      else if (payload && typeof payload.completedSteps === 'number' && payload.completedSteps > 0)
+        notice.value = '部分设置未确认完成，已停止后续启动，请先核对洗衣机状态'
+      else notice.value = '未确认执行结果，请先核对设备状态'
+    } finally {
+      sending.value = false
+      rerun()
+    }
+    return
+  }
+  remoteHub.notice.value = isSoakDry ? '正在依次设置浸泡 + 烘干并启动…' : '发送中…'
   try {
-    await api('send', { key, label })
-    notice.value = 'HA 已接收，请查看设备上报状态'
+    await remoteHub.sendCommand(key as HaHubSlotKey, label)
+    remoteHub.notice.value = 'HA 已接收，请查看设备上报状态'
   } catch (e) {
     const payload = e && typeof e === 'object' && 'payload' in e ? (e as { payload?: { completedSteps?: number } }).payload : undefined
-    if (e instanceof Error && e.message === '409') notice.value = '状态已变化，本次未执行'
+    if (e instanceof Error && e.message === '409') remoteHub.notice.value = '状态已变化，本次未执行'
+    else if (e instanceof Error && e.message === '429') remoteHub.notice.value = '操作过于频繁，请稍后再试'
     else if (payload && typeof payload.completedSteps === 'number' && payload.completedSteps > 0)
-      notice.value = '部分设置未确认完成，已停止后续启动，请先核对洗衣机状态'
-    else notice.value = '未确认执行结果，请先核对设备状态'
-  } finally {
-    sending.value = false
-    rerun()
+      remoteHub.notice.value = '部分设置未确认完成，已停止后续启动，请先核对洗衣机状态'
+    else remoteHub.notice.value = '未确认执行结果，请先核对设备状态'
   }
 }
 watch(live, (on, _, cleanup) => {
+  if (!localBridge) {
+    if (!on) {
+      remoteOpen.value = false
+      scene?.setVisuals(props.visuals)
+      scene?.setRobot(props.robotCleaning, props.robotProgress)
+      scene?.setCurtainFraction?.(scene.curtainFraction ?? 0)
+      scene?.invalidate()
+    }
+    else {
+      applyHA()
+    }
+    return
+  }
   report.value = null
   failed.value = false
   if (!on) {
@@ -496,7 +609,7 @@ watch(live, (on, _, cleanup) => {
           timer = setTimeout(sync, 1500)
           return
         }
-        if (!controls.value) notice.value = payload.binding ? '已自动授权 · 操作前会再次确认' : '仅本次授权 · 未能记住此浏览器'
+        if (!activeControls.value) notice.value = payload.binding ? '已自动授权 · 操作前会再次确认' : '仅本次授权 · 未能记住此浏览器'
         if (payload.binding && payload.binding !== remembered.value) remember(payload.binding)
         report.value = payload
         failed.value = false
@@ -532,6 +645,13 @@ watch(live, (on, _, cleanup) => {
   rerun = sync
   sync()
 })
+watch(
+  () => [live.value, remoteHub.report.value] as const,
+  ([on]) => {
+    if (!localBridge && on)
+      applyHA()
+  },
+)
 const curtain = shallowRef(0)
 function cycleCurtain() {
   if (!scene?.setCurtainFraction) return
@@ -1417,40 +1537,60 @@ watch(
   >
     <Teleport v-if="ready && home.template.id === 'my-home' && !editMode" to="#house-hub">
       <HaStatus
-        :local="ownerAccess" :bridge="localBridge"
+        :local="ownerAccess"
+        :bridge="localBridge"
+        :remote="!localBridge"
+        :logged-in="isAuthenticated"
+        :remote-configured="remoteHub.configured.value"
+        :connecting="remoteHub.status.value === 'connecting'"
+        :configuring="haConfigOpen && !localBridge"
         :live="live"
         :lights="lightingMenu"
         :phase="phase"
         :theme="theme"
         :weather="props.weather ?? 'clear'"
         :names="names"
-        :report="report ?? undefined"
-        :failed="failed"
+        :report="activeReport ?? undefined"
+        :failed="activeFailed"
         :selected="remoteOpen ? selectedHA : undefined"
-        :pending="sending"
-        :restoring="restoring"
-        :remembered="!!remembered"
-        :session="controlSession"
-        :controls="controls"
-        :notice="notice"
+        :pending="activeSending"
+        :restoring="activeRestoring"
+        :remembered="localBridge && !!remembered"
+        :session="localBridge ? controlSession : (remoteHub.status.value === 'connected' ? 'remote' : '')"
+        :controls="activeControls"
+        :notice="activeNotice"
         :text-for="textFor"
         @toggle="toggleHA"
         @choose="chooseRemote"
         @authorize="authorizeHA"
+        @login="triggerHaLogin"
+        @configure="openHaConfig"
         @tab="switchHub"
       >
         <RoomLights v-if="lightingMenu" v-model="roomSettings" :phase="phase" :weather="props.weather ?? 'clear'" @close="closeLights" />
+        <HaConnectPanel
+          v-else-if="haConfigOpen && !localBridge"
+          :logged-in="isAuthenticated"
+          :secure-page="remoteHub.securePage.value"
+          :config="remoteHub.config.value"
+          :has-saved-token="remoteHub.hasSavedToken"
+          :on-test="remoteHub.testAndDiscover"
+          :on-save="remoteHub.saveAndConnect"
+          :on-forget="remoteHub.forgetCredentials"
+          @login="triggerHaLogin"
+          @close="haConfigOpen = false"
+        />
         <HaQuick
           v-else-if="remoteOpen"
           :key="selectedHA"
           :name="names[selectedHA]"
           :target="selectedHA"
-          :report="report ?? undefined"
+          :report="activeReport ?? undefined"
           :summary="live ? textFor(selectedHA) : '未同步'"
-          :remembered="!!remembered"
-          :pending="sending || restoring"
-          :authorized="!!controls"
-          :connecting="!!controlSession"
+          :remembered="localBridge && !!remembered"
+          :pending="activeSending || activeRestoring"
+          :authorized="!!activeControls"
+          :connecting="localBridge ? !!controlSession : remoteHub.status.value === 'connecting'"
           :live="live"
           @choose="chooseRemote"
           @close="remoteOpen = false"
@@ -1458,6 +1598,25 @@ watch(
         />
       </HaStatus>
     </Teleport>
+    <dialog ref="confirmDialog" class="ha-confirm" @cancel.prevent="finishConfirm(false)" @click.self="finishConfirm(false)">
+      <section v-if="confirmState">
+        <h3>{{ confirmState.title }}</h3>
+        <p>{{ confirmState.message }}</p>
+        <div class="ha-confirm__actions">
+          <button type="button" class="ui-btn" @click="finishConfirm(false)">
+            取消
+          </button>
+          <button
+            type="button"
+            class="ui-btn"
+            :class="confirmState.danger ? 'ha-confirm__danger' : 'ui-btn--primary'"
+            @click="finishConfirm(true)"
+          >
+            {{ confirmState.confirmLabel }}
+          </button>
+        </div>
+      </section>
+    </dialog>
     <dialog ref="washerInfo" class="washer-card" @click.self="washerInfo?.close()">
       <section>
         <small>阳台 / Home Assistant 设备记录</small>
@@ -1465,13 +1624,29 @@ watch(
         <p>蓝氧洗烘 10 kg · mibx5.washer.f56</p>
         <p class="offline">{{ live ? textFor('washer') : '模拟模式' }}</p>
         <p>
-          已登记工作状态、剩余时间、洗涤结束提醒，以及一键浸泡 + 烘干、开始、暂停和停止洗涤。真机操作需在本机授权。<button
+          支持工作状态、剩余时间、洗涤结束提醒，以及一键浸泡 + 烘干、开始、暂停和停止洗涤。可在手机 / 云乐坊 App 中通过 HTTPS 直连 Home Assistant，或使用本机授权网关。<button
             v-if="live"
             type="button"
             class="ha-action"
             @click="washerInfo?.close(); chooseRemote('washer')"
           >
             洗衣机控制
+          </button>
+          <button
+            v-else-if="!localBridge && !isAuthenticated"
+            type="button"
+            class="ha-action"
+            @click="washerInfo?.close(); triggerHaLogin()"
+          >
+            登录云乐连接 HA
+          </button>
+          <button
+            v-else-if="!localBridge && isAuthenticated"
+            type="button"
+            class="ha-action"
+            @click="washerInfo?.close(); openHaConfig()"
+          >
+            连接我的 HA
           </button>
         </p>
         <form method="dialog"><button class="ui-btn ui-btn--primary">关闭</button></form>
@@ -1901,6 +2076,52 @@ watch(
   background: #fff3df;
   padding: 8px 12px;
   border-radius: 10px;
+}
+.ha-confirm {
+  margin: auto;
+  border: 1px solid var(--brand-line);
+  padding: 0;
+  border-radius: 20px;
+  width: min(92vw, 390px);
+  color: var(--brand-ink);
+  background: var(--brand-surface-raised, #fff);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+}
+.ha-confirm::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
+}
+.ha-confirm section {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+}
+.ha-confirm h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.ha-confirm p {
+  margin: 0;
+  color: var(--brand-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ha-confirm__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+.ha-confirm__actions .ui-btn {
+  min-height: 44px;
+  justify-content: center;
+  touch-action: manipulation;
+}
+.ha-confirm__danger {
+  border-color: var(--tone-danger);
+  background: var(--tone-danger);
+  color: #fff;
 }
 .home-scene3d__canvas {
   position: absolute;

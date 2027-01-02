@@ -56,7 +56,7 @@ const isAC = computed(() => id.value === 'air-conditioner')
 function label(a) {
   const map = {
     start: '开始清扫',
-    pause: id.value === 'television' ? '暂停' : '暂停清扫',
+    pause: '暂停',
     return: '回充',
     play: '播放',
     'toggle-power': state.value.power ? '关机' : '开机',

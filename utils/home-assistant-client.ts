@@ -29,6 +29,8 @@ export interface HaLease {
   list: () => Promise<HomeAssistantEntity[]>
   read: (entityId: string) => Promise<HomeAssistantEntity>
   execute: (entityId: string, command: AcCommand) => Promise<unknown>
+  callService: (domain: string, service: string, data?: Record<string, unknown>, target?: { entity_id: string }) => Promise<unknown>
+  query: <T = unknown>(message: { type: string, [key: string]: unknown }) => Promise<T>
   subscribe: (listener: (entities: HassEntities | null, invalidAuth: boolean) => void) => () => void
   release: () => void
 }
@@ -145,6 +147,15 @@ export function createHaConnectionPool() {
         assertConnected()
         // Keep this check and call synchronous: the official client queues calls made during reconnect.
         return withHaTimeout(callService(connection, 'climate', command.service, command.data, { entity_id: entityId }))
+      },
+      callService(domain, service, data, target) {
+        assertConnected()
+        return withHaTimeout(callService(connection, domain, service, data, target), 8000)
+      },
+      query<T = unknown>(message: { type: string, [key: string]: unknown }) {
+        if (released || current.closed || !connection.connected)
+          throw new Error('设备连接尚未就绪')
+        return withHaTimeout(connection.sendMessagePromise<T>(message), 5000)
       },
       subscribe(listener) {
         ownedListeners.add(listener)

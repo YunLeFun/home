@@ -47,6 +47,27 @@ describe('official HA WebSocket client connection pool', () => {
     lease.release()
   })
 
+  it('calls generic services across non-climate domains with target entity', async () => {
+    const lease = await pool.acquire('https://ha.example.com', 'token')
+    await vi.advanceTimersByTimeAsync(0)
+    await lease.callService('switch', 'turn_on', {}, { entity_id: 'switch.washer_on' })
+    await lease.callService('select', 'select_option', { option: '智能洗' }, { entity_id: 'select.washer_mode' })
+    await lease.callService('number', 'set_value', { value: 20 }, { entity_id: 'number.washer_soak' })
+    await lease.callService('button', 'press', {}, { entity_id: 'button.washer_start' })
+    expect(FakeHaWebSocket.calls.map(c => ({
+      domain: c.domain,
+      service: c.service,
+      data: c.service_data,
+      target: c.target?.entity_id,
+    }))).toEqual([
+      { domain: 'switch', service: 'turn_on', data: {}, target: 'switch.washer_on' },
+      { domain: 'select', service: 'select_option', data: { option: '智能洗' }, target: 'select.washer_mode' },
+      { domain: 'number', service: 'set_value', data: { value: 20 }, target: 'number.washer_soak' },
+      { domain: 'button', service: 'press', data: {}, target: 'button.washer_start' },
+    ])
+    lease.release()
+  })
+
   it('stops on invalid authentication and closes late connections after cancellation', async () => {
     FakeHaWebSocket.invalidAuth = true
     await expect(pool.acquire('https://ha.example.com', 'bad')).rejects.toBe(ERR_INVALID_AUTH)

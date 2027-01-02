@@ -15,10 +15,17 @@ export class MemoryStorage implements Storage {
   removeItem(key: string) { this.values.delete(key) }
 }
 
+export interface FakeHaCall {
+  domain: string
+  service: string
+  service_data: Record<string, unknown>
+  target?: { entity_id?: string }
+}
+
 export class FakeHaWebSocket extends EventTarget {
   static instances: FakeHaWebSocket[] = []
-  static calls: { service: string, service_data: { temperature?: number, hvac_mode?: string } }[] = []
-  static entities = [climate()]
+  static calls: FakeHaCall[] = []
+  static entities: { entity_id: string, state: string, last_updated: string, attributes: Record<string, unknown> }[] = [climate()]
   static invalidAuth = false
   static OPEN = 1
   static CLOSED = 3
