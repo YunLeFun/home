@@ -4,6 +4,7 @@ import { computed, reactive, shallowRef, useId, watch } from 'vue'
 import type { HaHubDiscovery } from '~/composables/ha-remote-hub'
 import {
   buildHaConnectPairingUrl,
+  buildYunleAppPairingUrl,
   formatHaConnectJson,
   formatHaConnectLines,
   parseHaConnectText,
@@ -56,7 +57,7 @@ const message = shallowRef('')
 const error = shallowRef('')
 const confirmForget = shallowRef(false)
 const showQr = shallowRef(false)
-const qrMode = shallowRef<'app' | 'browser'>('app')
+const qrMode = shallowRef<'yunle' | 'app-copy' | 'browser'>('yunle')
 const shareNotice = shallowRef('')
 let appliedDraft: HaConnectDraft | null = null
 let autoScannedDraft: HaConnectDraft | null = null
@@ -169,6 +170,17 @@ const pairingUrl = computed(() => {
   }
 })
 
+const yunleAppPairingUrl = computed(() => {
+  if (!baseUrl.value.trim() || urlDiagnostic.value || !effectiveToken.value)
+    return ''
+  try {
+    return buildYunleAppPairingUrl(baseUrl.value, effectiveToken.value)
+  }
+  catch {
+    return ''
+  }
+})
+
 const pairingJson = computed(() => {
   if (!baseUrl.value.trim() || urlDiagnostic.value || !effectiveToken.value)
     return ''
@@ -191,7 +203,13 @@ const pairingLines = computed(() => {
   }
 })
 
-const qrPayload = computed(() => (qrMode.value === 'app' ? pairingJson.value : pairingUrl.value))
+const qrPayload = computed(() => {
+  if (qrMode.value === 'yunle')
+    return yunleAppPairingUrl.value
+  if (qrMode.value === 'app-copy')
+    return pairingJson.value
+  return pairingUrl.value
+})
 
 const qrSvg = computed(() => {
   if (!showQr.value || !qrPayload.value)
@@ -483,9 +501,16 @@ function doForget() {
             <button
               type="button"
               class="ha-connect__btn-mini"
-              @click="copyPairingText(pairingUrl, '已复制配对链接（含 #hash，不经过服务器）')"
+              @click="copyPairingText(yunleAppPairingUrl, '已复制云乐坊直达链接（含 #hash，不经过服务器）')"
             >
-              复制配对链接
+              复制云乐坊直达链接
+            </button>
+            <button
+              type="button"
+              class="ha-connect__btn-mini"
+              @click="copyPairingText(pairingUrl, '已复制浏览器配对链接（含 #hash，不经过服务器）')"
+            >
+              复制浏览器链接
             </button>
             <button
               type="button"
@@ -504,11 +529,21 @@ function doForget() {
                 type="button"
                 role="tab"
                 class="ha-connect__qr-tab"
-                :class="{ 'is-active': qrMode === 'app' }"
-                :aria-selected="qrMode === 'app'"
-                @click="qrMode = 'app'"
+                :class="{ 'is-active': qrMode === 'yunle' }"
+                :aria-selected="qrMode === 'yunle'"
+                @click="qrMode = 'yunle'"
               >
-                云乐坊 App 扫码复制
+                云乐坊直达
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="ha-connect__qr-tab"
+                :class="{ 'is-active': qrMode === 'app-copy' }"
+                :aria-selected="qrMode === 'app-copy'"
+                @click="qrMode = 'app-copy'"
+              >
+                旧版扫码复制
               </button>
               <button
                 type="button"
@@ -518,23 +553,25 @@ function doForget() {
                 :aria-selected="qrMode === 'browser'"
                 @click="qrMode = 'browser'"
               >
-                浏览器直达链接
+                浏览器直达
               </button>
             </div>
             <svg
               class="ha-connect__qr"
               :viewBox="`0 0 ${qrSvg.size} ${qrSvg.size}`"
               role="img"
-              :aria-label="qrMode === 'app' ? '云乐坊 App 扫码复制二维码' : 'Home Assistant 浏览器直达配对二维码'"
+              :aria-label="qrMode === 'yunle' ? '云乐坊直达配对二维码' : (qrMode === 'app-copy' ? '旧版云乐坊 App 扫码复制二维码' : 'Home Assistant 浏览器直达配对二维码')"
               shape-rendering="crispEdges"
             >
               <rect width="100%" height="100%" fill="#ffffff" />
               <path :d="qrSvg.path" fill="#111827" />
             </svg>
             <small class="ha-connect__hint">
-              {{ qrMode === 'app'
-                ? '用云乐坊 App「扫一扫」识别后点「复制文本」，再打开云居 →「连接 Home Assistant」一键粘贴即可（避免跳进系统 Safari 导致缓存不互通）。'
-                : '适合系统相机 / Safari / 电脑浏览器扫码直达绑定，打开后会自动清除地址栏参数。' }}
+              {{ qrMode === 'yunle'
+                ? '新版云乐坊 App「扫一扫」或 iPhone 系统相机扫码，均可直接拉起 App 内「云居」完成绑定。'
+                : (qrMode === 'app-copy'
+                  ? '兼容当前已装旧版云乐坊 App：扫一扫后点「复制文本」，回云居一键粘贴。'
+                  : '适合 Safari / 电脑浏览器扫码直达，也支持新版云乐坊 App「扫一扫」自动识别。') }}
             </small>
             <small class="ha-connect__hint">二维码含令牌，请仅在本人设备上扫码并在完成后收起。</small>
           </div>
@@ -833,7 +870,7 @@ function doForget() {
 
 .ha-connect__qr-tabs {
   display: inline-grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   width: 100%;
   padding: 3px;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildHaConnectPairingUrl,
+  buildYunleAppPairingUrl,
   decodeHaConnectHash,
   encodeHaConnectHash,
   formatHaConnectJson,
@@ -107,5 +108,11 @@ describe('ha-connect-payload', () => {
     const json = formatHaConnectJson(`${SAMPLE_URL}/`, ` ${SAMPLE_JWT} `)
     expect(json).toBe(JSON.stringify({ url: SAMPLE_URL, token: SAMPLE_JWT }))
     expect(parseHaConnectText(json)).toEqual({ baseUrl: SAMPLE_URL, token: SAMPLE_JWT })
+  })
+
+  it('builds universal apps.yunle.fun/app/yun-home pairing URLs', () => {
+    const universal = buildYunleAppPairingUrl(`${SAMPLE_URL}/`, ` ${SAMPLE_JWT} `)
+    expect(universal.startsWith('https://apps.yunle.fun/app/yun-home?path=%2Fha#ha-connect=')).toBe(true)
+    expect(parseHaConnectText(universal)).toEqual({ baseUrl: SAMPLE_URL, token: SAMPLE_JWT })
   })
 })

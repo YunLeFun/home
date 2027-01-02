@@ -98,6 +98,16 @@ export function buildHaConnectPairingUrl(siteOrigin: string, baseUrl: string, to
   return `${origin}/ha${encodeHaConnectHash(baseUrl, token)}`
 }
 
+export function buildYunleAppPairingUrl(
+  baseUrl: string,
+  token: string,
+  appKey = 'yun-home',
+  appOrigin = 'https://apps.yunle.fun',
+): string {
+  const origin = appOrigin.trim().replace(/\/+$/, '') || 'https://apps.yunle.fun'
+  return `${origin}/app/${encodeURIComponent(appKey)}?path=%2Fha${encodeHaConnectHash(baseUrl, token)}`
+}
+
 export function formatHaConnectLines(baseUrl: string, token: string): string {
   const url = normalizeHaBaseUrl(baseUrl, false)
   const cleanToken = token.trim()
