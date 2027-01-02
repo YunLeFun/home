@@ -53,6 +53,10 @@ function handleWalkModeChange(active: boolean) {
 }
 
 function toggleMobileSheet(target: Exclude<MobileSheetMode, 'closed'>) {
+  if (target === 'lights' && !currentHome.value)
+    return
+  if (target === 'footprints' && !browsing.value)
+    return
   haptic('light')
   if (mobileSheet.value === target) {
     mobileSheet.value = 'closed'
@@ -132,6 +136,7 @@ const placements = computed(() => editor.placements.value.filter(placement => li
 const sceneRenderer = useSceneRenderer()
 const { phase } = useSceneTime()
 const scene3dReady = shallowRef(false)
+const hasHub = computed(() => !activeLocalModel.value && !editor.editMode.value && scene3dReady.value)
 const mount3d = computed(() => sceneRenderer.renderer.value === '3d')
 // The poster stands in until 3D is drawn, and stays where 3D cannot run.
 const showPoster = computed(() => !scene3dReady.value)
@@ -530,7 +535,7 @@ onUnmounted(() => {
   <div
     class="home-experience atlas"
     :class="{
-      'with-hub': !activeLocalModel && currentHome && !editor.editMode.value && scene3dReady,
+      'with-hub': hasHub,
       'has-mobile-sheet': mobileSheet !== 'closed',
       'is-walk-active': walkMode && !editor.editMode.value && !activeLocalModel,
     }"
@@ -579,7 +584,7 @@ onUnmounted(() => {
         <div id="house-hub" />
         <HomeRoomTabs
           :navigation-only="currentHome && !editor.editMode.value"
-          :class="{ 'has-light-controls': editor.state.value.templateId === 'my-home' && !editor.editMode.value }"
+          :class="{ 'has-light-controls': hasHub }"
           :hand-drawn="handDrawn"
           :rooms="editor.template.value.rooms"
           :placements="placements"
@@ -721,7 +726,7 @@ onUnmounted(() => {
     />
 
     <nav
-      v-if="!activeLocalModel && currentHome && !editor.editMode.value && scene3dReady"
+      v-if="hasHub"
       class="mobile-dock"
       aria-label="家园快捷面板"
     >
@@ -734,6 +739,7 @@ onUnmounted(() => {
         <span>设备</span>
       </button>
       <button
+        v-if="currentHome"
         type="button"
         :aria-pressed="mobileSheet === 'lights'"
         @click="toggleMobileSheet('lights')"
@@ -742,6 +748,7 @@ onUnmounted(() => {
         <span>灯光</span>
       </button>
       <button
+        v-if="browsing"
         type="button"
         :aria-pressed="mobileSheet === 'footprints'"
         @click="toggleMobileSheet('footprints')"
@@ -1153,7 +1160,8 @@ onUnmounted(() => {
  }
  .atlas.with-hub .mobile-dock {
   display:grid;
-  grid-template-columns:repeat(3, minmax(0, 1fr));
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(0, 1fr);
   gap:6px;
   flex:none;
   margin:0 10px calc(8px + var(--safe-bottom, env(safe-area-inset-bottom)));

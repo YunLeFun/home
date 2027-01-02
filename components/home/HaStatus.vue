@@ -10,6 +10,7 @@ const props = defineProps({
   configuring: Boolean,
   live: Boolean,
   lights: Boolean,
+  showLights: { type: Boolean, default: true },
   phase: { type: String, default: null },
   theme: { type: String, default: 'default' },
   weather: { type: String, default: 'clear' },
@@ -150,6 +151,7 @@ const night = computed(() => props.phase === 'night')
     <nav class="hub-tabs" aria-label="家居面板">
       <button type="button" :aria-pressed="!lights" @click="emit('tab', 'devices')"><i class="i-carbon-devices" />设备</button>
       <button
+        v-if="showLights"
         type="button"
         aria-label="分区灯光"
         :aria-expanded="!!lights"

@@ -230,7 +230,6 @@ const live = computed(() =>
   (localBridge
     ? ownerAccess.value && linkOn.value
     : isAuthenticated.value && remoteHub.configured.value && remoteHub.enabled.value)
-  && props.home.template.id === 'my-home'
   && !props.editMode,
 )
 const activeReport = computed<Snapshot | null>(() => (localBridge ? report.value : remoteHub.report.value))
@@ -1535,7 +1534,7 @@ watch(
     :data-weather="weather ?? 'clear'"
     aria-label="云之彼端 3D 家园"
   >
-    <Teleport v-if="ready && home.template.id === 'my-home' && !editMode" to="#house-hub">
+    <Teleport v-if="ready && !editMode" to="#house-hub">
       <HaStatus
         :local="ownerAccess"
         :bridge="localBridge"
@@ -1546,6 +1545,7 @@ watch(
         :configuring="haConfigOpen && !localBridge"
         :live="live"
         :lights="lightingMenu"
+        :show-lights="home.template.id === 'my-home'"
         :phase="phase"
         :theme="theme"
         :weather="props.weather ?? 'clear'"
@@ -1711,7 +1711,7 @@ watch(
           <span class="i-carbon-center-to-fit" /><span>重置视角</span>
         </button>
       </Transition>
-      <button v-if="!editMode && home.template.id === 'my-home'" class="hub-jump" type="button" @click="revealHub">
+      <button v-if="!editMode" class="hub-jump" type="button" @click="revealHub">
         <i class="i-carbon-settings-adjust" aria-hidden="true" /><span class="scene-life__label">控制</span>
       </button>
       <button
