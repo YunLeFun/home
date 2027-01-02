@@ -4,8 +4,10 @@ import { computed, reactive, shallowRef, useId, watch } from 'vue'
 import type { HaHubDiscovery } from '~/composables/ha-remote-hub'
 import {
   buildHaConnectPairingUrl,
+  formatHaConnectJson,
   formatHaConnectLines,
   parseHaConnectText,
+  resolvePairingSiteOrigin,
 } from '~/utils/ha-connect-payload'
 import { HA_HUB_SLOTS, summarizeWasherSupport } from '~/utils/ha-hub'
 import type { HaHubEntityMap, HaHubSlotKey, HaHubStoredConfig } from '~/utils/ha-hub'
@@ -39,6 +41,7 @@ const emit = defineEmits<{
   login: []
 }>()
 
+const runtimeConfig = useRuntimeConfig()
 const { copyText, haptic } = useYunleHost()
 
 const urlId = `ha-hub-url-${useId()}`
@@ -53,6 +56,7 @@ const message = shallowRef('')
 const error = shallowRef('')
 const confirmForget = shallowRef(false)
 const showQr = shallowRef(false)
+const qrMode = shallowRef<'app' | 'browser'>('app')
 const shareNotice = shallowRef('')
 let appliedDraft: HaConnectDraft | null = null
 let autoScannedDraft: HaConnectDraft | null = null
@@ -154,8 +158,22 @@ const pairingUrl = computed(() => {
   if (!baseUrl.value.trim() || urlDiagnostic.value || !effectiveToken.value)
     return ''
   try {
-    const origin = import.meta.client ? window.location.origin : 'https://home.yunle.fun'
+    const origin = resolvePairingSiteOrigin(
+      String(runtimeConfig.public.siteOrigin || 'https://home.yunle.fun'),
+      import.meta.client ? window.location.origin : undefined,
+    )
     return buildHaConnectPairingUrl(origin, baseUrl.value, effectiveToken.value)
+  }
+  catch {
+    return ''
+  }
+})
+
+const pairingJson = computed(() => {
+  if (!baseUrl.value.trim() || urlDiagnostic.value || !effectiveToken.value)
+    return ''
+  try {
+    return formatHaConnectJson(baseUrl.value, effectiveToken.value)
   }
   catch {
     return ''
@@ -173,10 +191,12 @@ const pairingLines = computed(() => {
   }
 })
 
+const qrPayload = computed(() => (qrMode.value === 'app' ? pairingJson.value : pairingUrl.value))
+
 const qrSvg = computed(() => {
-  if (!showQr.value || !pairingUrl.value)
+  if (!showQr.value || !qrPayload.value)
     return null
-  const { data, size } = encodeQr(pairingUrl.value, { ecc: 'L', border: 2 })
+  const { data, size } = encodeQr(qrPayload.value, { ecc: 'L', border: 2 })
   let path = ''
   for (let y = 0; y < data.length; y += 1) {
     const row = data[y]
@@ -479,17 +499,44 @@ function doForget() {
             {{ shareNotice }}
           </p>
           <div v-if="qrSvg" class="ha-connect__qr-wrap">
+            <div class="ha-connect__qr-tabs" role="tablist" aria-label="二维码类型">
+              <button
+                type="button"
+                role="tab"
+                class="ha-connect__qr-tab"
+                :class="{ 'is-active': qrMode === 'app' }"
+                :aria-selected="qrMode === 'app'"
+                @click="qrMode = 'app'"
+              >
+                云乐坊 App 扫码复制
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="ha-connect__qr-tab"
+                :class="{ 'is-active': qrMode === 'browser' }"
+                :aria-selected="qrMode === 'browser'"
+                @click="qrMode = 'browser'"
+              >
+                浏览器直达链接
+              </button>
+            </div>
             <svg
               class="ha-connect__qr"
               :viewBox="`0 0 ${qrSvg.size} ${qrSvg.size}`"
               role="img"
-              aria-label="Home Assistant 快捷配对二维码"
+              :aria-label="qrMode === 'app' ? '云乐坊 App 扫码复制二维码' : 'Home Assistant 浏览器直达配对二维码'"
               shape-rendering="crispEdges"
             >
               <rect width="100%" height="100%" fill="#ffffff" />
               <path :d="qrSvg.path" fill="#111827" />
             </svg>
-            <small class="ha-connect__hint">用云乐坊 App「扫一扫」扫描即可直达绑定；二维码含令牌，请仅在本人设备上扫码并在完成后收起。</small>
+            <small class="ha-connect__hint">
+              {{ qrMode === 'app'
+                ? '用云乐坊 App「扫一扫」识别后点「复制文本」，再打开云居 →「连接 Home Assistant」一键粘贴即可（避免跳进系统 Safari 导致缓存不互通）。'
+                : '适合系统相机 / Safari / 电脑浏览器扫码直达绑定，打开后会自动清除地址栏参数。' }}
+            </small>
+            <small class="ha-connect__hint">二维码含令牌，请仅在本人设备上扫码并在完成后收起。</small>
           </div>
         </div>
       </details>
@@ -782,6 +829,35 @@ function doForget() {
   width: 210px;
   height: 210px;
   max-width: 100%;
+}
+
+.ha-connect__qr-tabs {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  width: 100%;
+  padding: 3px;
+  border-radius: 10px;
+  background: #f1f5f9;
+}
+
+.ha-connect__qr-tab {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ha-connect__qr-tab.is-active {
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
 .ha-connect__btn--primary {

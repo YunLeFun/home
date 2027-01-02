@@ -3,9 +3,11 @@ import {
   buildHaConnectPairingUrl,
   decodeHaConnectHash,
   encodeHaConnectHash,
+  formatHaConnectJson,
   formatHaConnectLines,
   HA_CONNECT_HASH_PREFIX,
   parseHaConnectText,
+  resolvePairingSiteOrigin,
   stashPendingHaConnect,
   takePendingHaConnect,
 } from '~/utils/ha-connect-payload'
@@ -89,5 +91,21 @@ describe('ha-connect-payload', () => {
     stashPendingHaConnect(storage, { baseUrl: SAMPLE_URL, token: SAMPLE_JWT })
     expect(takePendingHaConnect(storage)).toEqual({ baseUrl: SAMPLE_URL, token: SAMPLE_JWT })
     expect(takePendingHaConnect(storage)).toBeNull()
+  })
+
+  it('uses public https siteOrigin instead of local origins for pairing links', () => {
+    const fallback = 'https://home.yunle.fun'
+    expect(resolvePairingSiteOrigin(fallback, 'http://localhost:3000')).toBe(fallback)
+    expect(resolvePairingSiteOrigin(fallback, 'http://127.0.0.1:41977')).toBe(fallback)
+    expect(resolvePairingSiteOrigin(fallback, 'https://localhost:3000')).toBe(fallback)
+    expect(resolvePairingSiteOrigin(fallback, 'https://my-mac.local')).toBe(fallback)
+    expect(resolvePairingSiteOrigin(fallback, 'https://home.yunle.fun')).toBe('https://home.yunle.fun')
+    expect(resolvePairingSiteOrigin(fallback, 'https://preview.home.yunle.fun')).toBe('https://preview.home.yunle.fun')
+  })
+
+  it('formats compact JSON pairing payload for in-app text QR scanning', () => {
+    const json = formatHaConnectJson(`${SAMPLE_URL}/`, ` ${SAMPLE_JWT} `)
+    expect(json).toBe(JSON.stringify({ url: SAMPLE_URL, token: SAMPLE_JWT }))
+    expect(parseHaConnectText(json)).toEqual({ baseUrl: SAMPLE_URL, token: SAMPLE_JWT })
   })
 })

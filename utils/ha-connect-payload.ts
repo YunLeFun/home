@@ -65,6 +65,34 @@ export function encodeHaConnectHash(baseUrl: string, token: string): string {
   return `${HA_CONNECT_HASH_PREFIX}${toBase64Url(payload)}`
 }
 
+const LOCAL_HOST_RE = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1)$/i
+
+export function resolvePairingSiteOrigin(siteOrigin: string, currentOrigin?: string): string {
+  const fallback = siteOrigin.trim().replace(/\/+$/, '') || 'https://home.yunle.fun'
+  if (!currentOrigin)
+    return fallback
+  try {
+    const parsed = new URL(currentOrigin)
+    if (parsed.protocol !== 'https:')
+      return fallback
+    const host = parsed.hostname.toLowerCase()
+    if (LOCAL_HOST_RE.test(host) || host.endsWith('.local'))
+      return fallback
+    return parsed.origin
+  }
+  catch {
+    return fallback
+  }
+}
+
+export function formatHaConnectJson(baseUrl: string, token: string): string {
+  const url = normalizeHaBaseUrl(baseUrl, false)
+  const cleanToken = token.trim()
+  if (!cleanToken)
+    throw new Error('请输入 Home Assistant 长期访问令牌')
+  return JSON.stringify({ url, token: cleanToken })
+}
+
 export function buildHaConnectPairingUrl(siteOrigin: string, baseUrl: string, token: string): string {
   const origin = siteOrigin.trim().replace(/\/+$/, '') || 'https://home.yunle.fun'
   return `${origin}/ha${encodeHaConnectHash(baseUrl, token)}`
