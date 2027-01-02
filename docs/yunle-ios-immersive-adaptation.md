@@ -22,7 +22,7 @@
 
 ### 其他 Vue 应用如何复用
 
-`YunLeFun/design` 的 `@yunlefun/vue@0.13.0`（搭配 `@yunlefun/ui@^0.6.0`）已发布至 npm，与云乐坊 iOS TestFlight `0.2.0 (41)`（`getEnv().capabilities` + `showActionSheet` / `showConfirm`）配套，提供 `YlfNativeNavigation`、`YlfNativeBar`、`YlfNativePanel`、`YlfNativeActionSheet`、`YlfNativeConfirm` 五个声明式组件（完整架构、14 项能力位表与云简历 Web Resume 样板见 [渐进式原生 UI 指南](https://design.yunle.fun/guide/native-ui)），示例位于该仓库的 `packages/vue/components/native-navigation/demo.vue`。Nuxt 可注册 `@yunlefun/vue/nuxt`，普通 Vue 项目从 `@yunlefun/vue/components/YlfNativeNavigation.vue` 等子路径导入。
+`YunLeFun/design` 的 `@yunlefun/vue@^0.14.0`（搭配 `@yunlefun/ui@^0.6.0`）已发布至 npm：`0.13.0` 新增零坐标浮层与 `capabilities` 协商（配套云乐坊 iOS TestFlight `0.2.0 (41)`），`0.14.0` 新增固定栏语义停靠 `placement="top" | "bottom"`（能力位 `native.bar.placement`）与 `headless` 模式。五个声明式组件为 `YlfNativeNavigation`、`YlfNativeBar`、`YlfNativePanel`、`YlfNativeActionSheet`、`YlfNativeConfirm`（完整架构、15 项能力位表与云简历 Web Resume 样板见 [渐进式原生 UI 指南](https://design.yunle.fun/guide/native-ui)），示例位于该仓库的 `packages/vue/components/native-navigation/demo.vue`。Nuxt 可注册 `@yunlefun/vue/nuxt`，普通 Vue 项目从 `@yunlefun/vue/components/YlfNativeNavigation.vue` 等子路径导入。
 
 按模块收益选配原生组件，不强求全量映射：推荐默认接入 `YlfNativeNavigation`（深色模式对齐 `html.dark.ylf-native-nav` `#000000` 底色）、`@yunlefun/auth/host` 原地 PKCE 登录（`requestWebsiteLogin` + `ylf:identityChanged` 去重同步）以及可选零坐标浮层（`YlfNativeConfirm` / `YlfNativeActionSheet`）。高频编辑器工具栏、富视觉弹窗和 3D / Canvas 画布保留 Web；而云居等 3D / WebGL 应用中，`YlfNativeBar` / `YlfNativePanel` 依然具备高帧率收益。
 
