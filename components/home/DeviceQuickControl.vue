@@ -119,7 +119,7 @@ const syncLabel = computed(() => {
 .body-swap-enter-from { opacity: 0; transform: translateY(8px); }
 .body-swap-leave-to { opacity: 0; transform: translateY(-6px); }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .quick-control {
     width: 100%;
     padding: 16px 16px calc(18px + var(--safe-bottom, env(safe-area-inset-bottom)));

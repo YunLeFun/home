@@ -32,6 +32,9 @@ function fromManifest<K extends DeviceKind>(manifest: DevicePluginManifest<K>): 
   }
 }
 
+// Keep the touch layout when a phone rotates. Matches the mobile SCSS media query.
+export const MOBILE_HOME_QUERY = '(max-width: 720px), (max-width: 960px) and (pointer: coarse)'
+
 export const HOME_VIEWBOX = {
   width: 1600,
   height: 800,

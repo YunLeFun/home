@@ -2,6 +2,8 @@
 import { isLocalPanel, ownerHeaders } from '~/utils/local-account'
 import { useHaRemoteHub } from '~/composables/ha-remote-hub'
 import type { HaHubSlotKey } from '~/utils/ha-hub'
+import type { HomeTool } from '~/utils/home-navigation'
+import { deviceNames } from '~/constants/home-controls'
 import HaStatus from './HaStatus.vue'
 import HaQuick from './HaQuick.vue'
 import HaConnectPanel from './HaConnectPanel.vue'
@@ -27,6 +29,7 @@ import { ambientLamp, defaultLighting, intensity, normaliseLighting, type RoomLi
 const props = defineProps<{
   /** The home as the user furnished it. */
   home: ResolvedHome
+  mobile: boolean
   placements: DevicePlacement[]
   selectedDeviceId: DeviceKind | null
   selectedFurnitureId?: string | null
@@ -68,6 +71,7 @@ const emit = defineEmits<{
   toggleTheme: []
   cycleWeather: []
   hubTabChange: [tab: 'devices' | 'lights']
+  hubClose: []
   ready: []
   failed: []
 }>()
@@ -134,12 +138,17 @@ function openHubTab(tab: 'devices' | 'lights') {
   haConfigOpen.value = false
   lightingMenu.value = tab === 'lights'
 }
-function closeLights() {
+function closeHub() {
+  if (props.mobile) {
+    emit('hubClose')
+    return
+  }
   switchHub('devices')
   document.querySelector<HTMLButtonElement>('#house-hub .hub-tabs button')?.focus({ preventScroll: true })
 }
 function revealHub() {
-  if (window.innerWidth <= 960) document.getElementById('house-hub')?.scrollIntoView({ block: 'nearest' })
+  if (props.mobile) emit('hubTabChange', 'devices')
+  else if (window.innerWidth <= 960) document.getElementById('house-hub')?.scrollIntoView({ block: 'nearest' })
 }
 watch([() => props.home.template.id, () => props.editMode], () => {
   lightingMenu.value = false
@@ -237,17 +246,7 @@ const activeFailed = computed(() => (localBridge ? failed.value : remoteHub.fail
 const activeNotice = computed(() => (localBridge ? notice.value : remoteHub.notice.value))
 const activeSending = computed(() => (localBridge ? sending.value : remoteHub.sending.value))
 const activeRestoring = computed(() => (localBridge ? restoring.value : remoteHub.status.value === 'connecting'))
-const names: Record<string, string> = {
-  'night-light': '主卧米家台灯',
-  washer: '阳台洗烘机',
-  curtain: '电动窗帘',
-  'robot-vacuum': '扫地机器人',
-  television: '主卧电视',
-  'air-conditioner': '客厅空调',
-  main: '主卧空调',
-  second: '次卧空调',
-  fan: '两季扇',
-}
+const names: Record<string, string> = deviceNames
 const known = (r?: Reading): r is Reading => !!r && !['unknown', 'unavailable', 'unbound'].includes(r.state)
 function textFor(k: string) {
   const all = activeReport.value?.items,
@@ -876,6 +875,7 @@ async function toggleGuest() {
   }
 }
 const shell = shallowRef<HTMLElement | null>(null)
+const overlayInset = useTemplateRef<HTMLElement>('overlayInset')
 const canvas = shallowRef<HTMLCanvasElement | null>(null)
 const ready = shallowRef(false)
 const hovered = shallowRef<DeviceKind | null>(null)
@@ -1321,7 +1321,31 @@ function handleHotspotKeydown(id: DeviceKind, event: KeyboardEvent) {
   event.preventDefault()
 }
 
-defineExpose({ getWorldPoint, previewDrop, endDrag, openHubTab })
+// Live HA controls and authorization keep their existing confirmation flow in the WebView.
+const localPreview = computed(() => !localBridge && !remoteHub.configured.value && !remoteOpen.value && !haConfigOpen.value)
+const sceneTools = computed(() => {
+  const tools: HomeTool[] = []
+  function add(id: string, title: string, icon: string, perform: () => void, selected = false, disabled = false) {
+    tools.push({ id, title, icon, perform, selected, disabled })
+  }
+  if (viewMoved.value)
+    add('reset', '重置视角', 'scope', resetView)
+  if (!live.value && props.home.template.id === 'my-home')
+    add('curtain', `模拟窗帘 · ${['全开', '半开', '合上'][curtain.value]}`, curtain.value === 2 ? 'curtains.closed' : 'curtains.open', cycleCurtain)
+  add('festive', '节日装扮', 'snowflake', () => emit('toggleTheme'), props.theme === 'christmas')
+  add('resident', loadingGuest.value ? '小云搬家中' : failedGuest.value ? '重试加载小云' : '小云入住', 'cloud', toggleGuest, resident.value, loadingGuest.value)
+  if (resident.value)
+    add('walk', '带小云散步', 'figure.walk', toggleWalkMode)
+  const night = phase.value === 'night'
+  const weather = weatherMeta.value
+  const icons = { clear: night ? 'moon' : 'sun.max', cloudy: 'cloud.sun', rain: 'cloud.rain', snow: 'cloud.snow' }
+  add('weather', `天气 · ${weather.label}`, icons[weather.id], () => emit('cycleWeather'), weather.id !== 'clear')
+  if (weather.id === 'rain')
+    add('rain', '雨声', rain.playing.value ? 'speaker.wave.2' : 'speaker.slash', rain.toggle, rain.playing.value)
+  add('time', timeToggleLabel.value, night ? 'sun.max' : 'moon', toggleLighting)
+  return tools
+})
+defineExpose({ getWorldPoint, previewDrop, endDrag, openHubTab, phase, localPreview, roomSettings, chooseRemote, sceneTools })
 
 function handlePointerLeave() {
   overDoor.value = false
@@ -1336,8 +1360,9 @@ function hoverHotspot(id: DeviceKind | null) {
   scene?.setSelection(props.selectedDeviceId, id)
 }
 
-function insetFor() {
-  return window.innerWidth > 720 ? (props.insetRight ?? 0) : 0
+function syncInsets() {
+  const inset = overlayInset.value
+  scene?.setInsets(props.mobile ? (inset?.offsetWidth ?? 0) : (props.insetRight ?? 0), inset?.offsetHeight ?? 0)
 }
 
 // Remove the listener before dispose() deliberately releases the WebGL context.
@@ -1355,7 +1380,7 @@ onMounted(async () => {
   try {
     const { HomeScene3D } = await import('~/utils/scene3d/scene')
     if (!canvas.value) return
-    const mobile = window.innerWidth <= 720
+    const mobile = props.mobile
     motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
     motionQuery.addEventListener('change', syncMotion)
     scene = new HomeScene3D({
@@ -1388,24 +1413,27 @@ onMounted(async () => {
     scene.setFocus(props.activeRoomId, props.overviewMode && (props.home.template.id === 'my-home' || props.handDrawn || !mobile))
     scene.setSelection(props.selectedDeviceId)
     scene.setEditing(Boolean(props.editMode))
-    scene.setInsetRight(insetFor())
+    syncInsets()
     try {
       if (!location.search.includes('filming') && localStorage.getItem('home:resident') !== 'false') void toggleGuest()
     } catch {
       /* The button remains available without storage. */
     }
-    resizeObserver = new ResizeObserver(([entry]) => {
-      if (!entry || !scene) return
-      const phone = window.innerWidth <= 720
+    resizeObserver = new ResizeObserver((entries) => {
+      if (!scene) return
+      syncInsets()
+      const entry = entries.find(entry => entry.target === shell.value)
+      if (!entry) return
+      const phone = props.mobile
       scene.setMobile(phone)
       scene.setFocus(
         props.activeRoomId,
         props.overviewMode && (props.home.template.id === 'my-home' || props.handDrawn || !phone),
       )
-      scene.setInsetRight(insetFor())
       scene.resize(entry.contentRect.width, entry.contentRect.height)
     })
     resizeObserver.observe(shell.value!)
+    resizeObserver.observe(overlayInset.value!)
     visibilityObserver = new IntersectionObserver(([entry]) => {
       onScreen.value = entry?.isIntersecting ?? true
     })
@@ -1480,7 +1508,7 @@ watch(
 watch(
   () => [props.activeRoomId, props.overviewMode] as const,
   ([roomId, overview]) => {
-    scene?.setFocus(roomId, overview && (props.home.template.id === 'my-home' || props.handDrawn || window.innerWidth > 720))
+    scene?.setFocus(roomId, overview && (props.home.template.id === 'my-home' || props.handDrawn || !props.mobile))
     viewMoved.value = false
     barMenu.value = null
   },
@@ -1500,7 +1528,7 @@ watch(
 )
 watch(
   () => props.insetRight,
-  () => scene?.setInsetRight(insetFor()),
+  syncInsets,
 )
 watch(
   () => props.weather,
@@ -1566,8 +1594,9 @@ watch(
         @login="triggerHaLogin"
         @configure="openHaConfig"
         @tab="switchHub"
+        @close="closeHub"
       >
-        <RoomLights v-if="lightingMenu" v-model="roomSettings" :phase="phase" :weather="props.weather ?? 'clear'" @close="closeLights" />
+        <RoomLights v-if="lightingMenu" v-model="roomSettings" :phase="phase" :weather="props.weather ?? 'clear'" @close="closeHub" />
         <HaConnectPanel
           v-else-if="haConfigOpen && !localBridge"
           :logged-in="isAuthenticated"
@@ -1652,6 +1681,8 @@ watch(
         <form method="dialog"><button class="ui-btn ui-btn--primary">关闭</button></form>
       </section>
     </dialog>
+    <!-- Measure the space reserved by mobile controls without resizing the drawing buffer. -->
+    <div ref="overlayInset" class="home-scene3d__inset" aria-hidden="true" />
     <canvas
       ref="canvas"
       class="home-scene3d__canvas"
@@ -1721,7 +1752,11 @@ watch(
         title="仅切换模型，不会操作真机"
         @click="cycleCurtain"
       >
-        <i class="i-carbon-column" aria-hidden="true" /><span class="scene-life__label">窗帘 · {{ ['全开', '半开', '合上'][curtain] }}</span>
+        <i class="i-carbon-column" aria-hidden="true" />
+        <svg class="scene-life__curtain" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true">
+          <path d="M3 21V3h18v18h-5l2-6c-3-2-4-7-4-12M3 21h5l-2-6c3-2 4-7 4-12M3 15h3m12 0h3" />
+        </svg>
+        <span class="scene-life__label">窗帘 · {{ ['全开', '半开', '合上'][curtain] }}</span>
       </button>
       <button
         v-if="!editMode"
@@ -1765,7 +1800,7 @@ watch(
         title="切换天气氛围：晴朗 / 多云 / 细雨 / 飘雪"
         @click="emit('cycleWeather')"
       >
-        <i :class="weatherMeta.icon" aria-hidden="true" /><span class="scene-life__label">{{ weatherMeta.label }}</span>
+        <i :class="mobile && phase === 'night' && weatherMeta.id === 'clear' ? 'i-ri-moon-clear-line' : weatherMeta.icon" aria-hidden="true" /><span class="scene-life__label">{{ weatherMeta.label }}</span>
       </button>
       <button
         v-if="!editMode && weather === 'rain'"
@@ -1777,8 +1812,9 @@ watch(
       >
         <i :class="rain.playing.value ? 'i-carbon-volume-up-filled' : 'i-carbon-volume-mute'" />
       </button>
-      <button v-if="!editMode" type="button" :aria-label="timeToggleLabel" :title="timeToggleLabel" @click="toggleLighting">
+      <button v-if="!editMode" type="button" class="scene-life__time" :aria-label="timeToggleLabel" :title="timeToggleLabel" @click="toggleLighting">
         <i :class="phase === 'night' ? 'i-carbon-asleep' : 'i-carbon-sun'" />
+        <i :key="phase" class="scene-life__target" :class="phase === 'night' ? 'i-carbon-sun' : 'i-ri-moon-line'" aria-hidden="true" />
         <span v-if="home.template.id === 'my-home'" class="scene-life__label">{{ phase === 'night' ? '夜景' : '日景' }}</span>
       </button>
     </div>
@@ -1918,8 +1954,11 @@ watch(
       拖动设备或家具 · 空白处拖动平移 · 右键旋转
     </p>
     <Transition name="gesture-hint">
-      <p v-if="!editMode && !gestureLearned && !walkMode" class="home-scene3d__hint">
+      <p v-if="!editMode && !gestureLearned && !walkMode && (!mobile || overviewMode)" class="home-scene3d__hint">
         <span class="i-carbon-touch-interaction" aria-hidden="true" />
+        <svg class="is-phone" width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 8a18 18 0 0 1 24-3M3 4 2 8l4 1m16-4 4 .1L25 1.5M11 18V9a1.6 1.6 0 0 1 3.2 0v6-2a1.6 1.6 0 0 1 3.2 0v3-1.7a1.6 1.6 0 0 1 3.2 0v2.8-1.2a1.6 1.6 0 0 1 3.2 0V20a6 6 0 0 1-6 6h-2c-2.5 0-4.2-1-5.5-2.5l-4.1-5a1.7 1.7 0 0 1 2.3-2.4L11 18Z" />
+        </svg>
         <span class="is-desktop">拖动平移 · 右键旋转 · 滚轮缩放 · 点击设备操控</span>
         <span class="is-phone">拖动旋转 · 双指缩放 · 轻点设备操控</span>
       </p>
@@ -2007,6 +2046,14 @@ watch(
 </template>
 
 <style scoped>
+.home-scene3d__inset {
+  position: absolute;
+  bottom: 0;
+  width: var(--scene-right, 0px);
+  height: var(--scene-inset, 0px);
+  pointer-events: none;
+}
+.scene-life__curtain, .scene-life__target { display: none; }
 .home-scene3d {
   position: relative;
   overflow: clip;
@@ -2038,7 +2085,7 @@ watch(
   border-radius: 24px;
   box-shadow: 0 14px 50px #25477622;
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .ha-dock {
     inset: auto 0 0;
     transform: none;
@@ -2464,7 +2511,7 @@ watch(
   animation: none;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .home-scene3d {
     max-height: max(320px, 100dvh - 280px);
     aspect-ratio: 1 / 1;
@@ -2876,7 +2923,7 @@ watch(
   left: max(12px, var(--safe-left, env(safe-area-inset-left, 0px)));
   align-items: center;
   gap: 4px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 12px 0 10px;
   border: 1px solid var(--brand-line);
   border-radius: 999px;
@@ -2915,7 +2962,7 @@ watch(
     bottom: 122px;
   }
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .walk-exit-btn {
     display: inline-flex;
   }

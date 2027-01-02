@@ -23,10 +23,12 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  overlayChange: [open: boolean]
   changeTemplate: [templateId: HomeTemplateId]
   selectModel: [modelId: string]
   openFloorplan: []
   toggleTheme: []
+  toggleImmersive: []
   toggleEdit: []
   undo: []
   redo: []
@@ -38,7 +40,20 @@ const emit = defineEmits<{
 }>()
 
 const { session, pending, login, logout, refresh, ownerAccess } = useYunleSession()
-const { haptic, isImmersiveApp, titleBarVisible, canToggleTitleBar, toggleImmersive } = useYunleHost()
+const layoutMenu = useTemplateRef('layoutMenu')
+const accountMenu = useTemplateRef<HTMLElement>('accountMenu')
+defineExpose({
+  signedIn: computed(() => Boolean(session.value?.authenticated)),
+  pending,
+  showLayouts: () => layoutMenu.value?.show(),
+  showAccount() {
+    if (session.value?.authenticated)
+      accountMenu.value?.showPopover()
+    else if (!pending.value)
+      void login()
+  },
+})
+const { haptic, isImmersiveApp, titleBarVisible, canToggleTitleBar } = useYunleHost()
 const moreMenuRef = useTemplateRef<HTMLElement>('moreMenu')
 const moreOpen = shallowRef(false)
 onClickOutside(moreMenuRef, () => {
@@ -55,6 +70,14 @@ const showFallbackTemplate = computed(() => (
   && !customHomes.value.some(entry => entry.plan.id === props.templateId)
 ))
 const fallbackTemplate = computed(() => getHomeTemplate(props.templateId))
+const selectedName = computed(() => modelHomes.value.find(model => model.id === props.activeModelId)?.name
+  ?? customHomes.value.find(entry => entry.plan.id === props.templateId)?.plan.name
+  ?? fallbackTemplate.value.name)
+const caption = computed(() => {
+  const name = selectedName.value
+  const start = name.lastIndexOf(' · ')
+  return start < 0 ? { prefix: '', title: name } : { prefix: name.slice(0, start + 3), title: name.slice(start + 3) }
+})
 
 function onSelectHome(value: string) {
   if (isLocalModelId(value))
@@ -104,7 +127,14 @@ onMounted(refresh)
       <label class="home-template-select">
         <span class="i-carbon-home-services" />
         <span class="sr-only">选择家园模板</span>
-        <select :value="selectedOption" @change="onSelectHome(($event.target as HTMLSelectElement).value)">
+        <span class="home-template-select__caption" aria-hidden="true">
+          <strong>{{ appName }}</strong>
+          <span>
+            <span><span class="home-template-select__prefix">{{ caption.prefix }}</span>{{ caption.title }}</span>
+            <i class="i-ri-arrow-down-s-line" />
+          </span>
+        </span>
+        <select aria-label="选择家园模板" :value="selectedOption" @change="onSelectHome(($event.target as HTMLSelectElement).value)">
           <optgroup v-if="myHomesCount > 0" label="我的小家（仅本机）">
             <option v-for="entry in customHomes" :key="entry.plan.id" :value="entry.plan.id">
               户型 · {{ entry.plan.name }}
@@ -156,21 +186,23 @@ onMounted(refresh)
       </NuxtLink>
       <HomeLayoutMenu
         v-if="!activeModelId"
+        ref="layoutMenu"
         :layouts="layouts"
         :active-layout-id="activeLayoutId"
+        @visibility="emit('overlayChange', $event)"
         @save="emit('saveLayout', $event)"
         @apply="emit('applyLayout', $event)"
         @overwrite="emit('overwriteLayout', $event)"
         @rename="(id, name) => emit('renameLayout', id, name)"
         @remove="emit('removeLayout', $event)"
       />
-      <button v-if="!activeModelId" class="ui-btn ui-btn--primary home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-pressed="editMode" @click="emit('toggleEdit')">
+      <button v-if="!activeModelId" class="ui-btn ui-btn--primary home-edit-button" :class="{ 'is-active': editMode }" type="button" :aria-label="editMode ? '完成摆放' : '编辑家园'" :aria-pressed="editMode" @click="emit('toggleEdit')">
         <span v-if="editMode" class="i-carbon-checkmark" />
         <span v-else class="i-carbon-edit" />
         <span class="home-edit-button__full">{{ editMode ? '完成摆放' : '编辑家园' }}</span>
         <span class="home-edit-button__short">{{ editMode ? '完成' : '编辑' }}</span>
       </button>
-      <div ref="moreMenu" class="home-more" @keydown.esc="moreOpen = false">
+      <div ref="moreMenu" class="home-more" @keydown.esc.stop="moreOpen = false">
         <button
           class="ui-btn home-more__trigger"
           :class="{ 'is-open': moreOpen }"
@@ -214,7 +246,7 @@ onMounted(refresh)
               type="button"
               role="menuitem"
               class="home-more__item"
-              @click="haptic('light'); void toggleImmersive(); moreOpen = false"
+              @click="haptic('light'); emit('toggleImmersive'); moreOpen = false"
             >
               <span :class="titleBarVisible ? 'i-carbon-fit-to-screen' : 'i-carbon-minimize'" />
               <span>{{ titleBarVisible ? '沉浸全屏显示' : '恢复顶部导航栏' }}</span>
@@ -238,7 +270,7 @@ onMounted(refresh)
       >登录</button>
       <div v-else class="account-menu">
         <button type="button" class="home-avatar" popovertarget="home-account" :aria-label="session.user?.name || '云乐坊账号'">{{ userInitial }}</button>
-        <section id="home-account" popover>
+        <section id="home-account" ref="accountMenu" popover @toggle="emit('overlayChange', ($event.target as HTMLElement).matches(':popover-open'))">
           <strong>{{ session.user?.name || '云乐坊账号' }}</strong>
           <small>{{ ownerAccess ? '屋主 · 本机控制' : '云乐坊账号' }}</small>
           <a v-if="!ownerAccess" href="http://127.0.0.1:41977/" target="_blank" rel="noopener noreferrer">打开本机面板</a>
@@ -250,6 +282,7 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+.home-template-select__caption { display: none; }
 .home-topbar { display: grid; position: relative; z-index: 20; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 24px; min-height: 76px; padding: 12px 22px; }
 .home-brand { display: inline-flex; align-items: center; justify-self: start; gap: 11px; color: var(--brand-ink); text-decoration: none; }
 .home-brand__mark { display: block; width: 42px; height: 42px; transition: transform var(--dur-3) var(--ease-spring); }
@@ -372,7 +405,7 @@ html.dark .home-theme-toggle.is-christmas > span:first-child { color: #ffd07a; }
   .home-edit-button { padding: 0 10px; }
   .home-template-select { gap: 5px; padding-inline: 8px; }
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .home-topbar {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
@@ -423,7 +456,7 @@ html.dark .home-theme-toggle.is-christmas > span:first-child { color: #ffd07a; }
 .home-topbar.is-app-titlebar .home-brand {
   display: none;
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .home-topbar.is-app-immersive .home-brand > span:last-child {
     display: none;
   }
@@ -483,7 +516,7 @@ html.dark .home-theme-toggle.is-christmas > span:first-child { color: #ffd07a; }
   color: var(--accent, var(--brand-primary));
   background: var(--tint, var(--brand-primary-soft));
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   #home-account {
     top: calc(54px + var(--safe-top, 0px));
     right: max(12px, var(--safe-right, 0px));

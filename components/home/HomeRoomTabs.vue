@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DevicePlacement, HomeRoom } from '~/types'
-import { computed, onMounted, shallowRef, watch } from 'vue'
+import { computed, useTemplateRef, watch } from 'vue'
+import { useSlidingPill } from '~/composables/sliding-pill'
 
 const props = defineProps<{
   rooms: HomeRoom[]
@@ -24,36 +25,17 @@ const deviceCountByRoom = computed(() => props.placements.reduce<Record<string, 
 const placedCount = computed(() => props.placements.filter(placement => placement.roomId).length)
 const activeKey = computed(() => props.overview ? 'overview' : props.activeRoomId)
 
-const navRef = shallowRef<HTMLElement | null>(null)
-const indicator = shallowRef<{ left: number, width: number } | null>(null)
-
-// Measure the pressed tab so the pill can spring to it.
-function measure() {
-  const nav = navRef.value
-  const target = nav?.querySelector<HTMLElement>('button[aria-pressed="true"]')
-  if (!nav || !target || target.offsetWidth === 0) {
-    indicator.value = null
-    return
-  }
-  indicator.value = { left: target.offsetLeft, width: target.offsetWidth }
-  // Reveal a room selected in the scene or restored from storage without scrolling the page.
-  if (target.offsetLeft < nav.scrollLeft)
-    nav.scrollLeft = target.offsetLeft
-  else if (target.offsetLeft + target.offsetWidth > nav.scrollLeft + nav.clientWidth)
-    nav.scrollLeft = target.offsetLeft + target.offsetWidth - nav.clientWidth
-}
-
-watch([activeKey, () => props.rooms, deviceCountByRoom], measure, { flush: 'post' })
-onMounted(measure)
-useResizeObserver(navRef, measure)
+const navRef = useTemplateRef('navRef')
+const { measure, style, fits, dragging } = useSlidingPill(navRef)
+watch([activeKey, () => props.rooms, () => props.navigationOnly, deviceCountByRoom], measure, { flush: 'post' })
 </script>
 
 <template>
-  <nav ref="navRef" class="room-tabs" aria-label="选择房间">
+  <nav ref="navRef" class="room-tabs" :class="{ 'is-sliding': dragging, 'can-slide': fits }" aria-label="选择房间">
     <span
-      v-if="indicator"
+      v-if="style"
       class="room-tabs__indicator"
-      :style="{ transform: `translateX(${indicator.left}px)`, width: `${indicator.width}px` }"
+      :style="style"
       aria-hidden="true"
     />
     <button class="room-tabs__overview" :class="{ compact: !handDrawn && !navigationOnly && !overview }" type="button" :aria-pressed="overview" @click="emit('selectOverview')">
@@ -63,7 +45,7 @@ useResizeObserver(navRef, measure)
       v-for="room in rooms"
       :key="room.id"
       :aria-pressed="!overview && activeRoomId === room.id"
-       :aria-label="navigationOnly ? room.name : `${room.name}，${deviceCountByRoom[room.id] ?? 0} 台设备`"
+      :aria-label="navigationOnly ? room.name : `${room.name}，${deviceCountByRoom[room.id] ?? 0} 台设备`"
       :class="{ 'is-empty': !deviceCountByRoom[room.id] }"
       type="button"
       @click="emit('selectRoom', room.id)"
@@ -104,7 +86,7 @@ useResizeObserver(navRef, measure)
   border-radius: 12px;
   background: var(--brand-primary);
   box-shadow: 0 6px 16px rgba(var(--brand-focus-rgb), 0.25);
-  transition: transform var(--dur-3) var(--ease-spring), width var(--dur-3) var(--ease-spring);
+  transition: translate var(--dur-3) var(--ease-spring), width var(--dur-3) var(--ease-spring);
 }
 
 .room-tabs button {
@@ -162,26 +144,10 @@ useResizeObserver(navRef, measure)
   }
 }
 
-@media (max-width: 720px) {
-  .room-tabs {
-    width: 100%;
-    max-width: 100%;
-    margin: 0;
-    padding: 4px;
-    gap: 4px;
-    scroll-snap-type: x proximity;
-    -webkit-overflow-scrolling: touch;
-  }
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
+  .room-tabs { scroll-snap-type: x proximity; }
   .room-tabs__overview.compact { display: none !important; }
-  .room-tabs button {
-    min-width: auto;
-    min-height: 36px;
-    gap: 5px;
-    padding: 0 12px;
-    font-size: 13px;
-    scroll-snap-align: center;
-  }
-  .room-tabs button.is-empty { min-width: auto; }
+  .room-tabs button { scroll-snap-align: center; }
   .room-tabs button.is-empty small { display: none; }
 }
 /* The fifth home has separate time, lights and curtain controls. */
@@ -192,9 +158,5 @@ useResizeObserver(navRef, measure)
   .room-tabs.has-light-controls { gap: 2px; }
   .room-tabs.has-light-controls button { min-width: 44px; gap: 4px; padding: 0 6px; }
   .room-tabs.has-light-controls button.is-empty small { display: none; }
-}
-@media(max-width:390px) {
-  .room-tabs.has-light-controls { gap: 3px; }
-  .room-tabs.has-light-controls button { min-width: auto; padding: 0 11px; gap: 4px; }
 }
 </style>

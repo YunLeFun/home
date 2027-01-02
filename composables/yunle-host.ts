@@ -1,4 +1,6 @@
 import { computed, onMounted } from 'vue'
+import type { HomeNavigation } from '~/utils/home-navigation'
+import type { AppPanel } from '~/utils/home-panels'
 
 export type YlfHapticStyle = 'light' | 'medium' | 'heavy' | 'success'
 export type YlfDisplayMode = 'immersive' | 'titlebar'
@@ -34,6 +36,8 @@ export interface YlfBridge {
   inYunleApp?: boolean
   canIUse?: (method: string) => Promise<boolean>
   getEnv?: () => Promise<YlfHostEnv>
+  setAppNavigation?: (configuration: HomeNavigation | null) => Promise<boolean>
+  setAppPanel?: (configuration: AppPanel | null) => Promise<boolean>
   hideCapsule?: () => Promise<void>
   showCapsule?: () => Promise<void>
   hideTitleBar?: () => Promise<void>
@@ -100,6 +104,7 @@ function applyHostCssVars(state: HostState) {
     root.style.removeProperty('--app-safe-left')
     root.style.removeProperty('--app-safe-right')
     root.style.removeProperty('--app-capsule-right')
+    root.style.removeProperty('--app-floating-bottom')
     return
   }
 
@@ -121,6 +126,11 @@ function applyHostCssVars(state: HostState) {
         viewportWidth: window.innerWidth,
       })
   root.style.setProperty('--app-capsule-right', `${capsuleRight}px`)
+  // An iOS title bar collapses into controls on both edges of the same row.
+  const floatingBottom = state.platform === 'ios' && state.displayMode === 'titlebar' && capsuleRight && state.capsuleRect
+    ? clampPx(state.capsuleRect.y + state.capsuleRect.height)
+    : 0
+  root.style.setProperty('--app-floating-bottom', `${floatingBottom}px`)
 }
 
 /**
@@ -279,6 +289,7 @@ export function useYunleHost() {
   }
 
   return {
+    getBridge,
     host,
     inApp: computed(() => host.value.inApp),
     platform: computed(() => host.value.platform),

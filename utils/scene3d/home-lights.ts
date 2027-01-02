@@ -16,6 +16,17 @@ export type Zone = (typeof zones)[number][0]
 export type LightMode = 'off' | 'auto' | 'on'
 export type RoomLighting = { modes: Partial<Record<Zone, LightMode>>; brightness: number }
 export const defaultLighting: RoomLighting = { modes: {}, brightness: 100 }
+
+export function changeLightMode(settings: RoomLighting, mode: LightMode, zone?: Zone): RoomLighting {
+  const modes = { ...settings.modes }
+  for (const [key] of zones) {
+    if (zone && key !== zone) continue
+    if (mode === 'auto') Reflect.deleteProperty(modes, key)
+    else modes[key] = mode
+  }
+  return { ...settings, modes }
+}
+
 export const phaseLamp = { day: 0, dawn: 0.4, dusk: 0.75, night: 1 }
 export const weatherLampFloor: Record<SceneWeather, number> = {
   clear: 0,

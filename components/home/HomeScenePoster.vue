@@ -44,6 +44,7 @@ const planRooms = computed(() => props.template.rooms.map((room, index) => ({
     <img
       v-if="isBuiltIn"
       class="home-poster__image"
+      :class="{ 'is-overview': template.id === 'my-home' && !activeRoomId }"
       :src="source(1600)"
       :srcset="`${source(800)} 800w, ${source(1600)} 1600w`"
       sizes="(max-width: 720px) 200vw, min(100vw, 1600px)"
@@ -82,7 +83,7 @@ const planRooms = computed(() => props.template.rooms.map((room, index) => ({
     </div>
     <figcaption v-if="fallback" class="home-poster__caption">
       <span class="i-carbon-image" />
-      <span>{{ canRetry ? '3D 场景暂不可用' : '当前为家园预览' }}，可用下方卡片控制设备</span>
+      <span>{{ canRetry ? '3D 场景暂不可用' : '当前显示家园预览，可切换户型' }}</span>
       <button v-if="canRetry" type="button" @click="emit('retry')">重试 3D</button>
     </figcaption>
   </figure>

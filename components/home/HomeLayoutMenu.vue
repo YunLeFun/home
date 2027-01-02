@@ -11,6 +11,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  visibility: [open: boolean]
   save: [name: string]
   apply: [id: string]
   overwrite: [id: string]
@@ -20,6 +21,7 @@ const emit = defineEmits<{
 
 const root = useTemplateRef<HTMLElement>('root')
 const open = shallowRef(false)
+defineExpose({ show: () => open.value = true })
 const draft = shallowRef('')
 const renaming = shallowRef<string | null>(null)
 const renameDraft = shallowRef('')
@@ -31,6 +33,7 @@ onClickOutside(root, () => {
 })
 
 watch(open, (value) => {
+  emit('visibility', value)
   if (!value) {
     renaming.value = null
     pending.value = null
@@ -86,7 +89,7 @@ function savedDate(layout: SavedHomeLayout) {
 </script>
 
 <template>
-  <div ref="root" class="layout-menu" @keydown.esc="open = false">
+  <div ref="root" class="layout-menu" @keydown.esc.stop="open = false">
     <button
       type="button"
       class="ui-btn layout-menu__toggle"
@@ -94,6 +97,7 @@ function savedDate(layout: SavedHomeLayout) {
       :aria-expanded="open"
       aria-haspopup="dialog"
       title="我的布局"
+      aria-label="我的布局"
       @click="open = !open"
     >
       <span class="i-carbon-bookmark" /><span class="layout-menu__label">布局</span>
@@ -198,15 +202,15 @@ function savedDate(layout: SavedHomeLayout) {
 .layout-menu-enter-active { transition: opacity var(--dur-2) ease, translate var(--dur-3) var(--ease-spring); }
 .layout-menu-leave-active { transition: opacity var(--dur-1) ease; }
 .layout-menu-enter-from, .layout-menu-leave-to { opacity: 0; translate: 0 -6px; }
-@media (max-width: 840px) {
+@media (max-width: 840px), (max-width: 960px) and (pointer: coarse) {
   .layout-menu__label { display: none; }
   .layout-menu__toggle { width: 38px; padding: 0; justify-content: center; }
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .layout-menu { position: static; }
   .layout-menu__panel { top: calc(54px + var(--safe-top, 0px)); right: max(12px, var(--safe-right, 0px)); max-height: calc(100dvh - 72px - var(--safe-top, 0px) - var(--safe-bottom, 0px)); overflow-y: auto; }
-  .layout-menu__save input, .layout-menu__rename, .layout-menu__save button { min-height: 40px; }
-  .layout-menu__actions button { width: 36px; height: 36px; }
+  .layout-menu__save input, .layout-menu__rename, .layout-menu__save button { min-height: 44px; }
+  .layout-menu__actions button { width: 44px; height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .layout-menu-enter-active, .layout-menu-leave-active { transition: none; }

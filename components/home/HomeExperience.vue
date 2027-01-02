@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
 import HomeDeviceGlyph from './HomeDeviceGlyph.vue'
+import HomeMobileDock from './HomeMobileDock.vue'
 import HomeRoomTabs from './HomeRoomTabs.vue'
+import HomeSheetGrip from './HomeSheetGrip.vue'
 import { SCENE_WEATHER_OPTIONS, useSceneWeather } from '~/composables/scene-weather'
 import { useLocalModels } from '~/composables/local-models'
+import { useHomeNavigation } from '~/composables/home-navigation'
+import { availablePanels, homeNavigation, type HomeMenuAction, type HomeSheet, type HomeTool, type MobilePanel, type NavigationBar } from '~/utils/home-navigation'
+import { devicesPanel, footprintsPanel, lightsPanel } from '~/utils/home-panels'
+import { quickDevicePanel } from '~/utils/home-device-panel'
+import { ambientLamp, type RoomLighting } from '~/utils/scene3d/home-lights'
+import type { HaHubSlotKey } from '~/utils/ha-hub'
+import type { ScenePhase } from '~/composables/scene-time'
 import type { DeviceTone } from '~/devices/types'
 import type { BeddingFormId, BeddingSkinId, DeviceKind, FloorplanModalTab, FurnitureKind, HomeTemplateId, SurfaceTarget } from '~/types'
 import type { HomeResetScope } from '~/composables/home-editor'
@@ -14,10 +23,15 @@ import { exportHomeToFloorplanJson } from '~/utils/floorplan'
 import { getHomeTemplate, getScene3DTemplate, isMemoryHome, listCustomFloorplans, listHomeTemplates } from '~/utils/floorplan-registry'
 import { canEditPlanInSketch } from '~/utils/sketch'
 import { getDevicePlugin } from '~/devices/registry'
-import { HOME_DEVICES, HOME_DEVICE_ORDER } from '~/constants/home'
+import { HOME_DEVICES, HOME_DEVICE_ORDER, MOBILE_HOME_QUERY } from '~/constants/home'
 import { getDeviceMotionSpeed, getDeviceTone, isDeviceRunning } from '~/utils/device'
 
 interface Scene3dApi {
+  phase: ScenePhase
+  sceneTools: HomeTool[]
+  roomSettings: RoomLighting
+  localPreview: boolean
+  chooseRemote: (key: HaHubSlotKey) => void
   getWorldPoint: (clientX: number, clientY: number, deviceId: DeviceKind) => SurfaceTarget | null
   previewDrop: (deviceId: DeviceKind, clientX: number, clientY: number) => void
   endDrag: () => void
@@ -32,8 +46,12 @@ const homeTheme = useHomeTheme()
 const sceneWeather = useSceneWeather()
 const localModels = useLocalModels()
 const { haptic, copyText, titleBarVisible, setTitleBarVisible } = useYunleHost()
-type MobileSheetMode = 'closed' | 'devices' | 'lights' | 'footprints'
-const mobileSheet = shallowRef<MobileSheetMode>('closed')
+const phone = useMediaQuery(MOBILE_HOME_QUERY)
+const surface = useTemplateRef('surface')
+const topbar = useTemplateRef('topbar')
+const mobileSheet = shallowRef<HomeSheet>('closed')
+const hubOpen = computed(() => mobileSheet.value === 'devices' || mobileSheet.value === 'lights')
+const quickOpen = computed(() => phone.value && !editor.editMode.value && !!editor.selectedDeviceId.value)
 const walkMode = shallowRef(false)
 let hidTitleBarForWalk = false
 
@@ -43,7 +61,7 @@ function handleWalkModeChange(active: boolean) {
     mobileSheet.value = 'closed'
     if (titleBarVisible.value) {
       hidTitleBarForWalk = true
-      void setTitleBarVisible(false)
+      void hideNavigationBar(true)
     }
   }
   else if (hidTitleBarForWalk) {
@@ -52,14 +70,20 @@ function handleWalkModeChange(active: boolean) {
   }
 }
 
-function toggleMobileSheet(target: Exclude<MobileSheetMode, 'closed'>) {
+function closeMobileSheet() {
+  const opener = surface.value?.querySelector<HTMLButtonElement>('.mobile-dock button[aria-pressed="true"]')
+  mobileSheet.value = 'closed'
+  opener?.focus({ preventScroll: true })
+}
+
+function toggleMobileSheet(target: MobilePanel) {
   if (target === 'lights' && !currentHome.value)
     return
   if (target === 'footprints' && !browsing.value)
     return
   haptic('light')
   if (mobileSheet.value === target) {
-    mobileSheet.value = 'closed'
+    closeMobileSheet()
     return
   }
   mobileSheet.value = target
@@ -68,9 +92,28 @@ function toggleMobileSheet(target: Exclude<MobileSheetMode, 'closed'>) {
 }
 
 function handleHubTabChange(tab: 'devices' | 'lights') {
-  if (mobileSheet.value === 'devices' || mobileSheet.value === 'lights')
+  if (phone.value && !walkMode.value)
     mobileSheet.value = tab
 }
+
+watch(mobileSheet, (panel) => {
+  // RoomLights moves focus to its own close button on mount.
+  if (panel === 'devices' || panel === 'footprints')
+    surface.value?.querySelector<HTMLButtonElement>('.is-mobile-open .mobile-sheet-title button')?.focus({ preventScroll: true })
+}, { flush: 'post' })
+
+// Only the quick control is interactive while its backdrop covers the home.
+let returnFocus: HTMLElement | null = null
+watch(quickOpen, async (open) => {
+  if (open && document.activeElement instanceof HTMLElement)
+    returnFocus = document.activeElement
+  await nextTick()
+  if (open)
+    surface.value?.querySelector<HTMLButtonElement>('.home-stage__control .quick-control__close')?.focus({ preventScroll: true })
+  else
+    returnFocus?.focus({ preventScroll: true })
+})
+
 const customFloorplans = computed(() => listCustomFloorplans())
 const activeLocalModel = computed(() => localModels.activeModel.value)
 const drawings = computed(() => customFloorplans.value.filter(item => item.plan.sketch).map(item => item.plan))
@@ -138,9 +181,136 @@ const { phase } = useSceneTime()
 const scene3dReady = shallowRef(false)
 const hasHub = computed(() => !activeLocalModel.value && !editor.editMode.value && scene3dReady.value)
 const mount3d = computed(() => sceneRenderer.renderer.value === '3d')
+const loadingScene = computed(() => !activeLocalModel.value && !editor.editMode.value && !scene3dReady.value && (!sceneRenderer.resolved.value || mount3d.value))
+watch([phone, hasHub, () => editor.state.value.templateId], () => {
+  mobileSheet.value = 'closed'
+})
 // The poster stands in until 3D is drawn, and stays where 3D cannot run.
 const showPoster = computed(() => !scene3dReady.value)
 const use3d = computed(() => mount3d.value && scene3dReady.value)
+
+const hidingNavigation = shallowRef(false)
+const showConnection = shallowRef(false)
+const topbarOpen = shallowRef(false)
+watch(mobileSheet, () => showConnection.value = false)
+const { native: nativeNavigation, nativeHeader, nativeSegments, nativeTools, nativePanel, panelHeight, clear: clearNavigation } = useHomeNavigation({
+  surface,
+  navigation(frames) {
+    if (!phone.value || !hasHub.value || walkMode.value || hidingNavigation.value || floorplanOpen.value)
+      return null
+    const bars: NavigationBar[] = []
+    const rooms = editor.template.value.rooms
+    if (!topbarOpen.value) {
+      if (frames.header && topbar.value && browsing.value && !isCustomFloorplan.value) {
+        bars.push({
+          kind: 'header', frame: frames.header, items: [
+            { id: 'plans', title: editor.template.value.name, icon: 'chevron.down', selected: false, disabled: false },
+            { id: 'layouts', title: '我的布局', icon: 'bookmark', selected: false, disabled: false },
+            { id: 'edit', title: '编辑家园', icon: 'pencil', selected: false, disabled: false },
+            { id: 'account', title: topbar.value.signedIn ? '我的账号' : '登录云乐坊', icon: 'person.crop.circle', selected: topbar.value.signedIn, disabled: topbar.value.pending },
+          ],
+        })
+      }
+      if (frames.segments && !isCustomFloorplan.value && rooms.length > 0 && rooms.length < 10) {
+        const items = rooms.map((room, index) => ({
+          id: `room${index}`, title: room.shortName, selected: !overviewMode.value && editor.activeRoomId.value === room.id,
+        }))
+        items.unshift({ id: 'overview', title: '全屋', selected: !items.some(item => item.selected) })
+        bars.push({ kind: 'segments', frame: frames.segments, items })
+      }
+      if (frames.tools && !quickOpen.value && mobileSheet.value === 'closed' && scene3dRef.value) {
+        const items = scene3dRef.value.sceneTools.map(({ perform: _, ...item }) => item)
+        bars.push({ kind: 'tools', frame: frames.tools, items })
+      }
+    }
+    return homeNavigation({
+      panels: availablePanels(currentHome.value, browsing.value),
+      selected: quickOpen.value ? 'devices' : mobileSheet.value,
+      night: scene3dRef.value?.phase === 'night',
+      christmas: homeTheme.isChristmas.value,
+      bars,
+    })
+  },
+  panel() {
+    const scene = scene3dRef.value
+    if (!scene || topbarOpen.value)
+      return null
+    const device = editor.selectedDeviceId.value
+    if (device) {
+      if (deviceStates[device].binding.value)
+        return null
+      return quickDevicePanel(device, deviceStates, deviceStatuses.value[device],
+        () => void navigateTo(HOME_DEVICES[device].route), () => editor.selectedDeviceId.value = null)
+    }
+    switch (mobileSheet.value) {
+      case 'devices':
+        return scene.localPreview && !showConnection.value
+          ? devicesPanel(scene.chooseRemote, () => showConnection.value = true, closeMobileSheet)
+          : null
+      case 'lights':
+        return lightsPanel(scene.roomSettings, ambientLamp(scene.phase, sceneWeather.weather.value),
+          next => scene.roomSettings = next, closeMobileSheet)
+      case 'footprints':
+        // Imported models, private plan names and editing actions stay inside the page.
+        return !customFloorplans.value.length && !localModels.models.value.length
+          ? footprintsPanel(memories.value, editor.state.value.templateId, changeTemplate, closeMobileSheet)
+          : null
+      default: return null
+    }
+  },
+  selectTab(tab) {
+    const returning = quickOpen.value && tab === 'devices'
+    editor.selectedDeviceId.value = null
+    if (tab === 'home')
+      closeMobileSheet()
+    else if (!returning || mobileSheet.value !== 'devices')
+      toggleMobileSheet(tab)
+  },
+  selectMenu: handleNativeMenu,
+  selectBar(kind, id) {
+    if (kind === 'header') {
+      editor.selectedDeviceId.value = null
+      if (id === 'plans') toggleMobileSheet('footprints')
+      if (id === 'edit') toggleEditMode()
+      if (id === 'layouts') topbar.value?.showLayouts()
+      if (id === 'account') topbar.value?.showAccount()
+    }
+    else if (kind === 'tools')
+      scene3dRef.value?.sceneTools.find(tool => tool.id === id && !tool.disabled)?.perform()
+    else if (id === 'overview')
+      selectOverview()
+    else {
+      const room = editor.template.value.rooms.find((_, index) => id === `room${index}`)
+      if (room)
+        selectRoom(room.id)
+    }
+  },
+})
+const visibleSheet = computed(() => nativePanel.value && quickOpen.value ? 'devices' : mobileSheet.value)
+
+async function hideNavigationBar(forWalk = false) {
+  if (hidingNavigation.value)
+    return
+  hidingNavigation.value = true
+  // JSAPI refuses to hide its title bar while app navigation is installed.
+  await nextTick()
+  await clearNavigation()
+  if (!forWalk || walkMode.value)
+    await setTitleBarVisible(false)
+  if (forWalk && !walkMode.value)
+    await setTitleBarVisible(true)
+  hidingNavigation.value = false
+}
+
+function handleNativeMenu(action: HomeMenuAction) {
+  switch (action) {
+    case 'market': void navigateTo('/market'); break
+    case 'privacy': void navigateTo('/privacy'); break
+    case 'manage': openFloorplanModal('ai'); break
+    case 'theme': toggleHomeTheme(); break
+    case 'immersive': void hideNavigationBar(); break
+  }
+}
 
 const robotState = computed(() => robot.state.value)
 const currentRoom = computed(() => editor.template.value.rooms.find(room => room.id === editor.activeRoomId.value) ?? editor.template.value.rooms[0])
@@ -208,8 +378,12 @@ function selectDevice(deviceId: DeviceKind) {
 }
 
 onKeyStroke('Escape', (event) => {
-  if (!event.defaultPrevented && !floorplanOpen.value && !editor.editMode.value && editor.selectedDeviceId.value)
+  if (event.defaultPrevented || floorplanOpen.value || editor.editMode.value || document.querySelector('dialog[open]'))
+    return
+  if (editor.selectedDeviceId.value)
     editor.selectedDeviceId.value = null
+  else if (mobileSheet.value !== 'closed')
+    closeMobileSheet()
 })
 
 function pauseTelevision() {
@@ -360,7 +534,7 @@ function applyLayout(id: string) {
   localModels.selectModel(null)
   const name = layoutName(id)
   if (editor.applyLayout(id)) {
-    overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
+    overviewMode.value = currentHome.value || handDrawn.value || !phone.value
     showNotice(`已切换到布局「${name}」，可以撤销`)
   }
 }
@@ -380,7 +554,7 @@ function changeTemplate(templateId: HomeTemplateId) {
   haptic('light')
   localModels.selectModel(null)
   editor.changeTemplate(templateId)
-  overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
+  overviewMode.value = currentHome.value || handDrawn.value || !phone.value
   mobileSheet.value = 'closed'
   showNotice(`已切换到${editor.template.value.name}`)
 }
@@ -417,7 +591,7 @@ async function copyReceipt() {
 function applyCustomFloorplan(templateId: HomeTemplateId, name: string, receipt?: string) {
   localModels.selectModel(null)
   editor.changeTemplate(templateId, true)
-  overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
+  overviewMode.value = currentHome.value || handDrawn.value || !phone.value
   if (receipt) {
     receipts.value = { ...receipts.value, [templateId]: receipt }
     try { localStorage.setItem(receiptKey, JSON.stringify(receipts.value)) }
@@ -505,7 +679,7 @@ watch([mount3d, activeLocalModel, () => editor.editMode.value], ([mounted, local
 })
 
 function handleViewportResize() {
-  if (!currentHome.value && !handDrawn.value && window.innerWidth <= 720)
+  if (!currentHome.value && !handDrawn.value && phone.value)
     overviewMode.value = false
 }
 
@@ -517,7 +691,7 @@ onMounted(() => {
     showNotice(ssoNotice.value)
     ssoNotice.value = null
   }
-  overviewMode.value = currentHome.value || handDrawn.value || window.innerWidth > 720
+  overviewMode.value = currentHome.value || handDrawn.value || !phone.value
   editor.selectedDeviceId.value = null
   window.addEventListener('resize', handleViewportResize)
 })
@@ -526,6 +700,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', handleViewportResize)
   if (hidTitleBarForWalk) {
     hidTitleBarForWalk = false
+    walkMode.value = false
     void setTitleBarVisible(true)
   }
 })
@@ -533,18 +708,28 @@ onUnmounted(() => {
 
 <template>
   <div
+    ref="surface"
     class="home-experience atlas"
     :class="{
       'with-hub': hasHub,
-      'has-mobile-sheet': mobileSheet !== 'closed',
+      'has-native-navigation': nativeNavigation,
+      'has-native-header': nativeHeader,
+      'has-native-segments': nativeSegments,
+      'has-native-tools': nativeTools,
+      'has-native-panel': nativePanel,
+      'is-loading-scene': loadingScene,
+      'has-mobile-sheet': visibleSheet !== 'closed',
       'is-walk-active': walkMode && !editor.editMode.value && !activeLocalModel,
     }"
-    :data-mobile-sheet="mobileSheet"
+    :data-mobile-sheet="visibleSheet"
+    :style="panelHeight ? { '--native-panel-height': `${panelHeight}px` } : undefined"
   >
     <div class="home-ambient" aria-hidden="true">
       <span /><span /><span />
     </div>
     <HomeTopbar
+      ref="topbar"
+      :inert="quickOpen"
       :template-id="editor.state.value.templateId"
       :theme="homeTheme.theme.value"
       :active-model-id="localModels.activeModelId.value"
@@ -557,6 +742,8 @@ onUnmounted(() => {
       :can-redo="editor.canRedo.value"
       :layouts="editor.layouts.value"
       :active-layout-id="editor.activeLayoutId.value"
+      @overlay-change="topbarOpen = $event"
+      @toggle-immersive="titleBarVisible ? hideNavigationBar() : setTitleBarVisible(true)"
       @change-template="changeTemplate"
       @select-model="selectLocalModel"
       @open-floorplan="openFloorplanModal('ai')"
@@ -581,8 +768,11 @@ onUnmounted(() => {
         />
       </ClientOnly>
       <template v-else>
-        <div id="house-hub" />
+        <div id="house-hub" :class="{ 'is-mobile-open': hubOpen && !nativePanel }" :inert="quickOpen || nativePanel || (hasHub && phone && !hubOpen)">
+          <HomeSheetGrip v-if="hasHub" :active="hubOpen" @dismiss="closeMobileSheet" />
+        </div>
         <HomeRoomTabs
+          :inert="quickOpen"
           :navigation-only="currentHome && !editor.editMode.value"
           :class="{ 'has-light-controls': hasHub }"
           :hand-drawn="handDrawn"
@@ -594,7 +784,7 @@ onUnmounted(() => {
           @select-room="selectRoom"
         />
 
-        <div class="home-scene-stack" :data-mode="sceneRenderer.renderer.value">
+        <div class="home-scene-stack" :inert="quickOpen" :data-mode="sceneRenderer.renderer.value">
           <Transition name="poster">
             <HomeScenePoster
               v-if="showPoster"
@@ -610,6 +800,7 @@ onUnmounted(() => {
             <HomeScene3D
               v-if="mount3d"
               ref="scene3dRef"
+              :mobile="phone"
               :home="editor.home.value"
               :hand-drawn="handDrawn"
               :placements="placements"
@@ -647,6 +838,7 @@ onUnmounted(() => {
               @toggle-theme="toggleHomeTheme"
               @cycle-weather="cycleWeather"
               @hub-tab-change="handleHubTabChange"
+              @hub-close="closeMobileSheet"
               @failed="handle3dFailed"
             />
           </ClientOnly>
@@ -654,14 +846,21 @@ onUnmounted(() => {
 
         <Transition name="backdrop-fade">
           <div
-            v-if="editor.selectedDeviceId.value && !editor.editMode.value"
+            v-if="editor.selectedDeviceId.value && !editor.editMode.value && !nativePanel"
             class="home-stage__backdrop"
             aria-hidden="true"
             @click="editor.selectedDeviceId.value = null"
           />
         </Transition>
         <Transition name="control-panel">
-          <div v-if="editor.selectedDeviceId.value && !editor.editMode.value" class="home-stage__control">
+          <div
+            v-if="editor.selectedDeviceId.value && !editor.editMode.value && !nativePanel"
+            class="home-stage__control"
+            :role="quickOpen ? 'dialog' : undefined"
+            :aria-modal="quickOpen || undefined"
+            :aria-label="quickOpen ? '快捷控制' : undefined"
+          >
+            <HomeSheetGrip active @dismiss="editor.selectedDeviceId.value = null" />
             <HomeDeviceQuickControl :device-id="editor.selectedDeviceId.value" @close="editor.selectedDeviceId.value = null" />
           </div>
         </Transition>
@@ -674,7 +873,20 @@ onUnmounted(() => {
       </Transition>
     </main>
 
-    <section v-if="browsing" class="drawing-strip" :class="{ 'is-mobile-open': mobileSheet === 'footprints' }">
+    <section
+      v-if="browsing"
+      id="home-footprints"
+      class="drawing-strip"
+      :class="{ 'is-mobile-open': mobileSheet === 'footprints' && !nativePanel }"
+      :inert="quickOpen || nativePanel || (phone && hasHub && mobileSheet !== 'footprints')"
+    >
+      <HomeSheetGrip v-if="hasHub" :active="mobileSheet === 'footprints'" @dismiss="closeMobileSheet" />
+      <header v-if="hasHub" class="mobile-sheet-title">
+        <strong>家的足迹</strong>
+        <button type="button" aria-label="关闭足迹面板" @click="closeMobileSheet">
+          <span class="i-carbon-close" aria-hidden="true" />
+        </button>
+      </header>
       <div class="atlas-history"><i class="i-carbon-time" aria-hidden="true" />家的足迹</div><nav ref="strip" aria-label="我的图纸">
         <button v-for="plan in memories" :key="plan.id" type="button" :aria-pressed="!activeLocalModel && editor.state.value.templateId === plan.id" @click="changeTemplate(plan.id)">
           <svg :viewBox="'-6 -6 ' + (plan.width + 12) + ' ' + (plan.height + 12)" aria-hidden="true">
@@ -706,6 +918,7 @@ onUnmounted(() => {
     </section>
     <HomeDeviceTray
       v-else
+      :inert="quickOpen"
       :placements="placements"
       :selected-device-id="editor.selectedDeviceId.value"
       :rooms="editor.template.value.rooms"
@@ -725,38 +938,14 @@ onUnmounted(() => {
       @request-edit="requestEditMode"
     />
 
-    <nav
-      v-if="hasHub"
-      class="mobile-dock"
-      aria-label="家园快捷面板"
-    >
-      <button
-        type="button"
-        :aria-pressed="mobileSheet === 'devices'"
-        @click="toggleMobileSheet('devices')"
-      >
-        <span class="i-carbon-devices" aria-hidden="true" />
-        <span>设备</span>
-      </button>
-      <button
-        v-if="currentHome"
-        type="button"
-        :aria-pressed="mobileSheet === 'lights'"
-        @click="toggleMobileSheet('lights')"
-      >
-        <span class="i-carbon-light" aria-hidden="true" />
-        <span>灯光</span>
-      </button>
-      <button
-        v-if="browsing"
-        type="button"
-        :aria-pressed="mobileSheet === 'footprints'"
-        @click="toggleMobileSheet('footprints')"
-      >
-        <span class="i-carbon-time" aria-hidden="true" />
-        <span>足迹</span>
-      </button>
-    </nav>
+    <HomeMobileDock
+      v-if="hasHub && !nativeNavigation"
+      :inert="quickOpen"
+      :active="mobileSheet"
+      :lights="currentHome"
+      :footprints="browsing"
+      @toggle="toggleMobileSheet"
+    />
 
     <div
       v-if="trayDrag"
@@ -815,7 +1004,7 @@ onUnmounted(() => {
 @media (min-width: 721px) and (max-width: 960px) and (orientation: portrait) {
   .home-scene-stack > * { min-height: min(68vw, 100dvh - 280px); }
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .home-scene-stack > * { min-height: min(118vw, 100dvh - 382px); }
 }
 .poster-leave-active { transition: opacity 700ms var(--ease-out); }
@@ -824,7 +1013,6 @@ onUnmounted(() => {
 .home-stage__control { position: absolute; z-index: 12; top: 50%; right: 42px; transform: translateY(-50%); }
 .backdrop-fade-enter-active, .backdrop-fade-leave-active { transition: opacity var(--dur-2) ease; }
 .backdrop-fade-enter-from, .backdrop-fade-leave-to { opacity: 0; }
-.mobile-dock { display: none; }
 .home-notice { position: absolute; z-index: 16; bottom: 28px; left: 50%; transform: translateX(-50%); }
 .device-drag-ghost { position: fixed; z-index: 100; display: grid; place-items: center; width: 92px; height: 92px; border: 1px solid var(--brand-line-strong); border-radius: 50%; background: var(--brand-glass-strong); box-shadow: var(--shadow-lg); pointer-events: none; transform: translate(-50%, -50%) rotate(-4deg) scale(1.04); backdrop-filter: blur(12px); animation: ghost-in var(--dur-2) var(--ease-spring); }
 .device-drag-ghost :deep(.device-glyph) { width: 76%; height: 76%; }
@@ -837,7 +1025,7 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) { .poster-leave-active { transition: none; } }
 @keyframes ghost-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .home-experience { display: block; overflow-y: auto; padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom)); }
   .home-stage { display: block; padding: 0 10px 12px; }
   .home-stage__backdrop { display: block; position: fixed; z-index: 38; inset: 0; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(3px); }
@@ -855,7 +1043,7 @@ onUnmounted(() => {
 .drawing-strip span { display: grid; gap: 4px; font-size: 13px; white-space: nowrap; }
 .drawing-strip strong { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
 .drawing-strip small { color: var(--brand-muted); }
-@media(max-width: 720px) {
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .drawing-strip { margin: 0 10px 12px; padding: 8px; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
   .drawing-strip nav { flex-basis: 100%; }
   .home-experience:has(.drawing-strip) :deep(.home-scene3d) { height: max(325px, calc(100dvh - 299px)); aspect-ratio: auto; }
@@ -883,7 +1071,8 @@ onUnmounted(() => {
   font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;
   color:var(--text);background:var(--paper);grid-template-columns:minmax(0,1fr);
 }
-.atlas:has(.home-scene3d[data-phase=night]) {
+.atlas:has(.home-scene3d[data-phase=night]),
+.atlas:has(.home-poster[data-phase=night]):not(:has(.home-scene3d)) {
   color-scheme: dark;
   --paper:#101926; --sheet:#192639; --wash:#233449; --text:#e8f1ff; --muted:#a6b8d1;
   --accent:#88baff; --hair:#2c3e58; --tint:#233e63; --good:#69dfbb; --warn:#ffc179;
@@ -1069,136 +1258,6 @@ onUnmounted(() => {
  .hub-auth {margin-top:2px}
  .atlas .ha-preview .light-row {min-height:clamp(34px,calc((100dvh - 585px)/8),44px)}
 }
-@media(max-width:720px){
- .home-experience.atlas.with-hub {
-  display:flex;
-  flex-direction:column;
-  height:100dvh;
-  overflow:hidden;
-  padding-bottom:0;
-  overscroll-behavior:none;
- }
- .atlas .home-topbar { padding:calc(8px + var(--safe-top, 0px)) max(12px, var(--safe-right, 0px)) 6px max(12px, var(--safe-left, 0px)); gap:8px; min-height:auto; flex:none }
- .atlas .home-topbar .layout-menu__toggle,
- .atlas .home-topbar .home-more__trigger { background:var(--sheet); border:1px solid var(--hair); color:var(--text) }
- .atlas .home-topbar .home-edit-button { padding-inline:12px }
- .atlas .home-topbar .home-brand strong { white-space:nowrap; font-size:15px }
- .atlas .home-topbar .home-brand__mark { width:30px; height:30px }
- .atlas.with-hub .home-stage {
-  flex:1;
-  min-height:0;
-  display:flex;
-  flex-direction:column;
-  align-items:stretch;
-  gap:8px;
-  padding:0 10px 8px;
- }
- .atlas.with-hub .room-tabs.has-light-controls {
-  flex:none;
-  width:100%;
-  max-width:100%;
-  margin:0;
-  padding:4px;
-  gap:4px;
-  justify-content:flex-start;
-  overflow-x:auto;
- }
- .atlas.with-hub .room-tabs.has-light-controls button {
-  flex:none;
-  min-width:auto;
-  padding:0 12px;
-  gap:5px;
- }
- .atlas.with-hub .room-tabs__overview i,.atlas.with-hub .room-tabs__overview span:first-child { display:none }
- .atlas.with-hub .home-scene-stack {
-  flex:1;
-  min-height:0;
-  display:flex;
- }
- .home-experience.atlas.with-hub .home-scene-stack > *,
- .home-experience.atlas.with-hub:has(.drawing-strip) .home-scene-stack .home-scene3d {
-  flex:1;
-  min-height:0;
-  height:100%;
-  max-height:none;
-  aspect-ratio:auto;
- }
- .atlas.with-hub .scene-life { top:8px; bottom:auto; right:8px }
- .atlas.with-hub .scene-life .hub-jump { display:none }
- .atlas.with-hub #house-hub {
-  display:none;
-  flex:none;
-  order:3;
- }
- .atlas.with-hub[data-mobile-sheet="devices"] #house-hub,
- .atlas.with-hub[data-mobile-sheet="lights"] #house-hub {
-  display:block;
-  flex:0 0 min(46dvh, 400px);
-  min-height:220px;
- }
- .atlas.with-hub .ha-preview {
-  position:relative;
-  inset:auto;
-  height:100%;
-  border-radius:20px;
- }
- .atlas.with-hub .vista,
- .atlas.with-hub .hub-tabs { display:none }
- .atlas.with-hub .hub-scroll { overscroll-behavior:contain; -webkit-overflow-scrolling:touch }
- .atlas.with-hub .ha-list .ha-row { padding-block:4px; min-height:44px }
- .atlas.with-hub .ha-list h3 { height:26px }
- .atlas.with-hub .ha-top { padding:8px 14px }
- .atlas.with-hub .drawing-strip {
-  display:none;
-  margin:0 10px 8px;
-  padding:8px;
-  flex:none;
-  border-radius:18px;
- }
- .atlas.with-hub .drawing-strip.is-mobile-open {
-  display:flex;
- }
- .atlas.with-hub .mobile-dock {
-  display:grid;
-  grid-auto-flow:column;
-  grid-auto-columns:minmax(0, 1fr);
-  gap:6px;
-  flex:none;
-  margin:0 10px calc(8px + var(--safe-bottom, env(safe-area-inset-bottom)));
-  padding:5px;
-  border:1px solid var(--hair);
-  border-radius:18px;
-  background:color-mix(in srgb, var(--sheet) 94%, transparent);
-  box-shadow:var(--panel-shadow);
-  backdrop-filter:blur(16px);
- }
- .atlas.with-hub .mobile-dock button {
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  gap:6px;
-  min-height:42px;
-  border:0;
-  border-radius:13px;
-  background:transparent;
-  color:var(--muted);
-  font:inherit;
-  font-size:13px;
-  font-weight:650;
-  cursor:pointer;
-  transition:background var(--dur-2) ease, color var(--dur-2) ease, transform var(--dur-1) ease;
- }
- .atlas.with-hub .mobile-dock button:active { transform:scale(0.96) }
- .atlas.with-hub .mobile-dock button > span:first-child { font-size:17px }
- .atlas.with-hub .mobile-dock button[aria-pressed="true"] {
-  background:var(--tint);
-  color:var(--accent);
- }
- .atlas .home-scene3d__hint { bottom:10px; font-size:11px; padding:5px 10px }
- .atlas.has-mobile-sheet .home-scene3d__hint { display:none }
- .atlas .bedroom-angles { bottom:10px }
-}
-
 /* Winter atmosphere for the Atlas shell — keeps brand blue & glass grammar intact */
 html[data-home-theme="christmas"] .atlas .home-scene3d[data-phase=day] {
   background:
@@ -1233,8 +1292,8 @@ html[data-home-theme="christmas"] .atlas:has(.home-scene3d[data-phase=night]) .s
   color:#ffd07a;
 }
 
-/* Fullscreen immersive walk mode (mobile web <= 720px and YunLeFun native App containers) */
-@media (max-width: 720px) {
+/* Fullscreen immersive walk mode (mobile web and YunLeFun native App containers) */
+@media (max-width: 720px), (max-width: 960px) and (pointer: coarse) {
   .home-experience.atlas.is-walk-active {
     overflow: hidden;
   }
@@ -1285,6 +1344,7 @@ html[data-home-theme="christmas"] .atlas:has(.home-scene3d[data-phase=night]) .s
 }
 
 html[data-yunle-app] .home-experience.atlas.is-walk-active {
+  --safe-top: max(var(--app-safe-top, env(safe-area-inset-top, 0px)), var(--app-floating-bottom, 0px));
   overflow: hidden;
 }
 html[data-yunle-app] .home-experience.atlas.is-walk-active .home-topbar,
@@ -1340,3 +1400,5 @@ html[data-yunle-app] .home-experience.atlas.is-walk-active:has(.bedroom-angles) 
 }
 </style>
 
+
+<style lang="scss" src="~/styles/home-mobile.scss"></style>

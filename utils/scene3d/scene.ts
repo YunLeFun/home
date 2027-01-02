@@ -115,6 +115,7 @@ interface CameraPose {
   z: number
   distance: number
   shift: number
+  shiftY: number
 }
 
 /** A device being dragged to a new spot. */
@@ -395,6 +396,7 @@ export class HomeScene3D {
   private selected: DeviceKind | null = null
   private hovered: DeviceKind | null = null
   private insetRight = 0
+  private insetBottom = 0
   private resident?: Awaited<ReturnType<typeof loadResident>>
   private standingSpotFn?: typeof standingSpot
   private showResident = false
@@ -436,7 +438,7 @@ export class HomeScene3D {
   private lampOn = false
   private robot = { cleaning: false, progress: 0, at: 0 }
 
-  private pose: CameraPose = { x: 0, y: 1.3, z: 1.8, distance: 20, shift: 0 }
+  private pose: CameraPose = { x: 0, y: 1.3, z: 1.8, distance: 20, shift: 0, shiftY: 0 }
   private poseFrom: CameraPose = { ...this.pose }
   private poseTo: CameraPose = { ...this.pose }
   private poseStartedAt = -Infinity
@@ -2906,11 +2908,12 @@ export class HomeScene3D {
     this.reframe(true)
   }
 
-  /** Keep content clear of an overlay on the right, in CSS pixels. */
-  setInsetRight(pixels: number) {
-    if (pixels === this.insetRight)
+  /** Frame the home clear of controls without changing the canvas or its picking coordinates. */
+  setInsets(right: number, bottom: number) {
+    if (right === this.insetRight && bottom === this.insetBottom)
       return
-    this.insetRight = pixels
+    this.insetRight = right
+    this.insetBottom = bottom
     this.reframe(false)
   }
 
@@ -3012,8 +3015,10 @@ export class HomeScene3D {
 
   private framePose(): CameraPose {
     const template = this.template
-    const aspect = this.width / this.height
-    const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
+    // Only the visible height changes. Keep the horizontal field of view unchanged.
+    const visible = Math.max(1, this.height - this.insetBottom)
+    const aspect = this.width / visible
+    const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * visible / this.height
     const usable = Math.max(0.4, 1 - this.insetRight / this.width)
     if (template && isPlan(template))
       return this.framePlan(roomBounds(template, this.overview ? null : this.focusRoomId), aspect, tan, usable)
@@ -3029,6 +3034,7 @@ export class HomeScene3D {
       z: SCENE3D.depth * 0.42,
       distance,
       shift: this.insetRight / 2,
+      shiftY: this.insetBottom / 2,
     }
   }
 
@@ -3052,6 +3058,7 @@ export class HomeScene3D {
       z: (bounds.z0 + bounds.z1) / 2 + (this.roomView ? 0 : 0.15),
       distance: this.overview && !this.options.mobile ? distance * 1.09 : distance,
       shift: this.insetRight / 2,
+      shiftY: this.insetBottom / 2,
     }
   }
 
@@ -3081,6 +3088,7 @@ export class HomeScene3D {
         z: from.z + (to.z - from.z) * t,
         distance: from.distance + (to.distance - from.distance) * t,
         shift: from.shift + (to.shift - from.shift) * t,
+        shiftY: from.shiftY + (to.shiftY - from.shiftY) * t,
       }
       if (progress >= 1)
         this.poseStartedAt = -Infinity
@@ -3120,7 +3128,7 @@ export class HomeScene3D {
       z + Math.cos(yaw) * Math.cos(pitch) * distance,
     )
     this.camera.lookAt(x, y, z)
-    this.camera.setViewOffset(this.width, this.height, shift, 0, this.width, this.height)
+    this.camera.setViewOffset(this.width, this.height, shift, this.pose.shiftY, this.width, this.height)
     return busy
   }
 

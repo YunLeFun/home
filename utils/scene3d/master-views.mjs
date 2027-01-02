@@ -25,5 +25,5 @@ export function eyeCamera(T, view, mode) {
     camera.position.y - Math.sin(pitch),
     camera.position.z + Math.cos(yaw) * Math.cos(pitch),
   )
-  camera.setViewOffset(width, height, pose.shift, 0, width, height)
+  camera.setViewOffset(width, height, pose.shift, pose.shiftY, width, height)
 }

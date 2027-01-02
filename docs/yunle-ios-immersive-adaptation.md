@@ -10,11 +10,30 @@
 | --- | --- | --- |
 | `getEnv()` | 读取 `platform`、`displayMode`（`immersive` / `titlebar`）、`titleBarVisible`、`capsuleVisible`、`safeAreaInsets`、`capsuleRect` | 读取失败时保留默认安全区（`env(safe-area-inset-*)`），仅标记 `inApp = true` |
 | `canIUse(method)` | 在调用 `haptic`、`setClipboard` 等可选能力前探测可用性并缓存结果 | 不支持时静默 no-op 或回退 Web API |
+| `setAppNavigation(config)` | iOS v8 起可声明标题、标签、菜单，v9 可附加标题操作、房间和场景工具栏 | 只在返回 `true` 后隐藏对应 Web 控件，附加栏被拒时重试基础配置 |
+| `setAppPanel(config)` | iOS v9 起可声明当前标签的按钮、分段选择和滑杆 | 返回失败时移除旧面板并显示网页面板 |
 | `hideTitleBar()` / `showTitleBar()` | 在 `displayMode === 'titlebar'` 下按需临时隐藏/恢复原生导航栏 | 必须幂等封装；仅在状态确实变化时调用，异常静默吞掉 |
 | `haptic(style)` | 提供 `light` / `medium` / `heavy` / `success` 原生触感反馈 | 普通浏览器静默忽略 |
 | `setClipboard(text)` | WKWebView 限制 Web Clipboard API 时的剪贴板兜底 | 先尝试 `navigator.clipboard.writeText`，失败再调用桥接 |
 
 参考实现：[composables/yunle-host.ts](../composables/yunle-host.ts)。
+
+### 家园首页的原生渲染范围
+
+3D 模型、相机、设备状态与操作逻辑都在 Web。移动端进入家园、3D 加载完成后，页面在授信的 iOS 标题栏容器中探测能力。桥接协议版本和配置格式版本分开演进，当前两种配置的 `version` 都是 `1`。
+
+| 环境 | 导航与面板 |
+| --- | --- |
+| iOS JSAPI v9 | 系统标题、应用菜单、底部标签与原生浮动栏。内建户型的足迹、分区灯光、模拟设备列表和本地设备快捷控制用 SwiftUI 呈现 |
+| iOS JSAPI v8 | 标题、应用菜单、底部标签由宿主呈现。房间、场景操作和面板由页面呈现 |
+| 浏览器、Android、非授信页面、旧版或沉浸模式 | 页面保留完整导航与面板 |
+
+- 页面用 `ResizeObserver` 测量标题操作、房间和场景工具栏的占位。原生栏安装成功后通过 `visibility` 隐藏原控件，保留几何信息。竖屏面板底部浮起，横屏靠右，Web 相机为同一区域留出空间。
+- `ylf:navigation` 只接受当前标签、菜单、标题操作、房间和工具栏中声明过的 ID。`ylf:panel` 只接受当前标签对应面板的行与选项，亮度值须在 10–100 之间且为 5 的倍数。操作仍进入原有状态更新函数。
+- 涉及真实设备控制、授权、账号或布局表单时，沿用 Web 的权限与确认流程。自定义户型名、本机模型名、设备凭证、跳转地址和函数不进入面板描述。主卧视角、漫游摇杆和模型上的设备热点属于场景本身。
+- 离开首页、进入编辑或漫游、打开模态对话框时移除原生控件。主动隐藏标题栏前等待 `setAppNavigation(null)` 完成。恢复标题栏或从页面缓存返回时重新探测。导航与面板串行写入，旧应答不能覆盖新状态。
+
+实现入口见 [声明与事件过滤](../utils/home-navigation.ts)、[面板与灯光控制](../utils/home-panels.ts)、[快捷控制](../utils/home-device-panel.ts)、[宿主同步](../composables/home-navigation.ts) 和 [交互测试](../tests/home-navigation.test.ts)。
 
 ### 根节点状态标记
 
@@ -24,6 +43,7 @@
 - `data-yunle-display="immersive" | "titlebar"`
 - `--app-safe-top` / `--app-safe-bottom` / `--app-safe-left` / `--app-safe-right`（像素整数）
 - `--app-capsule-right`（右上角悬浮胶囊所需右避让宽度，仅当 `titleBarVisible === false && capsuleVisible === true` 且胶囊位于右上区域时生效）
+- `--app-floating-bottom` 记录 iOS 临时隐藏标题栏后两侧悬浮按钮的下边缘。进入散步时将退出按钮和工具栏放在该位置下方，避免误触左侧的收起按钮。
 
 ## 2. CSS Token 与安全区规范
 

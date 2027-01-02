@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { deviceGroups as groups } from '~/constants/home-controls'
 const props = defineProps({
   local: Boolean,
   bridge: Boolean,
@@ -26,12 +27,7 @@ const props = defineProps({
   notice: { type: String, default: null },
   textFor: { type: Function, default: null },
 })
-const emit = defineEmits(['toggle', 'authorize', 'choose', 'tab', 'login', 'configure'])
-const groups = [
-  { name: '主卧', keys: ['night-light', 'main', 'television', 'fan'] },
-  { name: '客厅', keys: ['air-conditioner', 'curtain', 'robot-vacuum'] },
-  { name: '次卧与阳台', keys: ['second', 'washer'] },
-]
+const emit = defineEmits(['toggle', 'authorize', 'choose', 'tab', 'login', 'configure', 'close'])
 const icons = {
   'night-light': 'M4 21h11M9 21V3l12 4M13 10l-2 6m5-5v6m3-5 2 5',
   television: 'M3 4h18v13H3z M8 21h8M12 17v4',
@@ -87,7 +83,7 @@ const overcast = computed(() => props.weather === 'cloudy' || props.weather === 
 const night = computed(() => props.phase === 'night')
 </script>
 <template>
-  <aside class="ha-preview" aria-label="智能家居控制中心" @keydown.esc="emit('tab', 'devices')">
+  <aside class="ha-preview" aria-label="智能家居控制中心" @keydown.esc.stop="selected || configuring ? emit('tab', 'devices') : emit('close')">
     <header class="vista" :data-scene="phase">
       <svg aria-hidden="true" viewBox="0 0 360 98" preserveAspectRatio="xMaxYMax slice">
         <defs>
@@ -161,7 +157,13 @@ const night = computed(() => props.phase === 'night')
         <i class="i-carbon-light" />分区灯光
       </button>
     </nav>
-    <div ref="body" class="hub-scroll">
+    <header v-if="!lights && !selected && !configuring" class="mobile-sheet-title">
+      <strong>设备</strong>
+      <button type="button" aria-label="关闭设备面板" @click="emit('close')">
+        <i class="i-carbon-close" aria-hidden="true" />
+      </button>
+    </header>
+    <div ref="body" class="hub-scroll" :class="{ 'shows-lights': lights }">
       <slot v-if="lights || selected || configuring" />
       <div v-else class="ha-list">
         <div v-for="group in groups" :key="group.name" role="group" :aria-label="group.name">
