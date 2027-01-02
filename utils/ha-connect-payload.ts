@@ -101,7 +101,7 @@ export function buildHaConnectPairingUrl(siteOrigin: string, baseUrl: string, to
 export function buildYunleAppPairingUrl(
   baseUrl: string,
   token: string,
-  appKey = 'yun-home',
+  appKey = 'home',
   appOrigin = 'https://apps.yunle.fun',
 ): string {
   const origin = appOrigin.trim().replace(/\/+$/, '') || 'https://apps.yunle.fun'

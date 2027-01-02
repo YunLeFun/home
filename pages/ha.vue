@@ -20,7 +20,7 @@ useShareMeta({
 const { isAuthenticated, login, refresh } = useYunleSession()
 const remoteHub = useHaRemoteHub()
 
-const draft = shallowRef<{ baseUrl?: string, token?: string, autoScan?: boolean } | null>(null)
+const draft = shallowRef<{ baseUrl?: string, token?: string, autoScan?: boolean, autoBind?: boolean } | null>(null)
 const banner = shallowRef('')
 
 const statusText = computed(() => {
@@ -52,9 +52,10 @@ onMounted(() => {
   const fromHash = consumeHaConnectHashFromLocation()
   const payload = fromHash ?? takePendingHaConnect(sessionStorage)
   if (payload) {
-    draft.value = { ...payload, autoScan: Boolean(payload.baseUrl && payload.token) }
+    const ready = Boolean(payload.baseUrl && payload.token)
+    draft.value = { ...payload, autoScan: ready, autoBind: ready }
     if (fromHash)
-      banner.value = '已从配对链接载入配置，地址栏参数已自动清除。'
+      banner.value = '已从配对链接载入配置，地址栏参数已自动清除，正在自动绑定…'
   }
   void refresh()
 })

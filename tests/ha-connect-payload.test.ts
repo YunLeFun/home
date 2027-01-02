@@ -110,9 +110,9 @@ describe('ha-connect-payload', () => {
     expect(parseHaConnectText(json)).toEqual({ baseUrl: SAMPLE_URL, token: SAMPLE_JWT })
   })
 
-  it('builds universal apps.yunle.fun/app/yun-home pairing URLs', () => {
+  it('builds universal apps.yunle.fun/app/home pairing URLs', () => {
     const universal = buildYunleAppPairingUrl(`${SAMPLE_URL}/`, ` ${SAMPLE_JWT} `)
-    expect(universal.startsWith('https://apps.yunle.fun/app/yun-home?path=%2Fha#ha-connect=')).toBe(true)
+    expect(universal.startsWith('https://apps.yunle.fun/app/home?path=%2Fha#ha-connect=')).toBe(true)
     expect(parseHaConnectText(universal)).toEqual({ baseUrl: SAMPLE_URL, token: SAMPLE_JWT })
   })
 })

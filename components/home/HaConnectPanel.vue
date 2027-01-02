@@ -18,6 +18,7 @@ interface HaConnectDraft {
   baseUrl?: string
   token?: string
   autoScan?: boolean
+  autoBind?: boolean
 }
 
 const props = withDefaults(defineProps<{
@@ -240,8 +241,10 @@ watch(() => [props.initialDraft, props.loggedIn] as const, ([draft, loggedIn]) =
   }
   if (draft.autoScan && loggedIn && autoScannedDraft !== draft && canScan.value) {
     autoScannedDraft = draft
-    message.value = '已自动填入配对信息，正在扫描设备…'
-    void scan()
+    message.value = draft.autoBind
+      ? '已自动填入配对信息，正在扫描设备并自动绑定…'
+      : '已自动填入配对信息，正在扫描设备…'
+    void scan({ autoBind: Boolean(draft.autoBind) })
   }
 }, { immediate: true })
 
@@ -332,24 +335,26 @@ function formatOptionLabel(item: { entityId: string, name: string, area?: string
   return `${prefix}${item.name}`
 }
 
-async function scan() {
+async function scan(options?: { autoBind?: boolean }) {
   if (!canScan.value)
     return
   busy.value = true
   error.value = ''
   message.value = ''
   confirmForget.value = false
+  let shouldAutoSave = false
+  let matchedCount = 0
   try {
     const result = await props.onTest(baseUrl.value, token.value)
     discovery.value = result
     baseUrl.value = result.baseUrl
-    let matchedCount = 0
     for (const slot of HA_HUB_SLOTS) {
       const next = result.discovered[slot.key] ?? ''
       selected[slot.key] = next
       if (next)
         matchedCount += 1
     }
+    shouldAutoSave = Boolean(options?.autoBind && matchedCount > 0)
     message.value = matchedCount
       ? `已自动匹配 ${matchedCount} 台设备，核对后点击下方保存即可启用`
       : '连接成功，未自动匹配到设备，请手动下拉选择实体'
@@ -359,6 +364,10 @@ async function scan() {
   }
   finally {
     busy.value = false
+  }
+  if (shouldAutoSave && canSave.value) {
+    message.value = `已自动匹配 ${matchedCount} 台设备，正在自动保存并启用真机控制…`
+    await save()
   }
 }
 
@@ -423,14 +432,14 @@ function doForget() {
         登录云乐账号后，可将 HA 连接与令牌按账号仅保存在当前设备本地（不上传云端）。
       </p>
       <p v-if="baseUrl && token" class="ha-connect__ok-text" role="status">
-        已暂存配对配置，登录后将自动填入并扫描设备。
+        已暂存配对配置，登录后将自动填入并完成绑定。
       </p>
       <button type="button" class="ha-connect__btn ha-connect__btn--primary" @click="emit('login')">
         登录云乐账号
       </button>
     </div>
 
-    <form v-else class="ha-connect__form" @submit.prevent="scan">
+    <form v-else class="ha-connect__form" @submit.prevent="scan()">
       <button
         type="button"
         class="ha-connect__btn ha-connect__btn--paste"
@@ -568,7 +577,7 @@ function doForget() {
             </svg>
             <small class="ha-connect__hint">
               {{ qrMode === 'yunle'
-                ? '新版云乐坊 App「扫一扫」或 iPhone 系统相机扫码，均可直接拉起 App 内「云居」完成绑定。'
+                ? '新版云乐坊 App「扫一扫」或 iPhone 系统相机扫码，均可直达 App 内「云居」并自动完成绑定。'
                 : (qrMode === 'app-copy'
                   ? '兼容当前已装旧版云乐坊 App：扫一扫后点「复制文本」，回云居一键粘贴。'
                   : '适合 Safari / 电脑浏览器扫码直达，也支持新版云乐坊 App「扫一扫」自动识别。') }}
