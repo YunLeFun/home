@@ -76,16 +76,20 @@ export function useHaRemoteHub() {
     latestRegistry = undefined
   }
 
-  function hasSavedToken(baseUrl: string): boolean {
+  function readSavedToken(baseUrl: string): string | null {
     if (!import.meta.client || !userId.value)
-      return false
+      return null
     try {
       const normalized = normalizeHaBaseUrl(baseUrl, false)
-      return Boolean(localStorage.getItem(haTokenStorageKey(userId.value, normalized))?.trim())
+      return localStorage.getItem(haTokenStorageKey(userId.value, normalized))?.trim() || null
     }
     catch {
-      return false
+      return null
     }
+  }
+
+  function hasSavedToken(baseUrl: string): boolean {
+    return Boolean(readSavedToken(baseUrl))
   }
 
   function resolveToken(baseUrl: string, provided?: string): string {
@@ -357,6 +361,7 @@ export function useHaRemoteHub() {
     notice,
     sending,
     hasSavedToken,
+    readSavedToken,
     testAndDiscover,
     saveAndConnect,
     toggleEnabled,

@@ -217,6 +217,10 @@ onMounted(refresh)
         </button>
         <Transition name="more-menu">
           <div v-if="moreOpen" class="home-more__panel" role="menu" aria-label="更多操作">
+            <NuxtLink class="home-more__item" role="menuitem" to="/ha" @click="moreOpen = false">
+              <span class="i-carbon-link" />
+              <span>连接 Home Assistant</span>
+            </NuxtLink>
             <button
               type="button"
               role="menuitem"
@@ -273,6 +277,7 @@ onMounted(refresh)
         <section id="home-account" ref="accountMenu" popover @toggle="emit('overlayChange', ($event.target as HTMLElement).matches(':popover-open'))">
           <strong>{{ session.user?.name || '云乐坊账号' }}</strong>
           <small>{{ ownerAccess ? '屋主 · 本机控制' : '云乐坊账号' }}</small>
+          <NuxtLink v-if="!ownerAccess" to="/ha">连接 Home Assistant</NuxtLink>
           <a v-if="!ownerAccess" href="http://127.0.0.1:41977/" target="_blank" rel="noopener noreferrer">打开本机面板</a>
           <button type="button" @click="logout">退出登录</button>
         </section>

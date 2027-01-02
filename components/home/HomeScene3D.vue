@@ -1603,6 +1603,7 @@ watch(
           :secure-page="remoteHub.securePage.value"
           :config="remoteHub.config.value"
           :has-saved-token="remoteHub.hasSavedToken"
+          :read-saved-token="remoteHub.readSavedToken"
           :on-test="remoteHub.testAndDiscover"
           :on-save="remoteHub.saveAndConnect"
           :on-forget="remoteHub.forgetCredentials"

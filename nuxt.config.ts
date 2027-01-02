@@ -78,6 +78,7 @@ export default defineNuxtConfig({
       routes: [
         '/',
         '/auth/callback',
+        '/ha',
         '/market',
         '/privacy',
         '/items/air-conditioner',

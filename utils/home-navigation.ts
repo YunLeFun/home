@@ -44,6 +44,7 @@ export function homeNavigation(options: {
     selectedTab: tabs.find(tab => tab.id === options.selected)?.id ?? 'home',
     ...(options.bars?.length ? { bars: options.bars } : {}),
     menu: [
+      { id: 'ha', title: '连接 Home Assistant', icon: 'link' },
       { id: 'theme', title: options.christmas ? '关闭节日主题' : '开启节日主题', icon: 'snowflake' },
       { id: 'market', title: '家电市场', icon: 'bag' },
       { id: 'manage', title: '制作与管理小家', icon: 'square.and.pencil' },

@@ -25,6 +25,7 @@ import { canEditPlanInSketch } from '~/utils/sketch'
 import { getDevicePlugin } from '~/devices/registry'
 import { HOME_DEVICES, HOME_DEVICE_ORDER, MOBILE_HOME_QUERY } from '~/constants/home'
 import { getDeviceMotionSpeed, getDeviceTone, isDeviceRunning } from '~/utils/device'
+import { consumeHaConnectHashFromLocation, stashPendingHaConnect } from '~/utils/ha-connect-payload'
 
 interface Scene3dApi {
   phase: ScenePhase
@@ -304,6 +305,7 @@ async function hideNavigationBar(forWalk = false) {
 
 function handleNativeMenu(action: HomeMenuAction) {
   switch (action) {
+    case 'ha': void navigateTo('/ha'); break
     case 'market': void navigateTo('/market'); break
     case 'privacy': void navigateTo('/privacy'); break
     case 'manage': openFloorplanModal('ai'); break
@@ -684,6 +686,12 @@ function handleViewportResize() {
 }
 
 onMounted(() => {
+  const pairing = consumeHaConnectHashFromLocation()
+  if (pairing) {
+    stashPendingHaConnect(sessionStorage, pairing)
+    void navigateTo('/ha')
+    return
+  }
   void localModels.hydrate()
   try { receipts.value = JSON.parse(localStorage.getItem(receiptKey) ?? '{}') ?? {} }
   catch { receipts.value = {} }

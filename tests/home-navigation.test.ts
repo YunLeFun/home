@@ -28,6 +28,7 @@ describe('mobile home navigation', () => {
     expect(navigation.tabs.map(tab => tab.id)).toEqual(['home', 'devices', 'lights', 'footprints'])
     expect(navigation.appearance).toBe('dark')
     expect(navigationAction(navigation, { kind: 'tab', id: 'lights' })?.id).toBe('lights')
+    expect(navigationAction(navigation, { kind: 'menu', id: 'ha' })?.id).toBe('ha')
     expect(navigationAction(navigation, { kind: 'menu', id: 'immersive' })?.id).toBe('immersive')
     expect(navigationAction(navigation, { kind: 'tab', id: 'immersive' })).toBeUndefined()
     expect(navigationAction(navigation, { kind: 'menu', id: 'lights' })).toBeUndefined()

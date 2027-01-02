@@ -1,24 +1,45 @@
 <script setup lang="ts">
+import { encode as encodeQr } from 'uqr'
 import { computed, reactive, shallowRef, useId, watch } from 'vue'
 import type { HaHubDiscovery } from '~/composables/ha-remote-hub'
+import {
+  buildHaConnectPairingUrl,
+  formatHaConnectLines,
+  parseHaConnectText,
+} from '~/utils/ha-connect-payload'
 import { HA_HUB_SLOTS, summarizeWasherSupport } from '~/utils/ha-hub'
 import type { HaHubEntityMap, HaHubSlotKey, HaHubStoredConfig } from '~/utils/ha-hub'
 import { normalizeHaBaseUrl } from '~/utils/home-assistant'
 
-const props = defineProps<{
+interface HaConnectDraft {
+  baseUrl?: string
+  token?: string
+  autoScan?: boolean
+}
+
+const props = withDefaults(defineProps<{
   loggedIn: boolean
   securePage: boolean
   config: HaHubStoredConfig | null
   hasSavedToken: (baseUrl: string) => boolean
+  readSavedToken?: (baseUrl: string) => string | null
+  initialDraft?: HaConnectDraft | null
+  showClose?: boolean
   onTest: (baseUrl: string, token: string) => Promise<HaHubDiscovery>
   onSave: (payload: { baseUrl: string, token: string, entities: HaHubEntityMap }) => Promise<void>
   onForget: () => void
-}>()
+}>(), {
+  readSavedToken: undefined,
+  initialDraft: null,
+  showClose: true,
+})
 
 const emit = defineEmits<{
   close: []
   login: []
 }>()
+
+const { copyText, haptic } = useYunleHost()
 
 const urlId = `ha-hub-url-${useId()}`
 const tokenId = `ha-hub-token-${useId()}`
@@ -31,6 +52,10 @@ const busy = shallowRef(false)
 const message = shallowRef('')
 const error = shallowRef('')
 const confirmForget = shallowRef(false)
+const showQr = shallowRef(false)
+const shareNotice = shallowRef('')
+let appliedDraft: HaConnectDraft | null = null
+let autoScannedDraft: HaConnectDraft | null = null
 
 watch(() => props.config, (cfg) => {
   if (!cfg)
@@ -115,6 +140,146 @@ const canSave = computed(() => (
   && (Boolean(token.value.trim()) || savedTokenExists.value)
   && hasAnySelected.value
 ))
+
+const effectiveToken = computed(() => {
+  const direct = token.value.trim()
+  if (direct)
+    return direct
+  if (!baseUrl.value.trim() || !props.readSavedToken)
+    return ''
+  return props.readSavedToken(baseUrl.value)?.trim() ?? ''
+})
+
+const pairingUrl = computed(() => {
+  if (!baseUrl.value.trim() || urlDiagnostic.value || !effectiveToken.value)
+    return ''
+  try {
+    const origin = import.meta.client ? window.location.origin : 'https://home.yunle.fun'
+    return buildHaConnectPairingUrl(origin, baseUrl.value, effectiveToken.value)
+  }
+  catch {
+    return ''
+  }
+})
+
+const pairingLines = computed(() => {
+  if (!baseUrl.value.trim() || urlDiagnostic.value || !effectiveToken.value)
+    return ''
+  try {
+    return formatHaConnectLines(baseUrl.value, effectiveToken.value)
+  }
+  catch {
+    return ''
+  }
+})
+
+const qrSvg = computed(() => {
+  if (!showQr.value || !pairingUrl.value)
+    return null
+  const { data, size } = encodeQr(pairingUrl.value, { ecc: 'L', border: 2 })
+  let path = ''
+  for (let y = 0; y < data.length; y += 1) {
+    const row = data[y]
+    if (!row)
+      continue
+    for (let x = 0; x < row.length; x += 1) {
+      if (row[x])
+        path += `M${x},${y}h1v1h-1z`
+    }
+  }
+  return { size, path }
+})
+
+watch(() => [props.initialDraft, props.loggedIn] as const, ([draft, loggedIn]) => {
+  if (!draft)
+    return
+  if (appliedDraft !== draft) {
+    appliedDraft = draft
+    if (draft.baseUrl)
+      baseUrl.value = draft.baseUrl
+    if (draft.token)
+      token.value = draft.token
+  }
+  if (draft.autoScan && loggedIn && autoScannedDraft !== draft && canScan.value) {
+    autoScannedDraft = draft
+    message.value = '已自动填入配对信息，正在扫描设备…'
+    void scan()
+  }
+}, { immediate: true })
+
+async function applyParsedText(raw: string, source: 'clipboard' | 'paste'): Promise<boolean> {
+  const parsed = parseHaConnectText(raw)
+  if (!parsed) {
+    if (source === 'clipboard')
+      error.value = '剪贴板中未识别到 HA 地址或令牌，请先复制两行配置或配对链接'
+    return false
+  }
+  if (parsed.baseUrl)
+    baseUrl.value = parsed.baseUrl
+  if (parsed.token)
+    token.value = parsed.token
+  error.value = ''
+  shareNotice.value = ''
+
+  if (parsed.baseUrl && parsed.token) {
+    if (canScan.value) {
+      message.value = '已自动拆分 HA 地址与令牌，正在扫描设备…'
+      await scan()
+    }
+    else {
+      message.value = '已自动填入 HA 地址与令牌'
+    }
+    return true
+  }
+
+  message.value = parsed.baseUrl
+    ? '已识别 HA 地址，请继续粘贴长期访问令牌'
+    : '已识别长期访问令牌，请补全 HA 地址'
+  return false
+}
+
+async function pasteFromClipboard() {
+  if (busy.value)
+    return
+  error.value = ''
+  message.value = ''
+  if (!import.meta.client || !navigator.clipboard?.readText) {
+    error.value = '无法直接读取剪贴板，请直接长按下方任意输入框粘贴，会自动拆分识别'
+    return
+  }
+  try {
+    const text = await navigator.clipboard.readText()
+    await applyParsedText(text, 'clipboard')
+  }
+  catch {
+    error.value = '无法直接读取剪贴板，请直接长按下方任意输入框粘贴，会自动拆分识别'
+  }
+}
+
+function onSmartPaste(event: ClipboardEvent) {
+  const text = event.clipboardData?.getData('text')
+  if (!text)
+    return
+  const parsed = parseHaConnectText(text)
+  if (parsed?.baseUrl && parsed.token) {
+    event.preventDefault()
+    void applyParsedText(text, 'paste')
+  }
+}
+
+async function copyPairingText(text: string, okText: string) {
+  if (!text)
+    return
+  const ok = await copyText(text)
+  shareNotice.value = ok ? okText : '复制失败，请手动长按复制'
+}
+
+function toggleQr() {
+  showQr.value = !showQr.value
+  shareNotice.value = ''
+  if (showQr.value)
+    haptic('light')
+}
 
 function optionsFor(slotKey: HaHubSlotKey) {
   const list = discovery.value?.candidates[slotKey] ?? []
@@ -210,7 +375,7 @@ function doForget() {
           连接我的 HA
         </h3>
       </div>
-      <button type="button" class="ha-connect__close" aria-label="关闭连接设置" @click="emit('close')">
+      <button v-if="props.showClose" type="button" class="ha-connect__close" aria-label="关闭连接设置" @click="emit('close')">
         <span class="i-carbon-close" aria-hidden="true" />
       </button>
     </header>
@@ -219,12 +384,25 @@ function doForget() {
       <p class="ha-connect__text">
         登录云乐账号后，可将 HA 连接与令牌按账号仅保存在当前设备本地（不上传云端）。
       </p>
+      <p v-if="baseUrl && token" class="ha-connect__ok-text" role="status">
+        已暂存配对配置，登录后将自动填入并扫描设备。
+      </p>
       <button type="button" class="ha-connect__btn ha-connect__btn--primary" @click="emit('login')">
         登录云乐账号
       </button>
     </div>
 
     <form v-else class="ha-connect__form" @submit.prevent="scan">
+      <button
+        type="button"
+        class="ha-connect__btn ha-connect__btn--paste"
+        :disabled="busy"
+        @click="pasteFromClipboard"
+      >
+        <span class="i-carbon-paste" aria-hidden="true" />
+        <span>从剪贴板一键粘贴</span>
+      </button>
+
       <label class="ha-connect__field" :for="urlId">
         <span class="ha-connect__label-row">
           <span>HA 地址</span>
@@ -238,6 +416,7 @@ function doForget() {
           autocomplete="url"
           required
           :disabled="busy"
+          @paste="onSmartPaste"
         >
         <small v-if="urlDiagnostic" class="ha-connect__error-text">{{ urlDiagnostic }}</small>
       </label>
@@ -256,16 +435,63 @@ function doForget() {
           autocomplete="off"
           :required="!savedTokenExists"
           :disabled="busy"
+          @paste="onSmartPaste"
         >
       </label>
 
       <details class="ha-connect__guide">
         <summary>手机直连说明</summary>
         <ul>
+          <li>支持直接粘贴两行配置（地址 + 令牌）、JSON 或 <code>#ha-connect=</code> 配对链接，会自动拆分并扫描设备。</li>
           <li>在 HA 左下角头像 → 安全 → 底部创建「长期访问令牌」。</li>
           <li>建议在 HA 使用 Cloudflare Tunnel、反向代理或 Tailscale Funnel 提供 HTTPS / WSS 地址（反代需在 HA 配置 <code>trusted_proxies</code>）。</li>
           <li>令牌只保存在当前设备浏览器 / 云乐坊 App 本地，按账号隔离，绝不上传云端。</li>
         </ul>
+      </details>
+
+      <details v-if="pairingUrl" class="ha-connect__share">
+        <summary>跨设备快捷配对（手机扫码 / 复制配置）</summary>
+        <div class="ha-connect__share-body">
+          <div class="ha-connect__share-actions">
+            <button
+              type="button"
+              class="ha-connect__btn-mini"
+              @click="copyPairingText(pairingLines, '已复制两行配置，可在另一台设备一键粘贴')"
+            >
+              复制两行配置
+            </button>
+            <button
+              type="button"
+              class="ha-connect__btn-mini"
+              @click="copyPairingText(pairingUrl, '已复制配对链接（含 #hash，不经过服务器）')"
+            >
+              复制配对链接
+            </button>
+            <button
+              type="button"
+              class="ha-connect__btn-mini"
+              @click="toggleQr"
+            >
+              {{ showQr ? '隐藏二维码' : '显示配对二维码' }}
+            </button>
+          </div>
+          <p v-if="shareNotice" class="ha-connect__ok-text" role="status">
+            {{ shareNotice }}
+          </p>
+          <div v-if="qrSvg" class="ha-connect__qr-wrap">
+            <svg
+              class="ha-connect__qr"
+              :viewBox="`0 0 ${qrSvg.size} ${qrSvg.size}`"
+              role="img"
+              aria-label="Home Assistant 快捷配对二维码"
+              shape-rendering="crispEdges"
+            >
+              <rect width="100%" height="100%" fill="#ffffff" />
+              <path :d="qrSvg.path" fill="#111827" />
+            </svg>
+            <small class="ha-connect__hint">用云乐坊 App「扫一扫」扫描即可直达绑定；二维码含令牌，请仅在本人设备上扫码并在完成后收起。</small>
+          </div>
+        </div>
       </details>
 
       <button type="submit" class="ha-connect__btn" :disabled="!canScan">
@@ -495,6 +721,7 @@ function doForget() {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   width: 100%;
   min-height: 44px;
   padding: 0 14px;
@@ -507,6 +734,54 @@ function doForget() {
   font-weight: 650;
   cursor: pointer;
   touch-action: manipulation;
+}
+
+.ha-connect__btn--paste {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--brand-primary) 45%, var(--brand-line-strong));
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+
+.ha-connect__share {
+  color: var(--brand-muted);
+  font-size: 12px;
+}
+
+.ha-connect__share summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ha-connect__share-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.ha-connect__share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ha-connect__qr-wrap {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 12px;
+  border: 1px solid var(--brand-line);
+  border-radius: 12px;
+  background: #fff;
+  color: #475569;
+  text-align: center;
+}
+
+.ha-connect__qr {
+  display: block;
+  width: 210px;
+  height: 210px;
+  max-width: 100%;
 }
 
 .ha-connect__btn--primary {
